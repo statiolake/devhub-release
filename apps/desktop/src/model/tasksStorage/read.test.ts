@@ -22,7 +22,12 @@ import {
 import { archiveLine, readArchive } from "./archive.js";
 import { closedTask } from "../archive.js";
 import { bindAgent } from "../taskAgents.js";
-import { aTaskId, aNumberedAgentId, anEscalationId } from "../ids.testKit.js";
+import {
+  aTaskId,
+  aNumberedAgentId,
+  anEscalationId,
+  aTroubleId,
+} from "../ids.testKit.js";
 import { made, fileWith } from "../tasks.testKit.js";
 import { THIS_MACHINE } from "../machineId.js";
 
@@ -261,7 +266,49 @@ describe("the closed tasks an older DevHub kept in the file", () => {
     expect(said).toEqual([
       "2 closed task(s) went to the archive.",
       `closed task %3's time of completion did not read: "x"; the archive has its record as it was.`,
-      expect.stringContaining("converted to version 12"),
+      expect.stringContaining("converted to version 13"),
     ]);
+  });
+});
+
+describe("who acted on a report, one string in version 12", () => {
+  const agentId = aNumberedAgentId(1);
+  const act = (by: string) => ({ at: 3, by, reason: "マスターのもの" });
+
+  it("is an Agent or a word for one who is none, in the file and in the archive", () => {
+    const trouble = {
+      id: aTroubleId(1),
+      number: 1,
+      blocking: true,
+      origin: "member",
+      title: "t",
+      markdown: "b",
+      at: 1,
+      screening: { released: act("leader") },
+      moved: act("devhub"),
+      revisions: [
+        { at: 2, by: agentId, title: "t", markdown: "a" },
+        { at: 3, by: "outside", title: "t", markdown: "a" },
+      ],
+    };
+    const { file, from, archived } = readTasksFile(
+      { ...written(EMPTY_TASKS), version: 12, troubles: [trouble] },
+      99,
+    );
+    expect(from).toBe(12);
+    expect(file.troubles).toMatchObject([
+      {
+        screening: { released: { by: { kind: "leader" } } },
+        moved: { by: { kind: "devhub" } },
+        revisions: [
+          { by: { kind: "agent", agentId } },
+          { by: { kind: "outside" } },
+        ],
+      },
+    ]);
+    const line = { kind: "trouble", id: trouble.id, record: trouble };
+    expect(JSON.parse(archived!(JSON.stringify(line)))).toMatchObject({
+      record: { moved: { by: { kind: "devhub" } } },
+    });
   });
 });

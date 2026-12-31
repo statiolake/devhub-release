@@ -29,12 +29,18 @@ export const GO_ON_BY_API_LABEL = "API で続ける";
 export const WAIT_FOR_RESET_LABEL = "待つ";
 export const CREDIT_REFUSED = "API がリクエストを拒否: クレジットの残高不足";
 export const NO_KEY_REGISTERED = "API キーが登録されていません";
-/**
- * What is known of an API key, said without it: it is there; none is; or it
- * could not be looked at (a locked Keychain), and may be there: `unread` says
- * why, complete on its own.
- */
-export type KeyState = "registered" | "missing" | { readonly unread: string };
+/** What is known of an API key, said without it. */
+export type KeyState =
+  | { readonly kind: "registered" }
+  | { readonly kind: "missing" }
+  /**
+   * It could not be looked at (a locked Keychain), and may be there. `why` is
+   * complete on its own.
+   */
+  | { readonly kind: "unread"; readonly why: string };
+
+export const KEY_REGISTERED: KeyState = { kind: "registered" };
+export const KEY_MISSING: KeyState = { kind: "missing" };
 
 /**
  * What the person does about an API key that cannot be had, never the key:

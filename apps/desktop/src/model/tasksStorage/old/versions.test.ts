@@ -1,4 +1,4 @@
-import { archiveByIds } from "./version11.js";
+import { archiveV11 } from "./version11.js";
 import type { Prioritized } from "../../priority.js";
 import {
   reread,
@@ -995,7 +995,7 @@ describe("what only a conversion or an older build wrote, at every older version
     version,
   });
   const today = () => written(migrateTasksV5(v5(), 0, kitIdOf).file);
-  const CONVERTED: unknown = expect.stringContaining("converted to version 12");
+  const CONVERTED: unknown = expect.stringContaining("converted to version 13");
 
   for (const version of [5, 6, 7, 8] as const) {
     it(`version ${String(version)}: drops each with a line, tells the main leader, and notes the guessed satisfier`, () => {
@@ -1118,7 +1118,7 @@ describe("what only a conversion or an older build wrote, at every older version
       "bug 2, handled by words for the leader, was dropped from the handled reports: that handling is gone.",
       "bug 3, handled 「直した・読み直して」 (gone), is recorded as handled by 「再試行」, which is what it did.",
       "bug 4, handled 「直した・読み直して」 (gone), is recorded as handled by 「閉じる」, which is what it did.",
-      "the tasks file was converted to version 12: the bug reports are 困りごと (troubles); the old file is copied aside before the converted one is written.",
+      "the tasks file was converted to version 13: the bug reports are 困りごと (troubles); the old file is copied aside before the converted one is written.",
     ]);
     expect(from).toBe(10);
     expect(file.troubles.map((one) => [one.number, one.handled?.how])).toEqual([
@@ -1153,7 +1153,7 @@ describe("what only a conversion or an older build wrote, at every older version
       99,
     );
     expect(said).toContain(
-      "the tasks file was converted to version 12: the bug reports are 困りごと (troubles); the old file is copied aside before the converted one is written.",
+      "the tasks file was converted to version 13: the bug reports are 困りごと (troubles); the old file is copied aside before the converted one is written.",
     );
     expect(from).toBe(10);
     expect(file.troubles).toEqual([expect.objectContaining({ number: 3 })]);
@@ -1162,7 +1162,6 @@ describe("what only a conversion or an older build wrote, at every older version
     expect(file.tasks[0]?.suppressed).toEqual([
       {
         event: "no_progress",
-        subject: "",
         by: { kind: "trouble", id: file.troubles[0]!.id },
         at: 6,
       },
@@ -1191,7 +1190,7 @@ describe("what only a conversion or an older build wrote, at every older version
       "not json",
       "",
     ].join("\n");
-    const out = archiveByIds(lines, kitIdOf).split("\n");
+    const out = archiveV11(lines, kitIdOf).split("\n");
     expect(JSON.parse(out[0]!)).toMatchObject({
       kind: "trouble",
       id: aTroubleId(1),
@@ -1309,7 +1308,7 @@ describe("a step's approval held for screening, read back (`readTasksFile`)", ()
     });
     expect(question).toMatchObject({ raisedBy: W1, screening: {} });
     expect(said).toEqual([
-      expect.stringContaining("converted to version 12"),
+      expect.stringContaining("converted to version 13"),
       expect.stringMatching(
         /^!1「公開してよいか」 on %1 \(a step's approval held for screening\) was put on the board/u,
       ),

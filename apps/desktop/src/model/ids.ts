@@ -38,12 +38,15 @@ export type Id =
   | PtyId
   | OperationId
   | ConfirmationId
+  | WebSessionId
   | TaskId
   | EscalationId
   | TroubleId
   | GateId;
 
 export type SessionId = Brand<string, "SessionId">;
+/** A phone's sign-in, not a conversation (`SessionId`). */
+export type WebSessionId = Brand<string, "WebSessionId">;
 export type AgentProfileId = Brand<string, "AgentProfileId">;
 
 /** The form of a UUID as DevHub writes one, in lower case: a piece of a pattern. */

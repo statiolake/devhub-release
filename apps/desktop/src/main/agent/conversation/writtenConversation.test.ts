@@ -88,7 +88,7 @@ const pictureShown = ({ label, mediaType, source }: ImageRef) =>
 
 /** An entry under another's call is set in. */
 const entryShown = (entry: TranscriptEntry) =>
-	`${"parent" in entry && entry.parent !== null ? "  " : ""}${wordsShown(entry)}`;
+	`${"parentId" in entry && entry.parentId !== null ? "  " : ""}${wordsShown(entry)}`;
 
 function wordsShown(entry: TranscriptEntry): string {
 	switch (entry.kind) {
@@ -142,10 +142,10 @@ function shown({
 		...(backgroundTasks.length === 0
 			? {}
 			: {
-					background: backgroundTasks.map(({ kind, title, stoppable }) => [
+					background: backgroundTasks.map(({ kind, title, unstoppable }) => [
 						kind,
 						title,
-						stoppable === true,
+						unstoppable === undefined,
 					]),
 				}),
 	};

@@ -509,16 +509,16 @@ export class CardReads {
 	 * (docs/orchestrator.md, "DevHub's own failures").
 	 */
 	#sayUnreadable(): void {
-		const tasks = cardsOf(this.ports.store.tasks());
+		const taskIds = cardsOf(this.ports.store.tasks());
 		const failureKey = (card: GitHubItemId) => `github_unread:${card}`;
 		for (const card of this.#unreadableSaid)
-			if (!this.#unreadable.has(card) || tasks.has(card)) {
+			if (!this.#unreadable.has(card) || taskIds.has(card)) {
 				this.#unreadableSaid.delete(card);
 				this.ports.ownFailures.failureOver(failureKey(card));
 			}
 		const awaited = this.ports.rereads().awaitedCards();
 		for (const [key, one] of this.#unreadable) {
-			if (tasks.has(key)) continue;
+			if (taskIds.has(key)) continue;
 			this.#unreadableSaid.add(key);
 			this.ports.ownFailures.failure(
 				failureKey(key),

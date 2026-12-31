@@ -1,3 +1,4 @@
+import { ok } from "../../model/result.js";
 /**
  * Every way what a page a secret was filled into holds could reach the Agent
  * that drives it.
@@ -313,9 +314,9 @@ describe("DevHub's own hands on a page a secret was filled into", () => {
 			"input[type=password]",
 			"li:nth-child(2) a",
 		])
-			expect(css(selector), selector).toEqual([
-				{ kind: "css", selector, whole: true },
-			]);
+			expect(css(selector), selector).toEqual(
+				ok([{ kind: "css", selector, whole: true }]),
+			);
 		for (const selector of [
 			'input[value^="a"]',
 			'input[value="a"]',
@@ -324,13 +325,13 @@ describe("DevHub's own hands on a page a secret was filled into", () => {
 			"input:valid",
 			"form:has(input)",
 		])
-			expect(css(selector), selector).toHaveProperty("refused");
+			expect(css(selector), selector).toHaveProperty("refusal");
 		expect(
 			wholeSteps([{ kind: "role", name: { source: "^a", flags: "" } }]),
-		).toHaveProperty("refused");
-		expect(wholeSteps([{ kind: "role", name: "Sign in" }])).toEqual([
-			{ kind: "role", name: "Sign in", whole: true },
-		]);
+		).toHaveProperty("refusal");
+		expect(wholeSteps([{ kind: "role", name: "Sign in" }])).toEqual(
+			ok([{ kind: "role", name: "Sign in", whole: true }]),
+		);
 	});
 
 	it("draw the page with no field's value, whichever field it is in", async () => {

@@ -30,8 +30,8 @@ class FakeTarget implements OpenTarget {
   textWindow(): undefined {
     return undefined;
   }
-  markJump(window: PageId): void {
-    this.jumps.push(window);
+  markJump(windowId: PageId): void {
+    this.jumps.push(windowId);
   }
   apply(step: SessionStep): Promise<void> {
     expect(step.error).toBeUndefined();
@@ -53,7 +53,11 @@ class FakeTarget implements OpenTarget {
     const words = this.sent[this.sent.length - 1] ?? [];
     expect(words.slice(0, 2)).toEqual(["tab", "new"]);
     const buffer = Number(words[words.indexOf("--buffer") + 1]);
-    this.apply(ok(madeWindow(this.session, { buffer })));
+    this.apply(
+      ok(
+        madeWindow(this.session, { on: { kind: "buffer", bufferId: buffer } }),
+      ),
+    );
   }
 }
 
@@ -85,7 +89,7 @@ describe("the Editor page's opens", () => {
     ]);
     const s = target.session;
     const win = currentWindow(s);
-    expect(bufferOf(s, win.buffer)).toMatchObject({
+    expect(bufferOf(s, win.bufferId)).toMatchObject({
       file: machineFile("/work/a.ts"),
     });
     expect(cursorsFor(s, win.id)?.cursors[0]?.head).toEqual({
@@ -142,14 +146,16 @@ describe("the Editor page's opens", () => {
       { path: "/work/a.ts", wait: false },
     ]);
     const s0 = target.session;
-    const window = currentWindow(s0).id;
+    const windowId = currentWindow(s0).id;
     const from = target.sent.length;
     send({ path: "/work/b.ts", wait: false });
     const s = target.session;
-    expect(currentWindow(s).id).toBe(window);
-    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
+    expect(currentWindow(s).id).toBe(windowId);
+    expect(bufferOf(s, currentWindow(s).bufferId).file?.path).toBe(
+      "/work/b.ts",
+    );
     expect(target.sent.slice(from).some((w) => w[0] === "split")).toBe(false);
-    expect(target.jumps).toContain(window);
+    expect(target.jumps).toContain(windowId);
   });
 
   it("an Agent's open (focus false) leaves the keys where they are", async () => {
@@ -157,7 +163,9 @@ describe("the Editor page's opens", () => {
     const before = target.focused;
     send({ path: "/work/b.ts", wait: false, focus: false });
     const s = target.session;
-    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
+    expect(bufferOf(s, currentWindow(s).bufferId).file?.path).toBe(
+      "/work/b.ts",
+    );
     expect(target.focused).toBe(before);
     expect(target.sent.some((w) => w[0] === "focus")).toBe(false);
   });
@@ -166,7 +174,9 @@ describe("the Editor page's opens", () => {
     const { target, send } = await started([]);
     send({ path: "/work/b.ts", wait: false });
     const s = target.session;
-    expect(bufferOf(s, currentWindow(s).buffer).file?.path).toBe("/work/b.ts");
+    expect(bufferOf(s, currentWindow(s).bufferId).file?.path).toBe(
+      "/work/b.ts",
+    );
   });
 
   it("with no window current (no Editor place in the tree), opens in a new tab, at its line", async () => {
@@ -209,7 +219,7 @@ describe("the Editor page's opens", () => {
     ]);
     target.tabMade();
     const s = target.session;
-    target.apply(deleteBuffers(s, { buffers: [currentWindow(s).buffer] }));
+    target.apply(deleteBuffers(s, { buffers: [currentWindow(s).bufferId] }));
     expect(closed).toEqual(["/work/notes.md"]);
   });
 

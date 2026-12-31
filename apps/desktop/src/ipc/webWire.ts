@@ -200,17 +200,18 @@ export interface CallAskWire {
  * status.
  */
 export type CallAnswerWire =
-	| { readonly value: unknown; readonly asks?: readonly PhoneAsk[] }
 	| {
-			/**
-			 * `nothing`: done, and its value is `undefined`, which JSON does not
-			 * have. `working`: ask again by its id. `never-arrived`: DevHub has no such
-			 * call, so nothing was done. `forgotten`: it was done, and its answer
-			 * is no longer kept.
-			 */
-			readonly state: "nothing" | "working" | "never-arrived" | "forgotten";
+			readonly kind: "done";
+			/** Absent: it is `undefined`, which JSON does not have. */
+			readonly value?: unknown;
 			readonly asks?: readonly PhoneAsk[];
-	  };
+	  }
+	/** Ask again by its id. */
+	| { readonly kind: "working" }
+	/** DevHub has no such call, so nothing was done. */
+	| { readonly kind: "never-arrived" }
+	/** It was done, and its answer is no longer kept. */
+	| { readonly kind: "forgotten" };
 
 /** What a page has of a conversation. */
 const conversationHeld = record({

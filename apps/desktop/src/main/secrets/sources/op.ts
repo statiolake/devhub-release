@@ -280,7 +280,7 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 				? href.trim()
 				: `https://${href.trim()}`;
 			const origin = parseLoginOrigin(text);
-			return "problem" in origin ? [] : [origin.origin];
+			return origin.kind === "refused" ? [] : [origin.value];
 		});
 		if (origins.length === 0) return [];
 		const user = item?.["additional_information"];

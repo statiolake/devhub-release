@@ -21,7 +21,7 @@ describe("the notices, which stand while the person works", () => {
   const stack = { x: 0, y: 60, width: 360, height: 120 };
 
   it("stay in their corner where no page is under them", () => {
-    expect(besidePages(stack, [], 1200, 16)).toBeUndefined();
+    expect(besidePages(stack, [], 1200, 16)).toEqual({ kind: "corner" });
     expect(
       besidePages(
         stack,
@@ -29,16 +29,16 @@ describe("the notices, which stand while the person works", () => {
         1200,
         16,
       ),
-    ).toBeUndefined();
+    ).toEqual({ kind: "corner" });
   });
 
   it("stand left of a page at the window's right, the gutter from it", () => {
     const page = { x: 700, y: 40, width: 500, height: 700 };
-    const right = besidePages(stack, [page], 1200, 16);
-    expect(right).toBe(1200 - 700 + 16);
+    const beside = besidePages(stack, [page], 1200, 16);
+    expect(beside).toEqual({ kind: "beside", right: 1200 - 700 + 16 });
     const box = {
       ...stack,
-      x: 1200 - (typeof right === "number" ? right : 0) - stack.width,
+      x: 1200 - (beside.kind === "beside" ? beside.right : 0) - stack.width,
     };
     expect(boxesOverlap(box, page)).toBe(false);
   });
@@ -48,7 +48,10 @@ describe("the notices, which stand while the person works", () => {
       { x: 900, y: 40, width: 300, height: 700 },
       { x: 500, y: 40, width: 390, height: 700 },
     ];
-    expect(besidePages(stack, pages, 1200, 16)).toBe(1200 - 500 + 16);
+    expect(besidePages(stack, pages, 1200, 16)).toEqual({
+      kind: "beside",
+      right: 1200 - 500 + 16,
+    });
   });
 
   it("stand over the page where the window leaves no room beside it: a float then", () => {
@@ -59,7 +62,7 @@ describe("the notices, which stand while the person works", () => {
         1200,
         16,
       ),
-    ).toBe("over");
+    ).toEqual({ kind: "over" });
   });
 });
 
@@ -69,12 +72,12 @@ describe("the notices and what they never cover", () => {
   const words = { x: 700, y: 90, width: 480, height: 50 };
 
   it("stand under the words, and at the top where they are not under the stack", () => {
-    const top = { right: undefined, down: 0, shown: 1 };
+    const top = { beside: { kind: "corner" }, down: 0, shown: 1 };
     expect(stackPlace(stack, [], [], window, 16)).toEqual(top);
     const aside = { ...words, x: 100 };
     expect(stackPlace(stack, [], [aside], window, 16)).toEqual(top);
     expect(stackPlace(stack, [], [words], window, 16)).toEqual({
-      right: undefined,
+      beside: { kind: "corner" },
       down: 90 + 50 + 16 - 60,
       shown: 1,
     });
@@ -83,7 +86,7 @@ describe("the notices and what they never cover", () => {
   it("stay beside the pages they meet lower down", () => {
     const page = { x: 700, y: 150, width: 500, height: 600 };
     expect(stackPlace(stack, [page], [words], window, 16)).toEqual({
-      right: 1200 - 700 + 16,
+      beside: { kind: "beside", right: 1200 - 700 + 16 },
       down: 0,
       shown: 1,
     });
@@ -106,13 +109,17 @@ describe("the notices and what they never cover", () => {
         16,
       );
     const all = 60 + 150 + 8 + 100 + 8 + 120;
-    expect(at(all + 8)).toEqual({ right: undefined, down: 0, shown: 3 });
+    expect(at(all + 8)).toEqual({
+      beside: { kind: "corner" },
+      down: 0,
+      shown: 3,
+    });
     expect(at(all + 7).shown).toBe(2);
     const two = 60 + 100 + 8 + 120 + 8 + 24;
     expect(at(two + 8).shown).toBe(2);
     expect(at(two + 7).shown).toBe(1);
     // Not even one fits: it is still said.
-    expect(at(80)).toEqual({ right: undefined, down: 0, shown: 1 });
+    expect(at(80)).toEqual({ beside: { kind: "corner" }, down: 0, shown: 1 });
   });
 
   it("are fewer in a window too low for them all", () => {

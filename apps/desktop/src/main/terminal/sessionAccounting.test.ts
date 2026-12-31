@@ -76,8 +76,8 @@ describe("what the model and the state account for", () => {
 
 	it("takes every terminal session", () => {
 		const accounted = sweepAccounting(model, [], true);
-		expect([...accounted.agents]).toEqual([AGENT_ONE]);
-		expect([...accounted.workspaces]).toEqual([WORKSPACE_ONE]);
+		expect([...accounted.agentIds]).toEqual([AGENT_ONE]);
+		expect([...accounted.workspaceIds]).toEqual([WORKSPACE_ONE]);
 		const terminal: OwnedSessionRecord = {
 			kind: "terminal",
 			terminalId: AGENT_ONE,

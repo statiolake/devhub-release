@@ -34,7 +34,7 @@ export interface OneShotCli {
 /** A one-shot run's answer: its final text (trimmed), and the session it kept. */
 export interface OneShotReply {
 	readonly text: string;
-	readonly session: SessionId | undefined;
+	readonly sessionId: SessionId | undefined;
 }
 
 /** A run's output as its CLI's reader is given it. */

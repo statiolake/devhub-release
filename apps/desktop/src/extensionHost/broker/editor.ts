@@ -3,7 +3,7 @@
  * Editor page (`docs/extensions.md`, "The Editor API").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type {
   Decoration,
@@ -28,7 +28,7 @@ const PAGE_TIMEOUT_MS = 30_000;
 
 export interface EditorBroker
   extends Pick<MemberServices, "serve" | "publish" | "subscriptionsOf"> {
-  page(workspace: WorkspaceId): RpcPeer | undefined;
+  page(workspaceId: WorkspaceId): RpcPeer | undefined;
   readonly files: PartFiles;
   main(
     caller: Caller,
@@ -38,15 +38,15 @@ export interface EditorBroker
 }
 
 type Kept = Omit<EditorMarksParams<never>, "items"> & {
-  readonly workspace: WorkspaceId;
+  readonly workspaceId: WorkspaceId;
 } & Marks;
 
 type Marks =
   | { readonly kind: "decorations"; readonly items: readonly Decoration[] }
   | { readonly kind: "diagnostics"; readonly items: readonly Diagnostic[] };
 
-function notOpen(workspace: WorkspaceId, so: string): Error {
-  return refused(`the Editor of ${workspace} is not open, so ${so}`);
+function notOpen(workspaceId: WorkspaceId, so: string): Error {
+  return refused(`the Editor of ${workspaceId} is not open, so ${so}`);
 }
 
 export class BrokerEditor {
@@ -104,16 +104,16 @@ export class BrokerEditor {
   /** `settings.set` at a file; `key` is the setting's whole name. */
   async setBufferSetting(
     caller: Caller,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     file: string,
     key: string,
     value: SettingValue | null,
   ): Promise<void> {
-    const machine = await this.#broker.files.inward(caller, workspace, file);
-    const page = this.#broker.page(workspace);
+    const machine = await this.#broker.files.inward(caller, workspaceId, file);
+    const page = this.#broker.page(workspaceId);
     if (page === undefined)
       throw refused(
-        `${workspace} has no Editor page, so ${machine} has no buffer to set ${key} in`,
+        `${workspaceId} has no Editor page, so ${machine} has no buffer to set ${key} in`,
       );
     await page.request(
       "editor/setBufferSetting",
@@ -122,12 +122,12 @@ export class BrokerEditor {
     );
   }
 
-  pageAttached(workspace: WorkspaceId, page: RpcPeer): void {
+  pageAttached(workspaceId: WorkspaceId, page: RpcPeer): void {
     for (const kept of this.#kept.values()) {
-      if (kept.workspace === workspace) this.#send(page, kept);
+      if (kept.workspaceId === workspaceId) this.#send(page, kept);
     }
     page.on("editor/changed", (change) => {
-      void this.#changed(workspace, change);
+      void this.#changed(workspaceId, change);
     });
   }
 
@@ -135,7 +135,7 @@ export class BrokerEditor {
     for (const [key, kept] of this.#kept) {
       if (kept.repository !== repository) continue;
       this.#kept.delete(key);
-      const page = this.#broker.page(kept.workspace);
+      const page = this.#broker.page(kept.workspaceId);
       if (page !== undefined) this.#send(page, { ...kept, items: [] });
     }
     for (const [id, one] of this.#lists) {
@@ -146,20 +146,20 @@ export class BrokerEditor {
   // ---- the members -----------------------------------------------------------------
 
   async #named(caller: Caller, args: readonly JsonValue[]) {
-    const workspace = read.workspace(args[0]);
+    const workspaceId = read.workspace(args[0]);
     const file = await this.#broker.files.inward(
       caller,
-      workspace,
+      workspaceId,
       read.text(args[1], "the file"),
     );
-    return { workspace, file };
+    return { workspace: workspaceId, file };
   }
 
   async #open(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
     const member = "workspace.editor.open";
-    const { workspace, file } = await this.#named(caller, args);
+    const { workspace: workspaceId, file } = await this.#named(caller, args);
     return this.#broker.main(caller, member, [
-      workspace,
+      workspaceId,
       file,
       ...args.slice(2),
     ]);
@@ -169,8 +169,8 @@ export class BrokerEditor {
     caller: Caller,
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const workspace = read.workspace(args[0]);
-    const page = this.#broker.page(workspace);
+    const workspaceId = read.workspace(args[0]);
+    const page = this.#broker.page(workspaceId);
     if (page === undefined) return [];
     const { documents } = await page.request(
       "editor/documents",
@@ -179,7 +179,7 @@ export class BrokerEditor {
     );
     const named = await this.#broker.files.outward(
       caller.role,
-      workspace,
+      workspaceId,
       documents.map((one) => one.file),
     );
     const out: JsonValue[] = [];
@@ -191,8 +191,8 @@ export class BrokerEditor {
   }
 
   async #read(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
-    const { workspace, file } = await this.#named(caller, args);
-    const page = this.#broker.page(workspace);
+    const { workspace: workspaceId, file } = await this.#named(caller, args);
+    const page = this.#broker.page(workspaceId);
     if (page !== undefined) {
       const { buffer } = await page.request(
         "editor/read",
@@ -206,17 +206,17 @@ export class BrokerEditor {
   }
 
   async #edit(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
-    const workspace = read.workspace(args[0]);
+    const workspaceId = read.workspace(args[0]);
     const asked = read.text(args[1], "the file");
-    const file = await this.#broker.files.inward(caller, workspace, asked);
+    const file = await this.#broker.files.inward(caller, workspaceId, asked);
     const edits = read.items("workspace.editor.edit", "edits", args);
     const version = read.options(args[3])["version"];
     if (typeof version !== "number") {
       throw refused("editor.edit needs the version it was made for");
     }
-    const page = this.#broker.page(workspace);
+    const page = this.#broker.page(workspaceId);
     if (page === undefined) {
-      throw notOpen(workspace, `${asked} has no buffer to edit`);
+      throw notOpen(workspaceId, `${asked} has no buffer to edit`);
     }
     await page.request(
       "editor/edit",
@@ -231,14 +231,14 @@ export class BrokerEditor {
     kind: "decorations" | "diagnostics",
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const workspace = read.workspace(args[0]);
+    const workspaceId = read.workspace(args[0]);
     const name = read.text(
       args[1],
       kind === "decorations" ? "the namespace" : "the source",
     );
     const file = await this.#broker.files.inward(
       caller,
-      workspace,
+      workspaceId,
       read.text(args[2], "the file"),
     );
     const marks: Marks =
@@ -246,16 +246,16 @@ export class BrokerEditor {
         ? { kind, items: read.items("decorations.set", kind, args) }
         : { kind, items: read.items("diagnostics.set", kind, args) };
     const kept: Kept = {
-      workspace,
+      workspaceId,
       repository: caller.extension.repository,
       name,
       file,
       ...marks,
     };
-    const key = [workspace, kept.repository, kind, name, file].join("\u0000");
+    const key = [workspaceId, kept.repository, kind, name, file].join("\u0000");
     if (marks.items.length === 0) this.#kept.delete(key);
     else this.#kept.set(key, kept);
-    const page = this.#broker.page(workspace);
+    const page = this.#broker.page(workspaceId);
     if (page !== undefined) this.#send(page, kept);
     return null;
   }
@@ -275,14 +275,14 @@ export class BrokerEditor {
     caller: Caller,
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const workspace = read.workspace(args[0]);
+    const workspaceId = read.workspace(args[0]);
     const title = read.text(args[1], "the title");
     const body = read.text(args[2], "the text");
     const o = read.options(args[3]);
-    const page = this.#broker.page(workspace);
+    const page = this.#broker.page(workspaceId);
     if (page === undefined) {
       throw notOpen(
-        workspace,
+        workspaceId,
         `the list buffer "${title}" cannot be shown: show its Editor first`,
       );
     }
@@ -301,7 +301,7 @@ export class BrokerEditor {
       PAGE_TIMEOUT_MS,
     );
     this.#lists.set(id, {
-      workspace,
+      workspaceId,
       repository: caller.extension.repository,
     });
     return id;
@@ -316,7 +316,7 @@ export class BrokerEditor {
     if (one === undefined || one.repository !== caller.extension.repository) {
       throw refused(`${id} is not a list buffer of this extension`);
     }
-    const page = this.#broker.page(one.workspace);
+    const page = this.#broker.page(one.workspaceId);
     if (page === undefined) {
       this.#lists.delete(id);
       throw refused(`${id} went with its Editor page`);
@@ -325,19 +325,21 @@ export class BrokerEditor {
   }
 
   async #changed(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     change: BrokerNotifications["editor/changed"],
   ): Promise<void> {
     const subscribers = this.#broker.subscriptionsOf(
       "workspace.editor.onDidChange",
-      ofWorkspace(workspace),
+      ofWorkspace(workspaceId),
     );
     for (const subscriber of subscribers) {
       let file: string | null | undefined;
       try {
-        [file] = await this.#broker.files.outward(subscriber.role, workspace, [
-          change.file,
-        ]);
+        [file] = await this.#broker.files.outward(
+          subscriber.role,
+          workspaceId,
+          [change.file],
+        );
       } catch {
         continue;
       }

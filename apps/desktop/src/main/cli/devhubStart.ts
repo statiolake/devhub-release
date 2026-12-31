@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * DevHub's start, as whoever asks something of DevHub meanwhile meets it
  * (`docs/devhub-cli.md`, "While DevHub starts"). A request waits here, and only
@@ -22,7 +23,7 @@ export interface StartWaiter {
 	readonly held: () => void;
 }
 
-type End<Made> = { readonly made: Made } | { readonly refusal: Refusal };
+type End<Made> = Result<Made, Refusal>;
 
 export class DevhubStart<Made> {
 	#end: End<Made> | undefined;
@@ -37,15 +38,13 @@ export class DevhubStart<Made> {
 	 * failed.
 	 */
 	get made(): Made | undefined {
-		return this.#end !== undefined && "made" in this.#end
-			? this.#end.made
-			: undefined;
+		return this.#end?.kind === "ok" ? this.#end.value : undefined;
 	}
 
 	done(made: Made): void {
 		if (this.#end !== undefined)
 			throw new InvariantViolation("DevHub's start ended twice");
-		this.#finish({ made });
+		this.#finish(ok(made));
 	}
 
 	/**
@@ -54,20 +53,24 @@ export class DevhubStart<Made> {
 	 */
 	failed(error: unknown): void {
 		if (this.#end !== undefined) return;
-		this.#finish({
-			refusal: new Refusal(
-				`DevHub を起動できなかったため、何もしていません。原因を直して DevHub を起動してから、もう一度実行してください。\n原因: ${failureText(error)}`,
+		this.#finish(
+			refused(
+				new Refusal(
+					`DevHub を起動できなかったため、何もしていません。原因を直して DevHub を起動してから、もう一度実行してください。\n原因: ${failureText(error)}`,
+				),
 			),
-		});
+		);
 	}
 
 	quit(): void {
 		if (this.#end !== undefined) return;
-		this.#finish({
-			refusal: new Refusal(
-				"DevHub は起動の途中で終了しました。頼まれたことは何もしていません。DevHub を起動してから、もう一度実行してください。",
+		this.#finish(
+			refused(
+				new Refusal(
+					"DevHub は起動の途中で終了しました。頼まれたことは何もしていません。DevHub を起動してから、もう一度実行してください。",
+				),
 			),
-		});
+		);
 	}
 
 	#finish(end: End<Made>): void {
@@ -77,8 +80,8 @@ export class DevhubStart<Made> {
 
 	async ended(waiter: StartWaiter): Promise<Made> {
 		const end = this.#end ?? (await this.#wait(waiter));
-		if ("refusal" in end) throw end.refusal;
-		return end.made;
+		if (end.kind === "refused") throw end.refusal;
+		return end.value;
 	}
 
 	#wait({ gone, held }: StartWaiter): Promise<End<Made>> {
@@ -91,18 +94,22 @@ export class DevhubStart<Made> {
 				resolve(end);
 			};
 			const left = () => {
-				settle({
-					refusal: new Refusal(
-						"DevHub の起動を待つあいだに取りやめられたため、何もしていません。",
+				settle(
+					refused(
+						new Refusal(
+							"DevHub の起動を待つあいだに取りやめられたため、何もしていません。",
+						),
 					),
-				});
+				);
 			};
 			const limit = setTimeout(() => {
-				settle({
-					refusal: new Refusal(
-						`DevHub の起動が ${limitLength(START_LIMIT_MS)}たっても終わらないため、待つのをやめました。何もしていません。DevHub のウインドウが開くのを確かめてから、もう一度実行してください。開かなければ、DevHub を終了して起動し直してください。`,
+				settle(
+					refused(
+						new Refusal(
+							`DevHub の起動が ${limitLength(START_LIMIT_MS)}たっても終わらないため、待つのをやめました。何もしていません。DevHub のウインドウが開くのを確かめてから、もう一度実行してください。開かなければ、DevHub を終了して起動し直してください。`,
+						),
 					),
-				});
+				);
 			}, START_LIMIT_MS);
 			this.#waiting.add(settle);
 			gone.addEventListener("abort", left, { once: true });

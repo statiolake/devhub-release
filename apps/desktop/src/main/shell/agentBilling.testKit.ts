@@ -2,7 +2,7 @@ import { anExecResult } from "../runtime/runtime.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import type { AgentProfileId } from "../../model/ids.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
-import type { KeyState } from "../../model/apiKey.js";
+import { KEY_REGISTERED, type KeyState } from "../../model/apiKey.js";
 import { defaultConfig, type Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
@@ -64,7 +64,7 @@ export function billingIn(
 	};
 	const keys = new Map<string, KeyState>();
 	const keyState = (source: SecretRef): KeyState =>
-		keys.get(source.uri) ?? "registered";
+		keys.get(source.uri) ?? KEY_REGISTERED;
 	let credit = true;
 	const billing = new AgentBilling({
 		config: () => config,
@@ -81,7 +81,7 @@ export function billingIn(
 		}),
 		keyProbe: {
 			state: keyState,
-			readable: (source) => keyState(source) === "registered",
+			readable: (source) => keyState(source).kind === "registered",
 			known: async (source) => keyState(source),
 			settled: async (source) => keyState(source),
 			learned: (source, state) => {

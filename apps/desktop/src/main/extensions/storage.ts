@@ -4,7 +4,7 @@
  * (`secrets.ts`).
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import {
 	machineIdOf,
 	isMachineId,

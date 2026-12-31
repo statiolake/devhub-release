@@ -121,7 +121,7 @@ export class PageFloat {
     this.follow(this.now, JSON.stringify(this.shown()?.anchor));
   }
 
-  private standing({ buffer }: Mounted): string {
+  private standing({ bufferId: buffer }: Mounted): string {
     const entry = this.editor.session.buffers.get(buffer);
     return JSON.stringify([
       entry !== undefined && isModified(entry),
@@ -162,7 +162,7 @@ export class PageFloat {
   }
 
   sayAtCursor(m: Mounted, text: string): void {
-    if (this.editor.session.current !== m.window) return;
+    if (this.editor.session.current !== m.windowId) return;
     const set = m.engine.cursors;
     const at = primaryOf(set).head;
     if (m.editor.getScrolledVisiblePosition(at) === null) return;
@@ -211,7 +211,7 @@ export class PageFloat {
     const { asked } = this;
     this.asked = undefined;
     if (asked !== undefined) {
-      if (this.editor.session.current === asked.m.window)
+      if (this.editor.session.current === asked.m.windowId)
         this.openOn(asked.m, asked.request);
       return;
     }
@@ -220,8 +220,8 @@ export class PageFloat {
     const set = open.m.engine.cursors;
     const head = primaryOf(set).head;
     if (
-      this.editor.mounted.get(open.m.window) !== open.m ||
-      this.editor.session.current !== open.m.window ||
+      this.editor.mounted.get(open.m.windowId) !== open.m ||
+      this.editor.session.current !== open.m.windowId ||
       (open.standing !== undefined &&
         open.standing !== this.standing(open.m)) ||
       (open.request.follows !== true &&
@@ -234,7 +234,7 @@ export class PageFloat {
   /** None when its window is not drawn. */
   shown(): FloatShown | undefined {
     const open = this.now;
-    if (open === undefined || !this.editor.drawn(open.m.window))
+    if (open === undefined || !this.editor.drawn(open.m.windowId))
       return undefined;
     const at = open.m.editor.getScrolledVisiblePosition(open.request.at);
     if (at === null) return undefined;

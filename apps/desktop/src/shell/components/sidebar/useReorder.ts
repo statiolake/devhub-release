@@ -21,7 +21,7 @@
  * the window and never under this list.
  */
 
-import type { RowId } from "../../../model/workspaceOrder";
+import type { Gap } from "../../../model/workspaceOrder";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppSnapshotWire } from "../../../ipc/appShell";
 import { carryPage, DRAGGED_PAGE_TYPE } from "../../pageDrops/registry";
@@ -32,6 +32,8 @@ import {
   edgeScroll,
   gapAtY,
   gapOver,
+  type Row,
+  sameRow,
   halfOf,
   type DragSource,
 } from "./reorder";
@@ -69,14 +71,17 @@ export interface Reorder {
 
 interface DragState {
   readonly source: DragSource;
-  /** The row the line is in front of; `undefined` is the end of the range. */
-  readonly before: RowId | undefined;
-  /** Whether the pointer is over a gap this row may use at all. */
-  readonly over: boolean;
+  /** The gap the pointer is over, of those this row may use. */
+  readonly gap: Gap<Row> | undefined;
 }
 
+const sameGap = (one: Gap<Row>, other: Gap<Row>): boolean =>
+  one.kind === "end"
+    ? other.kind === "end"
+    : other.kind === "before" && sameRow(one.row, other.row);
+
 /** No drag: no lane, the same empty one each time. */
-const NO_LANE: readonly RowId[] = [];
+const NO_LANE: readonly Row[] = [];
 
 export function useReorder(snapshot: AppSnapshotWire): Reorder {
   const dispatch = useSidebarDispatch();
@@ -95,12 +100,12 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
   );
 
   const hover = useCallback(
-    (event: React.DragEvent, gap: RowId | undefined) => {
+    (event: React.DragEvent, gap: Gap<Row>) => {
       if (!drag) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      if (drag.over && drag.before === gap) return;
-      setDrag({ ...drag, before: gap, over: true });
+      if (drag.gap !== undefined && sameGap(drag.gap, gap)) return;
+      setDrag({ ...drag, gap });
     },
     [drag],
   );
@@ -110,8 +115,8 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
       if (!drag) return;
       event.preventDefault();
       setDrag(undefined);
-      if (!drag.over) return;
-      const intent = dropIntent(latest.current, drag.source, drag.before);
+      if (drag.gap === undefined) return;
+      const intent = dropIntent(latest.current, drag.source, drag.gap);
       if (intent) dispatch(intent);
     },
     [dispatch, drag],
@@ -119,9 +124,9 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
 
   const rowProps = useCallback(
     (source: DragSource): RowDragProps => {
-      const dragging = drag?.source.id === source.id;
-      const inLane = lane.includes(source.id);
-      const showsLine = drag !== undefined && drag.over && inLane;
+      const dragging = drag !== undefined && sameRow(drag.source, source);
+      const inLane = lane.some((row) => sameRow(row, source));
+      const gap = inLane ? drag?.gap : undefined;
       return {
         draggable: true,
         "data-reorder-id": source.id,
@@ -133,12 +138,12 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
                 ? ("true" as const)
                 : ("false" as const),
             }),
-        ...(showsLine && drag.before === source.id
+        ...(gap?.kind === "before" && sameRow(gap.row, source)
           ? { "data-drop-before": "true" as const }
           : {}),
         // The one gap no row can name: the end of the range. It is drawn on the
         // last row of the range instead, below it.
-        ...(showsLine && drag.before === undefined && lane.at(-1) === source.id
+        ...(gap?.kind === "end" && sameRow(lane.at(-1)!, source)
           ? { "data-drop-after": "true" as const }
           : {}),
         onDragStart: (event) => {
@@ -162,7 +167,7 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
               content: { kind: "agent", agentId: source.id },
             });
           }
-          setDrag({ source, before: undefined, over: false });
+          setDrag({ source, gap: undefined });
         },
         onDragOver: (event) => {
           const current = drag;
@@ -180,14 +185,15 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
             latest.current,
             current.source,
             rows,
-            source.id,
+            source,
             halfOf(event.currentTarget.getBoundingClientRect(), event.clientY),
           );
-          if (gap === "none") {
+          if (gap === undefined) {
             // Not a place this row may land. No `preventDefault`, which is how
             // the browser is told this is not a drop target — the pointer says
             // so without anything here having to draw a refusal.
-            if (current.over) setDrag({ ...current, over: false });
+            if (current.gap !== undefined)
+              setDrag({ ...current, gap: undefined });
             return;
           }
           hover(event, gap);
@@ -208,15 +214,15 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
 
   const regionProps = useMemo((): RegionDragProps => {
     const gapIn = (region: HTMLElement, clientY: number) => {
-      const drawn = lane.flatMap((id) => {
+      const drawn = lane.flatMap((row) => {
         const element = region.querySelector<HTMLElement>(
-          `[data-reorder-id="${CSS.escape(id)}"]`,
+          `[data-reorder-id="${CSS.escape(row.id)}"]`,
         );
         return element === null
           ? []
-          : [{ id, rect: element.getBoundingClientRect() }];
+          : [{ row, rect: element.getBoundingClientRect() }];
       });
-      return drawn.length === 0 ? "none" : gapAtY(drawn, clientY);
+      return drawn.length === 0 ? undefined : gapAtY(drawn, clientY);
     };
     return {
       onDragOverCapture: (event) => {
@@ -228,7 +234,7 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
       onDragOver: (event) => {
         if (!drag) return;
         const gap = gapIn(event.currentTarget, event.clientY);
-        if (gap !== "none") hover(event, gap);
+        if (gap !== undefined) hover(event, gap);
       },
       onDrop: drop,
     };

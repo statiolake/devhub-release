@@ -95,9 +95,9 @@ export class ExtensionHost {
       },
       ...(servesUi
         ? {
-            folderOf: async (workspace: WorkspaceId) => {
+            folderOf: async (workspaceId: WorkspaceId) => {
               return (
-                await this.#mainRpc().request("host/folder", { workspace })
+                await this.#mainRpc().request("host/folder", { workspaceId })
               ).folder;
             },
           }
@@ -150,7 +150,7 @@ export class ExtensionHost {
           .map((other) => this.#ping(other)),
       ),
     }));
-    if (peer.kind === "page") this.#lsp.attachPage(rpc, peer.workspace);
+    if (peer.kind === "page") this.#lsp.attachPage(rpc, peer.workspaceId);
     if (peer.kind === "ui") this.#lsp.attachBroker(rpc);
     this.#options.attach?.(peer, rpc, place);
     if (peer.kind === "main") {

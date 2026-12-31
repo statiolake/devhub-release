@@ -27,7 +27,11 @@ const on = (id: string, sequence: number) =>
   });
 
 function find(element: HTMLElement, open = false): PageFind {
-  return { element: () => element, open, act: vi.fn() };
+  return {
+    element: () => element,
+    here: { kind: open ? "open" : "closed" },
+    act: vi.fn(),
+  };
 }
 
 beforeEach(() => {
@@ -69,15 +73,15 @@ describe("the finds", () => {
 
   it("tells main what can be found where the keyboard is, as it changes", () => {
     const [a] = [page("a"), page("b")];
-    expect(findHere).toHaveBeenLastCalledWith("none");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "none" });
     on("a", 1);
     const closed = registerFind(find(a));
-    expect(findHere).toHaveBeenLastCalledWith("closed");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "closed" });
     closed();
     ends.push(registerFind(find(a, true)));
-    expect(findHere).toHaveBeenLastCalledWith("open");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "open" });
     on("b", 2);
-    expect(findHere).toHaveBeenLastCalledWith("none");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "none" });
   });
 
   it("is the page's still while a sheet over it has the keyboard", () => {
@@ -85,7 +89,7 @@ describe("the finds", () => {
     ends.push(registerFind(a));
     on("a", 1);
     place({ identity: { kind: "picker" }, sequence: 2 });
-    expect(findHere).toHaveBeenLastCalledWith("closed");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "closed" });
     press("open");
     expect(a.act).toHaveBeenCalledWith("open");
   });
@@ -96,8 +100,8 @@ describe("the finds", () => {
     document.body.append(element);
     // A child's find is known before its pane's region is.
     ends.push(registerFind(find(element)));
-    expect(findHere).toHaveBeenLastCalledWith("none");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "none" });
     ends.push(registerRegion(terminalPane(aPageId("late")), element));
-    expect(findHere).toHaveBeenLastCalledWith("closed");
+    expect(findHere).toHaveBeenLastCalledWith({ kind: "closed" });
   });
 });

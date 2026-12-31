@@ -94,7 +94,7 @@ function dragged(onB?: PageDrop["page"]) {
           data-pane="b"
           data-drop-page="page:w1:agent:b"
         />
-        <output>{[...(drag?.panes ?? [])].join()}</output>
+        <output>{[...(drag?.paneIds ?? [])].join()}</output>
       </>
     );
   }
@@ -123,7 +123,8 @@ function taking() {
   return {
     take,
     page: {
-      over: () => ({ effect: "move", says: "グループにする" }) as const,
+      over: () =>
+        ({ kind: "lands", effect: "move", says: "グループにする" }) as const,
       take,
     },
   };
@@ -182,7 +183,11 @@ describe("a pane dragged by its grip", () => {
   it("does nothing where it is refused, and says why", () => {
     const take = vi.fn(() => Promise.resolve());
     const { acted, at, said } = dragged({
-      over: () => ({ refused: "グループにできません", reason: "もういます。" }),
+      over: () => ({
+        kind: "refused",
+        refused: "グループにできません",
+        reason: "もういます。",
+      }),
       take,
     });
     at("pointermove", { ...MIDDLE_OF_B, shiftKey: true });

@@ -131,7 +131,7 @@ export class TellService {
 	}
 
 	taskOf(caller: TellCaller): TaskNumber | undefined {
-		const id = new TellCall(this.ports, caller).sessionContext()?.task;
+		const id = new TellCall(this.ports, caller).sessionContext()?.taskId;
 		return id && this.ports.orchestrator.marks.taskNumber(id);
 	}
 
@@ -235,7 +235,7 @@ export class TellService {
 				: {
 						context,
 						also: judgement.also,
-						tasks: subjects.tasks,
+						taskIds: subjects.tasks,
 					};
 		const needs = cardNeeds(this.ports, command);
 		if (needs !== undefined)

@@ -89,7 +89,7 @@ export class KeyboardPlace {
 	inSidebar = false;
 
 	/** As the document says it (`WINDOW_CALLS.findHere`). */
-	findHere: FindHere = "none";
+	findHere: FindHere = { kind: "none" };
 
 	/**
 	 * A find command on the page with the keyboard. Answers whether it took the
@@ -98,9 +98,9 @@ export class KeyboardPlace {
 	findInPage(act: FindAct): boolean {
 		if (shellWindow().modals.isAsking()) return false;
 		const here = this.findHere;
-		if (typeof here === "object") {
+		if (here.kind === "own") {
 			if (here.own[act].length === 0) return false;
-		} else if (here === "none" || (act !== "open" && here !== "open"))
+		} else if (here.kind === "none" || (act !== "open" && here.kind !== "open"))
 			return false;
 		this.#ports.tell(WINDOW_CALLS.onFindInPage, act);
 		return true;
@@ -117,8 +117,13 @@ export class KeyboardPlace {
 	}
 
 	surface(region: DocumentRegion): KeySurface {
-		const bar = this.findHere === "closed" || this.findHere === "open";
-		return { region, ...(bar ? { preview: true as const } : {}) };
+		const bar =
+			this.findHere.kind === "closed" || this.findHere.kind === "open";
+		return {
+			kind: "document",
+			region,
+			...(bar ? { preview: true as const } : {}),
+		};
 	}
 
 	/**
@@ -129,7 +134,7 @@ export class KeyboardPlace {
 	readOut(bindings: readonly Binding[]): readonly Binding[] {
 		const here = this.findHere;
 		const own =
-			typeof here !== "object"
+			here.kind !== "own"
 				? []
 				: FIND_COMMANDS.flatMap(([act, command]) =>
 						here.own[act].map(
@@ -138,7 +143,7 @@ export class KeyboardPlace {
 								place: "editor",
 								command,
 								args: [],
-								source: "default",
+								source: { kind: "default" },
 							}),
 						),
 					);

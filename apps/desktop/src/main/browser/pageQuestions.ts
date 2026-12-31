@@ -163,9 +163,9 @@ export class PageQuestions {
 		},
 	): PutQuestion<W> {
 		const { id, answer } = this.ports.questions.put<W>({
-			who: "ブラウザのページ",
+			who: { kind: "named", name: "ブラウザのページ" },
 			workspaceId,
-			about: ASKED_FOR.browser,
+			about: { kind: "part", part: ASKED_FOR.browser },
 			title: asked.what,
 			cliRefusal: ANSWERED_IN_PANE,
 			act: undefined,
@@ -325,13 +325,15 @@ export class PageQuestions {
 	 * A page the person follows asks to leave for another scheme. One an Agent
 	 * follows is refused before it gets here (`WorkspaceBrowserImpl.handOut`).
 	 */
-	external(workspaceId: WorkspaceId, url: string, tab: PageId): void {
-		this.askExternal(workspaceId, url, "page", tab).catch((error: unknown) => {
-			// Said, not hidden: the page's link was not asked.
-			console.error(
-				`[devhub] browser: a page's link to another app was not asked: ${failureText(error)}`,
-			);
-		});
+	external(workspaceId: WorkspaceId, url: string, tabId: PageId): void {
+		this.askExternal(workspaceId, url, "page", tabId).catch(
+			(error: unknown) => {
+				// Said, not hidden: the page's link was not asked.
+				console.error(
+					`[devhub] browser: a page's link to another app was not asked: ${failureText(error)}`,
+				);
+			},
+		);
 	}
 
 	/**
@@ -351,13 +353,13 @@ export class PageQuestions {
 		workspaceId: WorkspaceId,
 		url: string,
 		by: OutsideAsker = "person",
-		tab?: PageId,
+		tabId?: PageId,
 	): Promise<void> {
 		const link = outsideLink(url);
 		if (link.kind === "refused") throw new Refusal(link.reason);
 		const subject = {
 			url,
-			...(tab === undefined ? {} : { from: { workspaceId, pageId: tab } }),
+			...(tabId === undefined ? {} : { from: { workspaceId, pageId: tabId } }),
 		};
 		const verdict = this.outside.ask(subject, workspaceId, by);
 		if (verdict.kind === "answered") return;

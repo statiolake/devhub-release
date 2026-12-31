@@ -1,3 +1,4 @@
+import { KEY_MISSING, KEY_REGISTERED } from "../../model/apiKey.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { entryId, type EntryId } from "../../model/conversation.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
@@ -114,10 +115,10 @@ function harness(
 			settings.unread === null
 				? undefined
 				: settings.unread !== undefined
-					? { unread: settings.unread }
+					? { kind: "unread", why: settings.unread }
 					: settings.key
-						? "registered"
-						: "missing",
+						? KEY_REGISTERED
+						: KEY_MISSING,
 		records: {
 			get: (id) => records.get(id),
 			set: (id, record) => {
@@ -556,7 +557,7 @@ describe("Claude's two backends", () => {
 		expect(h.billing.choice(PROFILE)).not.toBe("api");
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		expect(h.billing.choice(PROFILE)).toBe("api");
-		h.billing.startOnApi({ agentId: anAgentId("a2"), profile: PROFILE });
+		h.billing.startOnApi({ agentId: anAgentId("a2"), profileId: PROFILE });
 		h.started(anAgentId("a2"));
 		expect(h.billing.onApi(anAgentId("a2"))).toBe(true);
 		h.advance(60_000 + RESET_MARGIN_MS);
@@ -567,7 +568,7 @@ describe("Claude's two backends", () => {
 		const h = harness();
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		const started = h.now();
-		h.billing.startOnApi({ agentId: anAgentId("a2"), profile: PROFILE });
+		h.billing.startOnApi({ agentId: anAgentId("a2"), profileId: PROFILE });
 		h.started(anAgentId("a2"));
 		h.advance(5_000);
 		expect(
@@ -1052,16 +1053,16 @@ describe("the hard monthly limit (api_monthly_limit_usd)", () => {
 		const id = anAgentId("a1");
 		h.billing.noteExhausted(h.now() + 60_000, "weekly", "");
 		// A CLI woken for a message: what any start of an Agent's CLI asks.
-		h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
+		h.billing.startOnApi({ agentId: id, profileId: anAgentProfileId("") });
 		expect(h.started(id)).toBe(true);
 		const record = h.records.get(id);
 		h.advance(1);
-		h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
+		h.billing.startOnApi({ agentId: id, profileId: anAgentProfileId("") });
 		expect(h.started(id)).toBe(true);
 		expect(h.records.get(id)).toEqual(record);
 		// Taken back to the subscription by the restart whose start asks the same.
 		h.settings.onStart = () =>
-			h.billing.startOnApi({ agentId: id, profile: anAgentProfileId("") });
+			h.billing.startOnApi({ agentId: id, profileId: anAgentProfileId("") });
 		h.settings.back = true;
 		h.billing.observe(h.agent("idle"));
 		await nextMoment();
@@ -1393,7 +1394,7 @@ describe("what is known of a key (KeyProbe)", () => {
 		);
 		expect(probe.state(source)).toBeUndefined();
 		await nextMoment();
-		expect(probe.state(source)).toBe("missing");
+		expect(probe.state(source)).toEqual(KEY_MISSING);
 		expect(changed).toBe(1);
 	});
 	it("asks at most once in its time of each source, until told to forget", async () => {
@@ -1413,8 +1414,8 @@ describe("what is known of a key (KeyProbe)", () => {
 		await round();
 		await round();
 		expect(asked).toEqual([source.uri, other.uri]);
-		expect(probe.state(source)).toBe("registered");
-		expect(probe.state(other)).toBe("missing");
+		expect(probe.state(source)).toEqual(KEY_REGISTERED);
+		expect(probe.state(other)).toEqual(KEY_MISSING);
 		probe.invalidate();
 		await round();
 		expect(asked).toHaveLength(4);
@@ -1430,13 +1431,13 @@ describe("what is known of a key (KeyProbe)", () => {
 		);
 		// The answer to a question asked before is not newer.
 		probe.state(source);
-		probe.learned(source, { unread: "locked" });
+		probe.learned(source, { kind: "unread", why: "locked" });
 		await nextMoment();
-		expect(probe.state(source)).toEqual({ unread: "locked" });
+		expect(probe.state(source)).toEqual({ kind: "unread", why: "locked" });
 		now += 60_000;
 		probe.state(source);
 		await nextMoment();
-		expect(probe.state(source)).toBe("registered");
+		expect(probe.state(source)).toEqual(KEY_REGISTERED);
 	});
 	it("gives everyone who waits the newest answer, whichever question comes back first", async () => {
 		const answers: ((there: boolean) => void)[] = [];
@@ -1454,11 +1455,11 @@ describe("what is known of a key (KeyProbe)", () => {
 		expect(probe.state(source)).toBeUndefined();
 		answers[1]!(true);
 		expect(await Promise.all([first, second, stored])).toEqual([
-			"registered",
-			"registered",
-			"registered",
+			KEY_REGISTERED,
+			KEY_REGISTERED,
+			KEY_REGISTERED,
 		]);
-		expect(probe.state(source)).toBe("registered");
+		expect(probe.state(source)).toEqual(KEY_REGISTERED);
 	});
 	it("asks again for one that waited while the store changed", async () => {
 		const answers: ((there: boolean) => void)[] = [];
@@ -1470,7 +1471,7 @@ describe("what is known of a key (KeyProbe)", () => {
 		answers[0]!(false);
 		await nextMoment();
 		answers[1]!(true);
-		expect(await waiting).toBe("registered");
+		expect(await waiting).toEqual(KEY_REGISTERED);
 	});
 	it("is not asked again at a start while what a read came to stands", async () => {
 		let asked = 0;
@@ -1478,8 +1479,11 @@ describe("what is known of a key (KeyProbe)", () => {
 			asked += 1;
 			return Promise.resolve(true);
 		});
-		probe.learned(source, { unread: "locked" });
-		expect(await probe.known(source)).toEqual({ unread: "locked" });
+		probe.learned(source, { kind: "unread", why: "locked" });
+		expect(await probe.known(source)).toEqual({
+			kind: "unread",
+			why: "locked",
+		});
 		expect(asked).toBe(0);
 	});
 	it("is asked anew and waited for once a key was stored, and that stands for the next reader", async () => {
@@ -1493,7 +1497,7 @@ describe("what is known of a key (KeyProbe)", () => {
 		probe.state(source);
 		await nextMoment();
 		stored = true;
-		expect(await probe.settled(source)).toBe("registered");
+		expect(await probe.settled(source)).toEqual(KEY_REGISTERED);
 		expect(probe.readable(source)).toBe(true);
 		expect(changed).toBe(2);
 	});

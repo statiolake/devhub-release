@@ -31,10 +31,10 @@ export class FailedPackages {
 	}
 
 	/** None takes back what was said of `workspace`. */
-	of(workspace: WorkspaceId, problems: readonly SettingsProblem[]): void {
+	of(workspaceId: WorkspaceId, problems: readonly SettingsProblem[]): void {
 		if (problems.length === 0) {
-			if (!this.#failed.delete(workspace)) return;
-		} else this.#failed.set(workspace, problems);
+			if (!this.#failed.delete(workspaceId)) return;
+		} else this.#failed.set(workspaceId, problems);
 		this.#say();
 	}
 

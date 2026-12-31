@@ -3,7 +3,7 @@
  * and Retry (`docs/extensions.md`, "Packaging, versions, updates").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { InstallEnvironment } from "./install.js";
 import type {
 	ExtensionRuntime,
@@ -211,8 +211,9 @@ export class ExtensionService {
 			);
 		}
 		const read = readVersion(this.#options.root, locked);
-		if ("problem" in read) throw new InstallRefused(read.problem, "invalid");
-		lock.recordApproval(repository, capabilitiesAsked(read.manifest));
+		if (read.kind === "refused")
+			throw new InstallRefused(read.refusal.problem, "invalid");
+		lock.recordApproval(repository, capabilitiesAsked(read.value.manifest));
 		this.#options.changed?.();
 	}
 

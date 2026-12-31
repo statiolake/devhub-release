@@ -17,7 +17,7 @@ const SESSION_NOW_TIMEOUT_MS = 3_000;
 
 /** What an Agent that closes leaves, to go on with when it is opened again. */
 export interface Leaving {
-	readonly session: SessionId | undefined;
+	readonly sessionId: SessionId | undefined;
 	readonly carries: readonly string[];
 	/**
 	 * Its conversation was not read back in time: a loop or a goal it may have is
@@ -50,12 +50,12 @@ export class OpenSessions {
 			return undefined;
 		}
 		try {
-			const session = await withDeadline(
+			const sessionId = await withDeadline(
 				wiring.conversations.session(agentId),
 				SESSION_NOW_TIMEOUT_MS,
 				"セッションに時間内に伝えられませんでした",
 			);
-			return session;
+			return sessionId;
 		} catch (error: unknown) {
 			console.warn(
 				`[devhub] the session of Agent ${agentId} could not be told: ${failureText(error)}`,
@@ -75,19 +75,19 @@ export class OpenSessions {
 			!turnReadable(agent) ||
 			!isFollowedKind(agent.profile.kind)
 		)
-			return { session: undefined, carries: [] };
+			return { sessionId: undefined, carries: [] };
 		const wiring = this.#ports.services.agents;
 		try {
 			const { sessionId, carries } = await wiring.conversations.readBack(
 				agentId,
 				SESSION_NOW_TIMEOUT_MS,
 			);
-			return { session: sessionId, carries };
+			return { sessionId, carries };
 		} catch (error: unknown) {
 			console.warn(
 				`[devhub] the conversation of Agent ${agentId} was not read before it was closed: ${failureText(error)}`,
 			);
-			return { session: this.recorded(agentId), carries: [], unread: true };
+			return { sessionId: this.recorded(agentId), carries: [], unread: true };
 		}
 	}
 
@@ -95,11 +95,12 @@ export class OpenSessions {
 	 * The open Agent that is on `session`, or is starting on it: a session is one
 	 * Agent's, so whoever asks to go on with it is taken to that one.
 	 */
-	holder(session: SessionId): Agent | undefined {
+	holder(sessionId: SessionId): Agent | undefined {
 		return this.#ports
 			.model()
 			.agents.find(
-				(agent) => agent.ask?.resume === session || agent.session === session,
+				(agent) =>
+					agent.ask?.resume === sessionId || agent.session === sessionId,
 			);
 	}
 

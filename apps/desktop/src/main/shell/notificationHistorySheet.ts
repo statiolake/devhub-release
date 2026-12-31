@@ -25,7 +25,7 @@ export async function openNotificationHistory(
 			? {}
 			: { confirmed: { row: confirmedRow, action: confirmed.action } }),
 	});
-	const pressed = historyPressed(chosen);
+	const pressed = chosen === undefined ? undefined : historyPressed(chosen);
 	const entry = pressed === undefined ? undefined : entries[pressed.row];
 	if (pressed === undefined || entry === undefined) return;
 	// A button that leaves its entry as it was (詳細をコピー) leaves the history

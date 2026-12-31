@@ -46,7 +46,7 @@
  * thing" and "close the big thing".
  */
 
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import { HAND_OVER_LABEL } from "./rowOffers.js";
 import { PREVIEW_NAME } from "./editorSession.js";
 import { BROWSER_OPENER_LABELS } from "./fileOpeners.js";
@@ -1445,9 +1445,9 @@ export type AgentProfileCommandId = `agent_profile:${string}`;
 const AGENT_PROFILE_COMMAND = new RegExp(`^agent_profile:(${ID_IN_COMMAND})$`);
 
 export function agentProfileCommandId(
-  profile: AgentProfileId,
+  profileId: AgentProfileId,
 ): AgentProfileCommandId {
-  return `agent_profile:${profile}`;
+  return `agent_profile:${profileId}`;
 }
 
 export function agentProfileOf(id: string): AgentProfileId | undefined {

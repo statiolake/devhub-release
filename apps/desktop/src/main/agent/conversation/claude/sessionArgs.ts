@@ -70,16 +70,16 @@ export const CLAUDE_SESSION_WORDS: SessionWords = {
 };
 
 /** The arguments that resume `session` as it was up to its message `cut`: a rewind's. */
-export function cutArgs(session: SessionId, cut: string): readonly string[] {
-	return [RESUME, session, RESUME_AT, cut];
+export function cutArgs(sessionId: SessionId, cut: string): readonly string[] {
+	return [RESUME, sessionId, RESUME_AT, cut];
 }
 
 /**
  * `--fork-session` comes last, so nothing reading the argv takes the fork for a
  * launch that resumed the original (`resumedSession`).
  */
-export function forkArgs(session: SessionId): readonly string[] {
-	return [RESUME, session, FORK_SESSION];
+export function forkArgs(sessionId: SessionId): readonly string[] {
+	return [RESUME, sessionId, FORK_SESSION];
 }
 
 /** Whether Claude's `args` fork a session they name (`forkArgs`), whatever follows them. */

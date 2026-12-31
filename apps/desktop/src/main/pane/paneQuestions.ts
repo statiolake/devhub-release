@@ -15,6 +15,7 @@ import {
 	type StandingQuestion,
 	notDoneUnanswered,
 	aboutText,
+	askerText,
 } from "../questions/questions.js";
 import {
 	type PaneAnswer,
@@ -148,7 +149,7 @@ export class PaneQuestions {
 function asksAnswer(asked: readonly StandingQuestion[]): PaneAnswer {
 	const asks = asked.map((one) => ({
 		id: one.id,
-		who: one.who,
+		who: askerText(one.who),
 		...(one.workspaceId === undefined ? {} : { workspaceId: one.workspaceId }),
 		pane: aboutText(one.about),
 		what: one.what,

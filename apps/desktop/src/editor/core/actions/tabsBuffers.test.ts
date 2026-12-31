@@ -91,7 +91,7 @@ describe("]b [b ]B [B", () => {
     for (const keys of ["]b", "]B", "3<C-^>"]) {
       const v = vim("a‖bc", { session: store("a", "b", "c") }).keys(keys);
       expect(v.services?.state.get(jumpList, 1).entries).toMatchObject([
-        { buffer: 1 },
+        { bufferId: 1 },
       ]);
     }
   });

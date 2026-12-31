@@ -64,7 +64,7 @@ export class StreamLink {
 				return;
 			}
 			if (!this.#open.has(frame.port)) continue;
-			if ("end" in frame) {
+			if (frame.kind === "end") {
 				this.#open.delete(frame.port);
 				port.close();
 				this.#maybeEndStdin();
@@ -92,7 +92,7 @@ export class StreamLink {
 		if (this.#over || !this.#open.has(number)) return;
 		let bytes: Uint8Array;
 		try {
-			bytes = encodeLinkFrame({ port: number, message });
+			bytes = encodeLinkFrame({ kind: "message", port: number, message });
 		} catch (error: unknown) {
 			if (!(error instanceof LinkFrameError)) throw error;
 			this.#faulted(error.message);
@@ -104,7 +104,7 @@ export class StreamLink {
 	#closedHere(number: number): void {
 		if (!this.#open.delete(number)) return;
 		if (!this.#over) {
-			this.#stdin.write(encodeLinkFrame({ port: number, end: true }));
+			this.#stdin.write(encodeLinkFrame({ kind: "end", port: number }));
 		}
 		this.#maybeEndStdin();
 	}

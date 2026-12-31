@@ -9,7 +9,7 @@ import type { SessionMetaRecord } from "./sessionMeta.js";
 import type { AgentId, SessionId, AgentProfileId } from "./ids.js";
 
 export interface PastSession
-  extends Pick<KnownSession, "meta" | "model" | "liveAgentId"> {
+  extends Pick<KnownSession, "meta" | "model" | "effort" | "liveAgentId"> {
   /** Claude's session id, Codex's thread id: what the launch resumes. */
   readonly id: SessionId;
   /** Its first message when it has none. */
@@ -86,7 +86,9 @@ export type SessionScope = (typeof SESSION_SCOPES)[number];
  * (`SessionMetaKeeper`).
  */
 export interface KnownSession
-  extends Partial<Pick<SessionMetaRecord, "name" | "meta" | "model">> {
+  extends Partial<
+    Pick<SessionMetaRecord, "name" | "meta" | "model" | "effort">
+  > {
   readonly managed?: boolean;
   readonly liveAgentId?: AgentId;
 }

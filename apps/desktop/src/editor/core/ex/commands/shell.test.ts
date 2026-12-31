@@ -1,4 +1,4 @@
-import { ok } from "../../../../model/result.js";
+import { ok, refused } from "../../../../model/result.js";
 import { coded } from "../../../../model/vimErrors";
 import type {
   ShellOutcome,
@@ -96,75 +96,87 @@ function shellVim(notation: string): { v: Vim; sh: FakeShell } {
 
 describe("expansion", () => {
   it("! is the previous command, \\! and \\% themselves", () => {
-    expect(expandShellBang("make && !", "ls")).toEqual({ cmd: "make && ls" });
-    expect(expandShellBang("echo \\! \\%", undefined)).toEqual({
-      cmd: "echo ! \\%",
-    });
-    expect(expandShellBang("!", undefined)).toEqual({
-      error: coded("E34", "以前のシェルコマンドがありません"),
-    });
+    expect(expandShellBang("make && !", "ls")).toEqual(ok("make && ls"));
+    expect(expandShellBang("echo \\! \\%", undefined)).toEqual(
+      ok("echo ! \\%"),
+    );
+    expect(expandShellBang("!", undefined)).toEqual(
+      refused(coded("E34", "以前のシェルコマンドがありません")),
+    );
   });
 
   it("% is the file, relative to the folder, with modifiers", () => {
     const ctx = { cwd: "/ws", current: "/ws/src/a.test.ts" };
     expect(
       expandShellPercent("wc -l % %:h %:t %:r %:e %:p %:p:h \\%", ctx),
-    ).toMatchObject({
-      shown:
-        "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
-      paths: [
-        "src/a.test.ts",
-        "src",
-        "a.test.ts",
-        "src/a.test",
-        "ts",
-        "/ws/src/a.test.ts",
-        "/ws/src",
-      ],
-    });
+    ).toMatchObject(
+      ok({
+        shown:
+          "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
+        paths: [
+          "src/a.test.ts",
+          "src",
+          "a.test.ts",
+          "src/a.test",
+          "ts",
+          "/ws/src/a.test.ts",
+          "/ws/src",
+        ],
+      }),
+    );
     expect(
       expandShellPercent("cat %", { cwd: "/ws", current: "/etc/hosts" }),
-    ).toEqual({
-      cmd: 'cat "${devhub_path_1}"',
-      shown: "cat /etc/hosts",
-      paths: ["/etc/hosts"],
-    });
+    ).toEqual(
+      ok({
+        cmd: 'cat "${devhub_path_1}"',
+        shown: "cat /etc/hosts",
+        paths: ["/etc/hosts"],
+      }),
+    );
     expect(
       expandShellPercent("ls %:h", { cwd: "/ws", current: "/ws/a.ts" }),
-    ).toMatchObject({ shown: "ls .", paths: ["."] });
+    ).toMatchObject(ok({ shown: "ls .", paths: ["."] }));
     // every modifier `:e` knows; `:~` too leaves a name `sh` can open
     expect(
       expandShellPercent("ls %:. %:~ %:p:. %:h:h", {
         cwd: "/ws",
         current: "/ws/src/a.ts",
       }),
-    ).toMatchObject({ paths: ["src/a.ts", "src/a.ts", "src/a.ts", "."] });
-    expect(expandShellPercent("ls \\%", { cwd: "/ws" })).toEqual({
-      cmd: "ls %",
-      shown: "ls %",
-    });
+    ).toMatchObject(ok({ paths: ["src/a.ts", "src/a.ts", "src/a.ts", "."] }));
+    expect(expandShellPercent("ls \\%", { cwd: "/ws" })).toEqual(
+      ok({
+        cmd: "ls %",
+        shown: "ls %",
+      }),
+    );
     // No program takes it for an option.
     expect(
       expandShellPercent("rm %", { cwd: "/ws", current: "/ws/-rf" }),
-    ).toMatchObject({ shown: "rm ./-rf", paths: ["./-rf"] });
-    expect("error" in expandShellPercent("cat %", { cwd: "/ws" })).toBe(true);
+    ).toMatchObject(ok({ shown: "rm ./-rf", paths: ["./-rf"] }));
+    expect(expandShellPercent("cat %", { cwd: "/ws" }).kind).toBe("refused");
   });
 
   it("% is one word in any quotes, whatever the file is called", () => {
     const expand = (cmd: string) =>
       expandShellPercent(cmd, { cwd: "/ws", current: "/ws/$(x) y.ts" });
     const one = "${devhub_path_1}";
-    expect(expand("cat %.bak")).toEqual({
-      cmd: `cat "${one}".bak`,
-      shown: "cat '$(x) y.ts'.bak",
-      paths: ["$(x) y.ts"],
-    });
-    expect(expand('cat "a%"')).toMatchObject({ cmd: `cat "a${one}"` });
-    expect(expand("cat 'a%'")).toMatchObject({ cmd: `cat 'a'"${one}"''` });
-    expect(expand('echo "$(cat %)"')).toMatchObject({
-      cmd: `echo "$(cat "${one}")"`,
-    });
-    expect(expand("echo \\' %")).toMatchObject({ cmd: `echo \\' "${one}"` });
+    expect(expand("cat %.bak")).toEqual(
+      ok({
+        cmd: `cat "${one}".bak`,
+        shown: "cat '$(x) y.ts'.bak",
+        paths: ["$(x) y.ts"],
+      }),
+    );
+    expect(expand('cat "a%"')).toMatchObject(ok({ cmd: `cat "a${one}"` }));
+    expect(expand("cat 'a%'")).toMatchObject(ok({ cmd: `cat 'a'"${one}"''` }));
+    expect(expand('echo "$(cat %)"')).toMatchObject(
+      ok({
+        cmd: `echo "$(cat "${one}")"`,
+      }),
+    );
+    expect(expand("echo \\' %")).toMatchObject(
+      ok({ cmd: `echo \\' "${one}"` }),
+    );
   });
 });
 

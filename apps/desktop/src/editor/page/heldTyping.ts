@@ -22,6 +22,7 @@ import type { EditorController } from "./controller";
 type HeldInput =
   | InsertLogItem
   | {
+      readonly kind: "line";
       readonly line: string;
       readonly into: ParserState;
       readonly inserting: boolean;
@@ -34,7 +35,7 @@ export interface HeldTypingTarget
     >,
     Pick<InputTarget, "handleKey" | "handleCommit"> {
   /** The buffer's file was not opened: no text of its is to come. */
-  notOpened(buffer: BufferId): boolean;
+  notOpened(bufferId: BufferId): boolean;
   /** A command line open over the current window has the keys. */
   lineOpen(): boolean;
   /** Runs `f`, which changes a model outside the engines. */
@@ -58,7 +59,7 @@ export class HeldTyping {
 
   private reading(): boolean {
     const win = currentWindowIfAny(this.editor.session);
-    return win !== undefined && this.editor.beingRead(win.buffer);
+    return win !== undefined && this.editor.beingRead(win.bufferId);
   }
 
   /**
@@ -68,7 +69,7 @@ export class HeldTyping {
   typed(input: InsertLogItem): boolean {
     if (this.giving || !this.reading()) return false;
     this.held.push(input);
-    if ("commit" in input) {
+    if (input.kind === "commit") {
       this.unread.commit();
       return true;
     }
@@ -76,7 +77,7 @@ export class HeldTyping {
     if (now === 0) return true;
     const m = this.editor.current();
     for (const one of this.held.splice(-now))
-      if ("key" in one)
+      if (one.kind === "key")
         this.editor.run(m, () => {
           m.engine.handleKey(one.key);
         });
@@ -97,7 +98,12 @@ export class HeldTyping {
 
   holdLine(into: ParserState, line: string): void {
     // Opened by a chord while text was typed: from insert mode, as there.
-    this.held.push({ line, into, inserting: this.unread.inserting });
+    this.held.push({
+      kind: "line",
+      line,
+      into,
+      inserting: this.unread.inserting,
+    });
     this.give();
   }
 
@@ -109,7 +115,9 @@ export class HeldTyping {
   follow(): void {
     const win = currentWindowIfAny(this.editor.session);
     const at =
-      win === undefined ? undefined : `${String(win.id)}:${String(win.buffer)}`;
+      win === undefined
+        ? undefined
+        : `${String(win.id)}:${String(win.bufferId)}`;
     if (at === this.heldAt) return;
     this.heldAt = at;
     if (this.giving) return;
@@ -139,7 +147,7 @@ export class HeldTyping {
   }
 
   private giveOne(input: HeldInput): void {
-    if ("line" in input) {
+    if (input.kind === "line") {
       const m = this.editor.current();
       this.editor.run(m, () => {
         if (input.inserting) m.engine.act(oneNormalCommand);
@@ -148,7 +156,7 @@ export class HeldTyping {
       this.editor.handleLine(input.line);
       return;
     }
-    if ("key" in input) {
+    if (input.kind === "key") {
       this.editor.handleKey(input.key);
       return;
     }
@@ -156,13 +164,13 @@ export class HeldTyping {
     // held came while the window's input took nothing.
     const m = this.editor.current();
     if (m.engine.typesText)
-      this.editor.outside(() => m.view.insert.type(input.commit));
-    this.editor.handleCommit(input.commit);
+      this.editor.outside(() => m.view.insert.type(input.text));
+    this.editor.handleCommit(input.text);
   }
 
   fileAnswered(): void {
     const win = currentWindowIfAny(this.editor.session);
-    if (win === undefined || !this.editor.notOpened(win.buffer)) {
+    if (win === undefined || !this.editor.notOpened(win.bufferId)) {
       this.give();
       return;
     }

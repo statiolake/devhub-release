@@ -35,7 +35,7 @@ afterEach(() => {
 function asking() {
   const root = { current: document.body };
   const { result } = renderHook(() =>
-    useHandleAsk(root, PANES, (pane) => pane === "web"),
+    useHandleAsk(root, PANES, (paneId) => paneId === "web"),
   );
   const at =
     (type: string, on: EventTarget = document.body) =>

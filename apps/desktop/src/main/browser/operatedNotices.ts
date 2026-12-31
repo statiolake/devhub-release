@@ -41,15 +41,15 @@ export function operatedBrowserNotices(facts: {
 	/** Whether a pane on screen shows the tab now. */
 	readonly shown: (pageId: PageId) => boolean;
 	/** Bring the tab on screen: its Workspace, its pane, its web tab. */
-	readonly open: (workspaceId: WorkspaceId, tab: PageId) => void;
+	readonly open: (workspaceId: WorkspaceId, tabId: PageId) => void;
 	/** The person takes the Workspace's browser over (`BrowserHost.takeOver`). */
 	readonly takeOver: (workspaceId: WorkspaceId) => void;
 }): ConditionNotice[] {
 	return facts.browsers.flatMap((browser) => {
 		const first = browser.operated[0];
 		if (first === undefined) return [];
-		const unseen = browser.operated.find((tab) => !facts.shown(tab));
-		const tab = unseen ?? first;
+		const unseen = browser.operated.find((tabId) => !facts.shown(tabId));
+		const tabId = unseen ?? first;
 		return [
 			{
 				key: operatedBrowserKey(browser.workspaceId),
@@ -60,13 +60,13 @@ export function operatedBrowserNotices(facts: {
 					{
 						label: "開く",
 						run: () => {
-							facts.open(browser.workspaceId, tab);
+							facts.open(browser.workspaceId, tabId);
 						},
 					},
 					{
 						label: TAKE_OVER_LABEL,
 						run: () => {
-							facts.open(browser.workspaceId, tab);
+							facts.open(browser.workspaceId, tabId);
 							facts.takeOver(browser.workspaceId);
 						},
 					},

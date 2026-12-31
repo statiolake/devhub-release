@@ -19,7 +19,7 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
   const onCancel = vi.fn();
   render(
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title="新しいエージェント"
       question="Which agent profile should the new agent start from?"
       items={ITEMS}
@@ -48,7 +48,7 @@ it("puts a row's own text in the field at Tab, to type on from", () => {
   const onChoose = vi.fn();
   render(
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title="Open"
       question={undefined}
       items={[
@@ -438,7 +438,7 @@ describe("the picker", () => {
       render(
         <SheetLeave.Provider value={left}>
           <Picker
-            preview="none"
+            preview={{ kind: "none" }}
             title="ワークスペースを開く"
             question={undefined}
             items={[{ id: "one", label: "one" }]}
@@ -535,19 +535,21 @@ describe("the picker", () => {
 
     it("a source with a preview has its column from the first frame, before any row, and keeps it as rows come and go", () => {
       const { rerender } = render(
-        <Picker {...props} preview="rows" items={[]} />,
+        <Picker {...props} preview={{ kind: "rows" }} items={[]} />,
       );
       expect(document.querySelector(".picker.has-preview")).not.toBeNull();
       expect(column()).not.toBeNull();
       const opened = sheet();
       // Rows without a preview.
-      rerender(<Picker {...props} preview="rows" items={ITEMS} />);
+      rerender(<Picker {...props} preview={{ kind: "rows" }} items={ITEMS} />);
       expect(column()).not.toBeNull();
       expect(sheet()).toEqual(opened);
-      rerender(<Picker {...props} preview="rows" items={previewed} />);
+      rerender(
+        <Picker {...props} preview={{ kind: "rows" }} items={previewed} />,
+      );
       expect(column()).toHaveTextContent("a".repeat(400));
       expect(sheet()).toEqual(opened);
-      rerender(<Picker {...props} preview="rows" items={ITEMS} />);
+      rerender(<Picker {...props} preview={{ kind: "rows" }} items={ITEMS} />);
       expect(column()).not.toBeNull();
       expect(sheet()).toEqual(opened);
     });
@@ -556,7 +558,7 @@ describe("the picker", () => {
       render(
         <Picker
           {...props}
-          preview={{ aside: <p>the source's own</p> }}
+          preview={{ kind: "aside", aside: <p>the source's own</p> }}
           items={[]}
         />,
       );
@@ -566,10 +568,12 @@ describe("the picker", () => {
 
     it("a source without a preview never has the column, even when a row carries one: the row's preview is not drawn", () => {
       const { rerender } = render(
-        <Picker {...props} preview="none" items={[]} />,
+        <Picker {...props} preview={{ kind: "none" }} items={[]} />,
       );
       const opened = sheet();
-      rerender(<Picker {...props} preview="none" items={previewed} />);
+      rerender(
+        <Picker {...props} preview={{ kind: "none" }} items={previewed} />,
+      );
       expect(column()).toBeNull();
       expect(document.querySelector(".picker.has-preview")).toBeNull();
       expect(screen.queryByText("a".repeat(400))).toBeNull();

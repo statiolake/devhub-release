@@ -48,18 +48,18 @@ export function lessonFailureFrom(value: unknown): LessonFailure | undefined {
 export function memoryGivenFrom(value: unknown): MemoryGiven | undefined {
   if (!isRecord(value)) return undefined;
   const { compactions, lines } = value;
-  const session = asSessionId(value["session"]);
+  const sessionId = asSessionId(value["session"]);
   const agentId = readId<AgentId>(value["agentId"]);
   if (
     agentId === undefined ||
-    (value["session"] !== undefined && session === undefined) ||
+    (value["session"] !== undefined && sessionId === undefined) ||
     !isWhole(compactions, 0) ||
     !isStringList(lines)
   )
     return undefined;
   return {
     agentId,
-    ...(session === undefined ? {} : { session }),
+    ...(sessionId === undefined ? {} : { session: sessionId }),
     compactions,
     lines: lines as string[],
   };

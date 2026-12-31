@@ -10,7 +10,6 @@
  * line, `docs/terminal-permission.md`).
  */
 
-import type { ModalResponse } from "../../ipc/picker";
 import { useMemo } from "react";
 import { agoWords } from "../../model/clockTime";
 import { searchNames } from "../../model/fuzzy";
@@ -23,7 +22,14 @@ import { PageKindGlyph } from "../pane/PaneHandle";
 import { Dialog } from "../components/shell/Dialog";
 import { Facts, Reach } from "../components/shell/Facts";
 import type { SessionRowWire } from "../../ipc/sessions";
-import { quickPickAsks, type QuickPickRequestWire } from "../../ipc/quickPick";
+import {
+  CANCELLED,
+  lineTyped,
+  type PickAnswer,
+  quickPickAsks,
+  type QuickPickRequestWire,
+  rowPicked,
+} from "../../ipc/quickPick";
 import {
   SessionPreview,
   useSessionPreview,
@@ -61,11 +67,11 @@ function confirmationOf(rows: QuickPickRequestWire["rows"]) {
 function SessionRowPreview({ row }: { readonly row: SessionRowWire }) {
   const { previewAgentSession } = usePicker();
   const preview = useSessionPreview({
-    key: `${row.profileId}:${row.session}`,
+    key: `${row.profileId}:${row.sessionId}`,
     cli: row.cli,
     cwd: row.cwd,
     read: (cwd) =>
-      previewAgentSession(row.place, row.profileId, row.session, cwd),
+      previewAgentSession(row.place, row.profileId, row.sessionId, cwd),
   });
   return <SessionPreview preview={preview} empty={false} />;
 }
@@ -81,13 +87,12 @@ function sessionAge(
 
 /** A row, and what choosing it answers: its index, or a file's path. */
 interface AnswerRow extends PickerItem {
-  readonly answer: ModalResponse;
+  readonly answer: PickAnswer;
 }
 
 export interface QuickPickProps {
   readonly request: QuickPickRequestWire;
-  /** The row's index or the text typed; nothing when cancelled. */
-  readonly onDismiss: (answer?: ModalResponse) => void;
+  readonly onDismiss: (answer: PickAnswer) => void;
 }
 
 export function QuickPick({ request, onDismiss }: QuickPickProps) {
@@ -97,7 +102,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
     (): readonly AnswerRow[] =>
       request.rows.map((row, index) => ({
         id: String(index),
-        answer: index,
+        answer: rowPicked(index),
         label: row.label,
         ...(row.glyph === undefined
           ? {}
@@ -148,10 +153,10 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         }}
         answers={{ default: { id: "answer", label: "OK" } }}
         onChoose={(_id, text) => {
-          onDismiss(text);
+          onDismiss(lineTyped(text));
         }}
         onCancel={() => {
-          onDismiss();
+          onDismiss(CANCELLED);
         }}
       />
     );
@@ -187,14 +192,10 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         }}
         cancel={{ label: request.rows[refusing]?.label }}
         onChoose={(id) => {
-          onDismiss(
-            [goesOn, destroys].find(
-              (index) => index !== undefined && answerAt(index).id === id,
-            ),
-          );
+          onDismiss(rowPicked(Number(id)));
         }}
         onCancel={() => {
-          onDismiss(refusing);
+          onDismiss(rowPicked(refusing));
         }}
       >
         {request.facts === undefined ? null : (
@@ -210,7 +211,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
   }
   return (
     <Picker
-      preview={request.sessionPreview === true ? "rows" : "none"}
+      preview={{ kind: request.sessionPreview === true ? "rows" : "none" }}
       title={heading}
       question={sentence === "" ? undefined : sentence}
       items={items}
@@ -224,7 +225,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         onDismiss(row.answer);
       }}
       onCancel={() => {
-        onDismiss();
+        onDismiss(CANCELLED);
       }}
     />
   );

@@ -5,7 +5,12 @@
 
 import { withoutStop } from "../../model/cutText.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
-import type { KeyState, KeyRemedy } from "../../model/apiKey.js";
+import {
+	KEY_MISSING,
+	KEY_REGISTERED,
+	type KeyRemedy,
+	type KeyState,
+} from "../../model/apiKey.js";
 import { failureText } from "../../model/failure.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import {
@@ -45,7 +50,8 @@ export type KeyReadable = (source: SecretRef) => Promise<boolean>;
  */
 export function unreadKey(why: string): KeyState {
 	return {
-		unread: `${withoutStop(why.trim())}。「${RETRY_LABEL}」（DevHub の設定の「${SETTINGS_HEADINGS.apiKeys}」にもあります）を押すと、もう一度読みます。`,
+		kind: "unread",
+		why: `${withoutStop(why.trim())}。「${RETRY_LABEL}」（DevHub の設定の「${SETTINGS_HEADINGS.apiKeys}」にもあります）を押すと、もう一度読みます。`,
 	};
 }
 
@@ -55,9 +61,9 @@ interface Probed {
 }
 
 const sameState = (one: KeyState | undefined, other: KeyState): boolean =>
-	typeof one === "object" && typeof other === "object"
-		? one.unread === other.unread
-		: one === other;
+	one?.kind === "unread" && other.kind === "unread"
+		? one.why === other.why
+		: one?.kind === other.kind;
 
 /**
  * What is known of each API key, looked at every round and at each launch. An
@@ -91,7 +97,7 @@ export class KeyProbe {
 
 	/** Whether `source` is known to be there. */
 	readable(source: SecretRef): boolean {
-		return this.state(source) === "registered";
+		return this.state(source)?.kind === "registered";
 	}
 
 	/** What `source` is, waited for when nothing is known of it, or nothing lately enough. */
@@ -114,7 +120,7 @@ export class KeyProbe {
 			return state;
 		};
 		const asking: Promise<KeyState> = this.probe(source).then(
-			(there) => answered(there ? "registered" : "missing"),
+			(there) => answered(there ? KEY_REGISTERED : KEY_MISSING),
 			(failure: unknown) => answered(unreadKey(failureText(failure))),
 		);
 		one.asking = asking;
@@ -160,8 +166,8 @@ export function keyRemedy(
 	state: KeyState | undefined,
 ): KeyRemedy | undefined {
 	if (source === undefined) return { kind: "register", at: DEFAULT_API_KEY };
-	if (state === undefined || state === "registered") return undefined;
-	return state === "missing"
+	if (state === undefined || state.kind === "registered") return undefined;
+	return state.kind === "missing"
 		? { kind: "register", at: source.uri }
-		: { kind: "hint", words: state.unread };
+		: { kind: "hint", words: state.why };
 }

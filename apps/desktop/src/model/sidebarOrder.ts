@@ -36,7 +36,7 @@ export interface OwnPlaces
 }
 
 export interface TabbedWorkspace extends Pick<Workspace, "id"> {
-  readonly agents: readonly Pick<AgentSnapshot, "id" | "parent">[];
+  readonly agents: readonly Pick<AgentSnapshot, "id" | "parentId">[];
 }
 
 export interface SidebarPlaces<W> extends OwnPlaces {
@@ -169,9 +169,9 @@ export function sidebarOrder<W>(parts: SidebarSections<W>): readonly W[] {
  * (`parent`) is listed there, as a subagent is, and nowhere else.
  */
 export function listedAgents<
-  A extends { readonly parent?: string | undefined },
+  A extends { readonly parentId?: string | undefined },
 >(agents: readonly A[]): readonly A[] {
-  return agents.filter((agent) => agent.parent === undefined);
+  return agents.filter((agent) => agent.parentId === undefined);
 }
 
 export type ListedAgents = "orchestrator" | "own";
@@ -182,7 +182,7 @@ export type ListedAgents = "orchestrator" | "own";
  * own.
  */
 export function agentsOfRow<
-  A extends SidedAgent & Pick<AgentSnapshot, "id" | "parent">,
+  A extends SidedAgent & Pick<AgentSnapshot, "id" | "parentId">,
 >(
   agents: readonly A[],
   side: ListedAgents | undefined,
@@ -202,7 +202,7 @@ export function agentsOfRow<
  * Orchestrator's Workspace are one run, whoever manages them.
  */
 export function agentLane<
-  A extends SidedAgent & Pick<AgentSnapshot, "id" | "parent">,
+  A extends SidedAgent & Pick<AgentSnapshot, "id" | "parentId">,
 >(
   workspace: { readonly id: WorkspaceId; readonly agents: readonly A[] },
   agentId: AgentId,

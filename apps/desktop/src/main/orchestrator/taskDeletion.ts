@@ -28,8 +28,11 @@ export interface DeletionAsk {
 	readonly agents: readonly string[];
 	/** Each as read now where it goes, and by its root where it stays. */
 	readonly worktrees:
-		| { readonly removed: readonly WorktreeLeftovers[] }
-		| { readonly stay: readonly string[] };
+		| {
+				readonly kind: "removed";
+				readonly removed: readonly WorktreeLeftovers[];
+		  }
+		| { readonly kind: "stay"; readonly roots: readonly string[] };
 	/** Folders its agents ran in that are not removed. */
 	readonly kept: readonly KeptWorktree[];
 }
@@ -67,7 +70,7 @@ function worktreeLine(worktree: WorktreeLeftovers): string {
 export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 	const name = taskTag(ask.task);
 	const message =
-		"removed" in ask.worktrees
+		ask.worktrees.kind === "removed"
 			? `${name}とワークツリーを削除しますか？`
 			: `${name}を削除しますか？`;
 	const lines: string[] = [];
@@ -76,13 +79,13 @@ export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 			? NO_AGENTS_RUN
 			: `先にエージェントを止めます: ${ask.agents.join("、")}`,
 	);
-	const removed = "removed" in ask.worktrees ? ask.worktrees.removed : [];
-	if ("removed" in ask.worktrees) {
+	const removed = ask.worktrees.kind === "removed" ? ask.worktrees.removed : [];
+	if (ask.worktrees.kind === "removed") {
 		lines.push("", "削除するワークツリー（git worktree remove）:");
 		lines.push(...removed.map(worktreeLine));
-	} else if (ask.worktrees.stay.length > 0) {
+	} else if (ask.worktrees.roots.length > 0) {
 		lines.push("", "ワークツリーは残します:");
-		lines.push(...ask.worktrees.stay.map((root) => `・${root}`));
+		lines.push(...ask.worktrees.roots.map((root) => `・${root}`));
 	}
 	if (ask.kept.length > 0) {
 		lines.push("", "削除しないフォルダ:");

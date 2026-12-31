@@ -29,7 +29,6 @@ import { jumpToBuffer } from "../session/buffers";
 import type { ExecutorServices } from "./services";
 import { Run, finish, emitJump, resolveWantX, jumpTo } from "./run";
 import {
-  normaliseResult,
   isAbsolute,
   targetsOf,
   hasJumped,
@@ -53,9 +52,8 @@ function runMotion(
   let succeeded = false;
   for (const i of cursorsMoved(entry, command.count, set)) {
     const cursor = set.cursors[i];
-    const raw = entry.run(run, cursor, count);
-    if (raw === undefined) continue;
-    const result = normaliseResult(raw);
+    const result = entry.run(run, cursor, count);
+    if (result === undefined) continue;
     if (result.defer !== undefined) {
       deferred.set(i, result.defer);
       continue;
@@ -104,7 +102,7 @@ function jumpToOtherBuffer(
   run: Run,
 ): Outcome {
   const { core } = run;
-  const buffer = result.buffer as BufferId;
+  const buffer = result.bufferId as BufferId;
   if (!isAbsolute(entry, run.count) || isVisual(core.mode)) {
     throw new Error(
       `execute: motion ${entry.id} went to another buffer, but it is not absolute or this is visual mode`,
@@ -115,9 +113,9 @@ function jumpToOtherBuffer(
   const port = run.session;
   port.apply(
     jumpToBuffer(port.state, {
-      window: port.window,
+      windowId: port.windowId,
       cursors: core.cursors,
-      buffer,
+      bufferId: buffer,
       pos: result.pos,
     }),
   );
@@ -142,7 +140,7 @@ function deferMotion(
     return { failed: true };
   }
   run.awaitResult(chosen, (ctx, to) => jumpTo(ctx as Run, to), {
-    deadlineMs: DEADLINE_MS.short,
+    deadline: { kind: "after", ms: DEADLINE_MS.short },
   });
   return { failed: run.failed };
 }
@@ -344,7 +342,7 @@ function feedParts(
       (next) => {
         feedParts(next, rest, services);
       },
-      { deadlineMs: "person", ignoreChanges: true },
+      { deadline: { kind: "person" }, ignoreChanges: true },
     );
     return;
   }

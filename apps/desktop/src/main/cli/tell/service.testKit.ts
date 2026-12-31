@@ -5,6 +5,7 @@
  * of the service and of each verb (`verbs/`).
  */
 
+import { RUNS_ON } from "../../../model/conversation.js";
 import type { MemberResume } from "../../orchestrator/memberWords.js";
 import type { SubmitOutcome } from "../../agent/conversation/handle.js";
 import { anExecResult } from "../../runtime/runtime.testKit.js";
@@ -100,7 +101,12 @@ import type { TellCommand } from "./command.js";
 import type { StartCommand } from "./call.js";
 import type { PaneCaller } from "../../pane/paneCall.js";
 import { TaskStore } from "../../orchestrator/taskStore.js";
-import type { StartModel } from "../../../model/agentModel.js";
+import {
+	chosenOver,
+	type RunsOn,
+	runsOnOf,
+	type StartRunsOn,
+} from "../../../model/agentModel.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { fixtureReport } from "./tokens.testKit.js";
 import type { OrchestratorService } from "../../orchestrator/orchestratorService.js";
@@ -407,11 +413,11 @@ export class FakePorts implements TellPorts {
 				answer: this.childAnswer,
 			});
 		},
-		tellParent: (parent) => {
-			this.childrenTold.push(parent);
+		tellParent: (parentId) => {
+			this.childrenTold.push(parentId);
 		},
 	};
-	modelOf: TellPorts["modelOf"] = () => undefined;
+	runsOver: TellPorts["runsOver"] = () => ({});
 	/** What each agent made was said to be for (`DEVHUB_CONTEXT`), in order. */
 	contexts: (SessionContext | undefined)[] = [];
 	queued: [string, string][] = [];
@@ -556,8 +562,8 @@ export class FakePorts implements TellPorts {
 	};
 	forks: TellPorts["forks"] = this.service.leaderTurns;
 	readonly endedTaskAgents: TellPorts["endedTaskAgents"] = {
-		sessionGone: (agentId, session) => {
-			this.store.sessionGone(agentId, session);
+		sessionGone: (agentId, sessionId) => {
+			this.store.sessionGone(agentId, sessionId);
 		},
 		folderGone: (agentId, folder, gone) => {
 			this.store.folderGone(agentId, folder, gone);
@@ -601,8 +607,8 @@ export class FakePorts implements TellPorts {
 	drawn({ status, unread }: Agent): ReturnType<TellPorts["drawn"]> {
 		return { status, unread };
 	}
-	profileModel(profileId: string) {
-		return this.profiles().find((one) => one.id === profileId)?.model;
+	profileRunsOn(profileId: string): RunsOn {
+		return runsOnOf(this.profiles().find((one) => one.id === profileId) ?? {});
 	}
 	/** Which agent runs which session. */
 	running = new Map([
@@ -789,7 +795,7 @@ export class FakePorts implements TellPorts {
 	createAgent(
 		workspaceId: WorkspaceId,
 		profileId: string,
-		model?: string,
+		runsOn: RunsOn,
 		name?: string,
 		context?: SessionContext,
 	) {
@@ -799,7 +805,7 @@ export class FakePorts implements TellPorts {
 			(one) => one.id === profileId,
 		)?.presentation;
 		this.calls.push(
-			`create ${workspaceId} ${profileId} ${presentation ?? "-"}${model === undefined ? "" : ` model ${model}`}${name === undefined ? "" : ` name ${name}`}`,
+			`create ${workspaceId} ${profileId} ${presentation ?? "-"}${startRunsOn(chosenOver(runsOn))}${name === undefined ? "" : ` name ${name}`}`,
 		);
 		return Promise.resolve(anAgentId("new-agent"));
 	}
@@ -1006,7 +1012,11 @@ export class FakePorts implements TellPorts {
 			: Promise.resolve(this.restarted);
 	}
 	/** What the switch of profile did besides the restart. */
-	switched: TellSwitchedProfile = { conversation: "carried" };
+	switched: TellSwitchedProfile = {
+		conversation: "carried",
+		runsOn: {},
+		dropped: {},
+	};
 	switchProfile(agentId: AgentId, profileId: string) {
 		this.calls.push(`switch ${agentId} ${profileId}`);
 		return this.restarted instanceof Error
@@ -1028,13 +1038,13 @@ export class FakePorts implements TellPorts {
 		workspaceId: WorkspaceId,
 		profileId: string,
 		session: PastSession,
-		model?: StartModel,
+		over?: StartRunsOn,
 		context?: SessionContext,
 	) {
 		this.contexts.push(context);
 		this.resumed.push(session);
 		this.calls.push(
-			`resume ${workspaceId} ${profileId} ${session.id}${startModel(model)}`,
+			`resume ${workspaceId} ${profileId} ${session.id}${startRunsOn(over)}`,
 		);
 		return Promise.resolve(anAgentId("resumed-agent"));
 	}
@@ -1054,13 +1064,13 @@ export class FakePorts implements TellPorts {
 		{ machine, root: folder }: MachineFolder,
 		profileId: string,
 		session: PastSession,
-		model?: StartModel,
+		over?: StartRunsOn,
 		context?: SessionContext,
 	) {
 		this.contexts.push(context);
 		const worktree = session.worktree;
 		this.calls.push(
-			`resume-in ${machine}:${folder} ${profileId} ${session.id}${worktree === undefined ? "" : ` worktree ${worktree.path}${worktree.present ? "" : " (gone)"}`}${startModel(model)}`,
+			`resume-in ${machine}:${folder} ${profileId} ${session.id}${worktree === undefined ? "" : ` worktree ${worktree.path}${worktree.present ? "" : " (gone)"}`}${startRunsOn(over)}`,
 		);
 		// As the app does: the folder (or worktree) opens as an unselected
 		// workspace in the Sidebar, with the new agent in it.
@@ -1101,17 +1111,17 @@ export class FakePorts implements TellPorts {
 			this.present.get(session) ?? this.#listedSession(session) !== undefined,
 		);
 	}
-	/** The model a session switched to each profile goes on on. */
-	switchedModels = new Map<string, string>();
-	switchedModel(profileId: string) {
-		return this.switchedModels.get(profileId);
+	/** What a session switched to each profile goes on on. */
+	switchedTo = new Map<string, StartRunsOn>();
+	switchedOver(profileId: string) {
+		return this.switchedTo.get(profileId) ?? {};
 	}
 	knownSession(_profileId: string, session: string) {
 		const listed = this.#listedSession(session);
 		return {
 			...(listed?.meta === undefined ? {} : { meta: listed.meta }),
 			...(listed?.managed === true ? { managed: true } : {}),
-			...(listed?.model === undefined ? {} : { model: listed.model }),
+			...runsOnOf(listed ?? {}),
 			...(listed?.liveAgentId === undefined
 				? {}
 				: { liveAgentId: listed.liveAgentId }),
@@ -1420,10 +1430,14 @@ export const FULL_ASSIGN = [
 	"7 fix",
 ];
 
-/** How a fake records the model a start passes. */
-export function startModel(model: StartModel | undefined): string {
-	if (model === undefined) return "";
-	return ` model ${model.name}${model.chosen ? " (chosen)" : " (carried on)"}`;
+/** How a fake records what a start is to run on. */
+export function startRunsOn(over: StartRunsOn = {}): string {
+	return RUNS_ON.map((which) => {
+		const one = over[which];
+		return one === undefined
+			? ""
+			: ` ${which} ${one.name}${one.chosen ? " (chosen)" : " (carried on)"}`;
+	}).join("");
 }
 
 export const outside = tellCaller({ origin: undefined, machine: THIS_MACHINE });
@@ -1490,14 +1504,14 @@ export class LivePorts extends FakePorts {
 	override async createAgent(
 		workspaceId: WorkspaceId,
 		profileId: string,
-		model?: string,
+		runsOn: RunsOn,
 		name?: string,
 		context?: SessionContext,
 	) {
 		const id = await super.createAgent(
 			workspaceId,
 			profileId,
-			model,
+			runsOn,
 			name,
 			context,
 		);
@@ -1518,14 +1532,14 @@ export class LivePorts extends FakePorts {
 		folder: MachineFolder,
 		profileId: string,
 		session: PastSession,
-		model?: StartModel,
+		over?: StartRunsOn,
 		context?: SessionContext,
 	) {
 		const id = await super.resumeSessionIn(
 			folder,
 			profileId,
 			session,
-			model,
+			over,
 			context,
 		);
 		// What its session was is given back at once (`SessionMetaKeeper`).
@@ -1547,8 +1561,8 @@ export function liveWorld() {
 	return { ports, service, task };
 }
 
-export const bound = (ports: LivePorts, task: TaskId) =>
-	ports.store.task(task)!.agents.map((one) => one.agentId);
+export const bound = (ports: LivePorts, taskId: TaskId) =>
+	ports.store.task(taskId)!.agents.map((one) => one.agentId);
 
 /** `tasks` by their titles, a leader with nothing asked of it, and a session of the leader's own. */
 export function ledWorld(...tasks: readonly string[]) {

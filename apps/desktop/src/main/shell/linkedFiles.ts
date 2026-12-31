@@ -76,17 +76,17 @@ export class LinkedFiles {
 		if (!workspace) throw new AgentNotOpen(agentId);
 		const target = await this.#linked(machine, path, workspace.root);
 		if (over && workspace.machine === machine) {
-			const pane = await paneOfAgent(
+			const paneId = await paneOfAgent(
 				this.#ports.layout(),
 				workspace.id,
 				agentId,
 			);
-			if (pane !== undefined) {
-				await this.#ports.layout().push(workspace.id, pane, {
+			if (paneId !== undefined) {
+				await this.#ports.layout().push(workspace.id, paneId, {
 					kind: "new",
 					start: {
 						kind: "editor",
-						editor: { file: { path: target.path, ...selection } },
+						editor: { on: { kind: "file", path: target.path, ...selection } },
 					},
 				});
 				return;

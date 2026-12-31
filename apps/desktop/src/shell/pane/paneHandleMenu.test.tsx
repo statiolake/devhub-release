@@ -21,7 +21,7 @@ afterEach(() => {
 function handle(menu?: readonly RowMenuItem[]) {
   const { container } = render(
     <PaneHandle
-      pane={aPaneId("p1")}
+      paneId={aPaneId("p1")}
       style={{}}
       near
       beneath={undefined}

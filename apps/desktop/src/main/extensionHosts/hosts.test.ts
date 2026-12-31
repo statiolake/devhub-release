@@ -3,7 +3,7 @@
  */
 
 import { refused } from "../../model/result.js";
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { aManifest } from "../../model/extensions/manifest.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import type { EventPort, PortPair } from "../../ipc/eventPort.js";
@@ -284,7 +284,7 @@ const programOf =
 const delivererOf = (ui: FakeUi) => (repository: ExtensionKey) =>
 	ui.main!.request("ext/deliver", {
 		repository,
-		workspace: W1,
+		workspaceId: W1,
 		role: "machine",
 	});
 
@@ -352,18 +352,18 @@ function setup(
 				path: "/app/Electron",
 				environment: { ELECTRON_RUN_AS_NODE: "1" },
 			}),
-		serverProblems: (workspace, source, problems) =>
+		serverProblems: (workspaceId, source, problems) =>
 			serverProblems.push([
-				workspace,
+				workspaceId,
 				source,
 				problems.map((one) => `${one.file}: ${one.message}`),
 			]),
 		now: () => now,
 		log: (line) => log.push(line),
-		failed: (workspace, message) =>
-			failures.push(`${workspace ?? "-"}: ${message}`),
-		settingsUnread: (workspace, said) =>
-			unread.push([workspace ?? "-", said?.line]),
+		failed: (workspaceId, message) =>
+			failures.push(`${workspaceId ?? "-"}: ${message}`),
+		settingsUnread: (workspaceId, said) =>
+			unread.push([workspaceId ?? "-", said?.line]),
 		...ports,
 	});
 	hosts.start();
@@ -408,12 +408,12 @@ describe("a Workspace's hosts", () => {
 		expect(uis).toHaveLength(1);
 		expect(uis[0]!.connects).toEqual([
 			{ type: "connect", peer: { kind: "main" } },
-			{ type: "connect", peer: { kind: "page", workspace: "w1" } },
+			{ type: "connect", peer: { kind: "page", workspaceId: "w1" } },
 			{
 				type: "connect",
 				peer: {
 					kind: "host",
-					workspace: "w1",
+					workspaceId: "w1",
 					roles: ["machine", "toolchain"],
 				},
 				// The broker's only word on what the host's parts may do.
@@ -517,9 +517,9 @@ describe("a Workspace's hosts", () => {
 		show(hosts);
 		await expect.poll(() => uis[0]?.main !== undefined).toBe(true);
 		const answers: unknown[] = [];
-		const ask = (workspace: WorkspaceId) =>
+		const ask = (workspaceId: WorkspaceId) =>
 			void uis[0]!
-				.main!.request("ext/host", { workspace, role: "machine" })
+				.main!.request("ext/host", { workspaceId, role: "machine" })
 				.then(({ down }) => answers.push(down));
 		ask(W1);
 		await expect.poll(() => machine.spawned.length).toBe(1);
@@ -633,9 +633,9 @@ describe("the lifecycle", () => {
 		const agents: Record<string, string> = { w1: "one", w2: "two" };
 		const told: string[] = [];
 		const { hosts, uis } = setup(on(machine), {
-			agents: (workspace) => agents[workspace] ?? "",
+			agents: (workspaceId) => agents[workspaceId] ?? "",
 			speak: (main) => {
-				main.on("broker/agentsChanged", ({ workspace }) => {
+				main.on("broker/agentsChanged", ({ workspaceId: workspace }) => {
 					told.push(workspace);
 				});
 			},
@@ -749,7 +749,7 @@ describe("a host that says nothing", () => {
 			await expect.poll(() => machine.spawned.length).toBe(1);
 			const ask = () =>
 				uis[0]!.main!.request("ext/host", {
-					workspace: W1,
+					workspaceId: W1,
 					role: "machine",
 				});
 			const said = `box の w1 の machine+toolchain ホストが起動から 0.3 秒たっても応答しないため、停止しました${why}`;
@@ -867,10 +867,10 @@ describe("activity", () => {
 		const { hosts, failures } = setup(on(machine), {
 			inactiveStopMs: 20,
 			speak: (main) => {
-				main.on("broker/suspend", ({ workspace }) =>
+				main.on("broker/suspend", ({ workspaceId: workspace }) =>
 					broker.push(`suspend ${workspace}`),
 				);
-				main.handle("broker/resume", ({ workspace }) => {
+				main.handle("broker/resume", ({ workspaceId: workspace }) => {
 					broker.push(`resume ${workspace}`);
 					return {
 						failures: ["the toolchain part of Fixture did not start"],
@@ -940,7 +940,7 @@ describe("the UI host's servers", () => {
 				hello(main);
 				configuration = main.request("host/configuration", null);
 				folder = main.request("host/folder", {
-					workspace: W1,
+					workspaceId: W1,
 				});
 			},
 		});
@@ -1059,7 +1059,7 @@ describe("the UI host's servers", () => {
 		});
 		await expect
 			.poll(() => told)
-			.toEqual([{ workspace: "w1", settings: { ruff: { path: ["/x"] } } }]);
+			.toEqual([{ workspaceId: "w1", settings: { ruff: { path: ["/x"] } } }]);
 		hosts.dispose();
 	});
 
@@ -1071,9 +1071,9 @@ describe("the UI host's servers", () => {
 					settings: { copilot: { proxy: "p" } },
 					problems: [],
 				}),
-			workspaceSettings: (workspace) =>
+			workspaceSettings: (workspaceId) =>
 				Promise.resolve({
-					settings: { docker: { log_tail: workspace === "w1" ? 50 : 0 } },
+					settings: { docker: { log_tail: workspaceId === "w1" ? 50 : 0 } },
 					problems: [],
 				}),
 			speak: (peer) => {
@@ -1083,10 +1083,10 @@ describe("the UI host's servers", () => {
 		show(hosts);
 		await expect.poll(() => main).toBeDefined();
 		await expect(
-			main!.request("broker/settingsTree", { workspace: W1 }),
+			main!.request("broker/settingsTree", { workspaceId: W1 }),
 		).resolves.toEqual({ docker: { log_tail: 50 } });
 		await expect(
-			main!.request("broker/settingsTree", { workspace: null }),
+			main!.request("broker/settingsTree", { workspaceId: null }),
 		).resolves.toEqual({ copilot: { proxy: "p" } });
 		hosts.dispose();
 	});
@@ -1128,8 +1128,8 @@ describe("programs in an untrusted folder", () => {
 				treeReads += 1;
 				return Promise.resolve({ settings: {}, problems: [] });
 			},
-			programsCovered: (workspace, targets, where) => {
-				asked.push([workspace, targets, where]);
+			programsCovered: (workspaceId, targets, where) => {
+				asked.push([workspaceId, targets, where]);
 				return Promise.resolve(
 					targets.map((target) =>
 						!trusted && target.startsWith("/work/")
@@ -1446,8 +1446,8 @@ describe("programs in an untrusted folder", () => {
 				command: ["bin/server"],
 				languages: ["python"],
 			}),
-			programsCovered: (workspace, targets, where) => {
-				asked.push([workspace, targets, where]);
+			programsCovered: (workspaceId, targets, where) => {
+				asked.push([workspaceId, targets, where]);
 				return Promise.resolve(targets.map(() => undefined));
 			},
 		});
@@ -1484,8 +1484,8 @@ describe("programs in an untrusted folder", () => {
 				command: ["gopls"],
 				languages: ["go"],
 			}),
-			programsCovered: (workspace, targets, where) => {
-				asked.push([workspace, targets, where]);
+			programsCovered: (workspaceId, targets, where) => {
+				asked.push([workspaceId, targets, where]);
 				return Promise.resolve(
 					targets.map(() =>
 						trusted ? undefined : "フォルダ /work は信頼されていません",
@@ -1529,8 +1529,8 @@ describe("programs in an untrusted folder", () => {
 				...NO_EXTENSIONS,
 				config: () => ({ extensions: [ghost] }),
 			},
-			programsCovered: (workspace, targets, where) => {
-				asked.push([workspace, targets, where]);
+			programsCovered: (workspaceId, targets, where) => {
+				asked.push([workspaceId, targets, where]);
 				return Promise.resolve(
 					targets.map((target) =>
 						target.startsWith("/home/me/clone/")
@@ -1872,7 +1872,8 @@ describe("programs in an untrusted folder", () => {
 			byTrust: false,
 		});
 		expect(await deliver(anExtension("me/runs"))).toEqual({
-			untrusted: `拡張機能 runs は、${untrusted}`,
+			kind: "untrusted",
+			why: `拡張機能 runs は、${untrusted}`,
 		});
 		expect(waits).toEqual([["w1", { extensions: ["runs"] }]]);
 		untrusted = undefined;
@@ -1925,7 +1926,8 @@ describe("programs in an untrusted folder", () => {
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const deliver = delivererOf(uis[0]!);
 		const waits = (name: string) => ({
-			untrusted: `拡張機能 ${name} は、未信頼`,
+			kind: "untrusted",
+			why: `拡張機能 ${name} は、未信頼`,
 		});
 		expect(await deliver(anExtension("me/in"))).toEqual(waits("in"));
 		expect(await deliver(anExtension("me/out"))).toMatchObject({

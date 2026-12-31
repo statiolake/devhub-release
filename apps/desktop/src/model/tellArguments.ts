@@ -28,7 +28,7 @@ import {
   type TroubleNumber,
 } from "./orchestrationNumbers.js";
 import { parseMetaPair, type AgentMetaPair } from "./agentMeta.js";
-import { modelProblem } from "./agentModel.js";
+import { effortProblem, modelProblem } from "./agentModel.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import { readRaised } from "./raised.js";
 import { GateTermError, parseGateTerm, type GateTerm } from "./gateTerms.js";
@@ -379,7 +379,14 @@ export const attachments: GathersTexts<readonly AttachedPath[]> = (texts) =>
 export function typedModelName(text: string): string {
   const name = text.trim();
   const problem = modelProblem(name);
-  if (problem !== undefined) throw new Refusal(`${problem}.`);
+  if (problem !== undefined) throw new Refusal(`${problem}。`);
+  return name;
+}
+
+export function typedEffort(text: string): string {
+  const name = text.trim();
+  const problem = effortProblem(name);
+  if (problem !== undefined) throw new Refusal(`${problem}。`);
   return name;
 }
 
@@ -394,8 +401,9 @@ export function typedAgentName(text: string): string {
 export const metaPairs: GathersTexts<readonly AgentMetaPair[]> = (texts) => {
   const pairs: AgentMetaPair[] = [];
   for (const text of texts) {
-    const pair = parseMetaPair(text);
-    if (typeof pair === "string") throw new Refusal(pair);
+    const read = parseMetaPair(text);
+    if (read.kind === "refused") throw new Refusal(read.refusal);
+    const pair = read.value;
     if (pairs.some((one) => one.key === pair.key))
       throw new Refusal(`${moreThanOnce(`--meta ${pair.key}`)}。`);
     pairs.push(pair);

@@ -6,6 +6,7 @@
  * in another way.
  */
 
+import type { RunsOn } from "../model/agentModel.js";
 import type { TerminalFont } from "../model/fontFamily.js";
 import { type AgentId, type PageId, type WorkspaceId } from "../model/ids.js";
 import type { ExtensionTaskEntries } from "../model/taskCommands.js";
@@ -80,15 +81,11 @@ import type { KeysByLine } from "../model/keybindings.js";
 
 export interface AgentProfileWire
 	extends Sent<
-		AgentProfile,
-		Record<"id" | "displayName" | "kind" | "presentation", true>
-	> {
-	/**
-	 * A Claude profile's own `--model` (`model/agentModel.ts`); absent when its
-	 * arguments name none, or it is not Claude's.
-	 */
-	readonly model?: string;
-}
+			AgentProfile,
+			Record<"id" | "displayName" | "kind" | "presentation", true>
+		>,
+		/** What a new session of it starts on (`profileRunsOn`). */
+		RunsOn {}
 export type AgentProfilesAvailabilityWire =
 	| "available"
 	| "degraded"
@@ -135,7 +132,10 @@ export type PromptCacheWire = Sent<PromptCache, typeof PROMPT_CACHE_FIELDS>;
  */
 export type PromptCachesWire = Readonly<Record<string, PromptCacheWire>>;
 
-export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
+export interface AgentWire
+	extends Sent<ModelAgent, typeof AGENT_FIELDS>,
+		/** What it was started on, as its arguments name it (`startedOn`). */
+		RunsOn {
 	readonly drawn: DrawnAgent;
 	/** Absent only in a snapshot that did not come through main (a test's). */
 	readonly grants?: HeldGrants<AgentGrant>;
@@ -153,11 +153,6 @@ export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
 	readonly apiAsk?: ApiAsk;
 	/** Oldest first (`Credentials.questions`). Absent: none. */
 	readonly credentialQuestions?: readonly CredentialQuestionWire[];
-	/**
-	 * The model a Claude Agent was started on, as its arguments name it. Absent
-	 * when they name none.
-	 */
-	readonly model?: string;
 	/**
 	 * Its conversation stands at a turn that was cut (`stoppedAt`): said on its
 	 * row until the next turn.
@@ -323,7 +318,8 @@ export interface AppSnapshotWire
 }
 
 const SMART_BUTTONS_SPOT_FIELDS = {
-	anchored: true,
+	kind: true,
+	edge: true,
 	along: true,
 	right: true,
 	bottom: true,
@@ -445,12 +441,12 @@ export type CloseWire = Sent<Close, typeof CLOSE_FIELDS>;
 export const AGENT_FIELDS = {
 	id: true,
 	workspaceId: true,
-	profile: { id: true, kind: true, chosenModel: true },
+	profile: { id: true, kind: true, chosen: { model: true, effort: true } },
 	presentation: true,
 	name: true,
 	named: true,
 	meta: true,
-	parent: true,
+	parentId: true,
 	managed: true,
 	ordinal: true,
 	close: CLOSE_FIELDS,

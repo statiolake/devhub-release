@@ -40,14 +40,10 @@ interface Asked {
 	kept: number;
 }
 
-function state(
-	of: Extract<CallAnswerWire, { readonly state: string }>["state"],
-): CallReply {
-	return {
-		status: 200,
-		body: wireStringify({ state: of } satisfies CallAnswerWire),
-	};
-}
+const without = (kind: Exclude<CallAnswerWire["kind"], "done">): CallReply => ({
+	status: 200,
+	body: wireStringify({ kind } satisfies CallAnswerWire),
+});
 
 export class AskedCalls {
 	/** In the order they were asked. */
@@ -74,7 +70,7 @@ export class AskedCalls {
 		const key = `${owner} ${id}`;
 		let asked = this.#asked.get(key);
 		if (asked === undefined) {
-			if (work === undefined) return state("never-arrived");
+			if (work === undefined) return without("never-arrived");
 			const begun: Asked = { reply: work(), kept: 0 };
 			void begun.reply?.then(() => {
 				begun.doneAt = this.#now();
@@ -82,9 +78,9 @@ export class AskedCalls {
 			this.#asked.set(key, begun);
 			asked = begun;
 		}
-		if (asked.reply === undefined) return state("forgotten");
+		if (asked.reply === undefined) return without("forgotten");
 		const reply = await orLate(asked.reply, this.#heldMs, undefined);
-		if (reply === undefined) return state("working");
+		if (reply === undefined) return without("working");
 		this.#handedOver(asked, reply);
 		return reply;
 	}

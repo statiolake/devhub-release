@@ -59,7 +59,7 @@ export interface Chrome {
 }
 
 export interface WindowChrome {
-  readonly window: PageId;
+  readonly windowId: PageId;
   readonly current: boolean;
   /** The current window's is the whole status bar. */
   readonly status: StatusLine | StatusBarFacts;
@@ -140,20 +140,20 @@ export class PageChrome {
     const drawn = this.editor.windows;
     const windows: WindowChrome[] = [];
     for (const m of drawn.mounted.values()) {
-      if (!drawn.drawn(m.window)) continue;
+      if (!drawn.drawn(m.windowId)) continue;
       const set = m.engine.cursors;
       const primary = primaryOf(set).head;
       const compared = this.editor.diskDiff.statusOf(m);
       const line = statusLine(
         s,
-        m.window,
+        m.windowId,
         {
           mode: m.engine.mode,
           cursors: set.cursors.length,
           line: primary.lineNumber,
           column: primary.column,
           rows: m.model.getLineCount(),
-          ...(m.buffer === ownBuffer(s, "files")
+          ...(m.bufferId === ownBuffer(s, "files")
             ? this.editor.tree().place
             : {}),
           ...(compared === undefined
@@ -167,12 +167,12 @@ export class PageChrome {
               }),
         },
         drawn.containerName,
-        this.editor.files.mark(m.buffer),
-        this.editor.git.stateOf(m.buffer),
+        this.editor.files.mark(m.bufferId),
+        this.editor.git.stateOf(m.bufferId),
       );
-      const current = m.window === s.current;
+      const current = m.windowId === s.current;
       windows.push({
-        window: m.window,
+        windowId: m.windowId,
         current,
         status: current ? this.statusBar(m, line) : line,
       });
@@ -181,7 +181,7 @@ export class PageChrome {
     return {
       windows,
       area:
-        current !== undefined && drawn.drawn(current.window)
+        current !== undefined && drawn.drawn(current.windowId)
           ? this.editor.rectIn(current.host)
           : undefined,
       page: {
@@ -203,8 +203,8 @@ export class PageChrome {
     const search = this.searchCountOf(m);
     const { hosts, waits, ...language } = this.editor.hosts.standing.status(
       m.model.getLanguageId(),
-      m.buffer,
-      this.editor.documents.unsent(m.buffer),
+      m.bufferId,
+      this.editor.documents.unsent(m.bufferId),
     );
     return {
       ...status,
@@ -220,7 +220,7 @@ export class PageChrome {
         : waits === undefined
           ? {}
           : { untrusted: waits }),
-      ...(isWrittenKind(bufferOf(session, m.buffer).kind)
+      ...(isWrittenKind(bufferOf(session, m.bufferId).kind)
         ? { ...this.textFacts(m), ...language }
         : {}),
     };
@@ -233,7 +233,7 @@ export class PageChrome {
       spaces ? "editor.indent_width" : "editor.tab_width",
       m.lines,
     );
-    const marks = invisibleMode((key) => options.get(key, m.lines, m.window));
+    const marks = invisibleMode((key) => options.get(key, m.lines, m.windowId));
     const largeFile = largeFileNote([
       ...(isLargeModel(m.model)
         ? ["構文ハイライト", "折り返し", "折りたたみ"]
@@ -249,11 +249,11 @@ export class PageChrome {
         id === PLAIN_TEXT ? "プレーンテキスト" : (language?.aliases?.[0] ?? id),
       indent: `${spaces ? "スペース" : "タブ幅"}: ${String(width)}`,
       encoding: encodingLabel(
-        (this.editor.texts.models.get(m.buffer)?.file ?? NO_FILE).encoding,
+        (this.editor.texts.models.get(m.bufferId)?.file ?? NO_FILE).encoding,
       ),
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
       ...(largeFile === undefined ? {} : { largeFile }),
-      ...statusCounts(diagnostics.of(m.buffer)),
+      ...statusCounts(diagnostics.of(m.bufferId)),
     };
   }
 
@@ -262,9 +262,9 @@ export class PageChrome {
    * line says it, at its end).
    */
   private searchCountOf(m: Mounted): SearchCount | undefined {
-    if (m.buffer === ownBuffer(this.editor.session, "files"))
+    if (m.bufferId === ownBuffer(this.editor.session, "files"))
       return this.editor.tree().search;
-    if (isDrawnKind(bufferOf(this.editor.session, m.buffer).kind))
+    if (isDrawnKind(bufferOf(this.editor.session, m.bufferId).kind))
       return undefined;
     const compared = this.editor.diskDiff.statusOf(m);
     if (compared !== undefined) return compared.search;

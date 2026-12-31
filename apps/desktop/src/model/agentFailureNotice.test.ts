@@ -17,7 +17,7 @@ function agent(more: Partial<AgentWire> = {}): AgentWire {
     profile: {
       id: anAgentProfileId("codex"),
       kind: "codex",
-      chosenModel: undefined,
+      chosen: {},
     },
     drawn: { status: "error", unread: undefined },
     ...more,
@@ -101,7 +101,7 @@ describe("what a failure's notice offers", () => {
           profile: {
             id: agentProfileId("antigravity"),
             kind: "acp",
-            chosenModel: undefined,
+            chosen: {},
           },
         },
       ),
@@ -130,7 +130,7 @@ describe("what a failure's notice offers", () => {
           profile: {
             id: agentProfileId("cursor"),
             kind: "cursor",
-            chosenModel: undefined,
+            chosen: {},
           },
         },
       ),
@@ -153,7 +153,7 @@ describe("what a failure's notice offers", () => {
           profile: {
             id: agentProfileId("custom"),
             kind: "custom",
-            chosenModel: undefined,
+            chosen: {},
           },
         },
       ),

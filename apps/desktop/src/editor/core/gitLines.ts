@@ -5,6 +5,7 @@
  * back (`motions/change.ts`, `actions/change.ts`).
  */
 
+import { refused, type Result } from "../../model/result";
 import { uncoded } from "../../model/vimErrors";
 import { sharesLine, wholeLines, type LineSpan } from "./lineSpans";
 import type { LineChange } from "../../model/lineDiff";
@@ -12,15 +13,15 @@ import type { CommandContext, ChangeContext, EditRef } from "./context";
 import { insertLines, replaceLines } from "./targets";
 import type { TextBuffer } from "./buffer";
 
-/** In order; or why there are none to know, as an error says it. */
-export type GitLinesNow = readonly LineChange[] | { readonly reason: string };
+/** In order; refused where there are none to know, as an error says it. */
+export type GitLinesNow = Result<readonly LineChange[]>;
 
 export interface GitLines {
   changes(): GitLinesNow;
 }
 
 export const noGitLines: GitLines = {
-  changes: () => ({ reason: "Git が管理しているファイルではありません" }),
+  changes: () => refused("Git が管理しているファイルではありません"),
 };
 
 /** The line the cursor stands on for `change`: its first, or the one lines were removed under. */
@@ -37,15 +38,15 @@ export function changesOr(
   ctx: Pick<CommandContext, "gitLines" | "error">,
 ): readonly LineChange[] | undefined {
   const now = ctx.gitLines.changes();
-  if ("reason" in now) {
-    ctx.error(uncoded(`Git の変更はわかりません: ${now.reason}`));
+  if (now.kind === "refused") {
+    ctx.error(uncoded(`Git の変更はわかりません: ${now.refusal}`));
     return undefined;
   }
-  if (now.length === 0) {
+  if (now.value.length === 0) {
     ctx.error(uncoded("このファイルに Git の変更はありません"));
     return undefined;
   }
-  return now;
+  return now.value;
 }
 
 export function changesIn(

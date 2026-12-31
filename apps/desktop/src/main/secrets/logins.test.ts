@@ -23,24 +23,27 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 describe("an origin", () => {
 	it("is a scheme, a host and a port, nothing else", () => {
 		expect(parseLoginOrigin("https://console.example.test/login?x=1")).toEqual({
-			origin: "https://console.example.test",
+			kind: "ok",
+			value: "https://console.example.test",
 		});
 		expect(parseLoginOrigin("http://localhost:3000")).toEqual({
-			origin: "http://localhost:3000",
+			kind: "ok",
+			value: "http://localhost:3000",
 		});
 		for (const bad of [
 			"console.example.test",
 			"ftp://example.test",
 			"https://alice:pw@example.test",
 		])
-			expect(parseLoginOrigin(bad), bad).toHaveProperty("problem");
+			expect(parseLoginOrigin(bad), bad).toHaveProperty("refusal");
 	});
 });
 
 describe("an SSH login's origin", () => {
 	it("is ssh:// and a host, lower-cased, with nothing else", () => {
 		expect(parseLoginOrigin("ssh://Build.Example.com")).toEqual({
-			origin: "ssh://build.example.com",
+			kind: "ok",
+			value: "ssh://build.example.com",
 		});
 		for (const bad of [
 			"ssh://alice@build.example.com",
@@ -48,7 +51,7 @@ describe("an SSH login's origin", () => {
 			"ssh://build.example.com/path",
 			"ssh://",
 		])
-			expect(parseLoginOrigin(bad), bad).toHaveProperty("problem");
+			expect(parseLoginOrigin(bad), bad).toHaveProperty("refusal");
 	});
 
 	it("matches the exact host only, never the domain", () => {

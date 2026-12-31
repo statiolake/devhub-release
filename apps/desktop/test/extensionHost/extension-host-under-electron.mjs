@@ -35,6 +35,9 @@ const fake = new URL(
   "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
   import.meta.url,
 ).pathname;
+const W1 = "00000000-0000-4000-8000-000000000001";
+const W2 = "00000000-0000-4000-8000-000000000002";
+
 const OUT = new URL("../../out/test-extension-host/app/out/", import.meta.url);
 const { ExtensionHosts } = await import(
   new URL("main/extensionHosts/hosts.js", OUT).href
@@ -88,7 +91,7 @@ function regionsIn(win) {
     let one = made.get(key);
     if (one === undefined) {
       if (typeof id !== "number") throw new Error(`no instance ${String(id)}`);
-      one = new RegionInstance(id, kind, "w1", () => win.webContents);
+      one = new RegionInstance(id, kind, W1, () => win.webContents);
       made.set(key, one);
     }
     return one;
@@ -610,7 +613,7 @@ export function deactivate() {
     assert.deepEqual(activated, [{ repository: "me/ui", role: "ui" }]);
     const info = await ui.request("ext/info", { name: "ui" });
     assert.deepEqual(info.parts[0].instances, [
-      { workspace: null, place: "local", state: "running" },
+      { workspaceId: null, place: "local", state: "running" },
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
@@ -656,12 +659,12 @@ exports.activate = (ctx) => ctx.log.info(
         }),
         uiConfig,
       ]),
-      places: () => Promise.resolve(placeHere("w1", scratch, local)),
+      places: () => Promise.resolve(placeHere(W1, scratch, local)),
     });
     hosts.start();
     try {
       const page = testPage();
-      hosts.attachPage("w1", page);
+      hosts.attachPage(W1, page);
       await until("the UI host", () => page.stateOf("ui") === "running");
       await until(
         "the host",
@@ -677,7 +680,7 @@ exports.activate = (ctx) => ctx.log.info(
         .get("machine+toolchain")
         .rpc.request("host/ping", null);
       assert.deepEqual(host.roles, ["machine", "toolchain"]);
-      const [status] = await hosts.workspaceStatus("w1");
+      const [status] = await hosts.workspaceStatus(W1);
       assert.deepEqual(kinds(status), ["page=answered", "ui=answered"]);
       assert.deepEqual(kinds(await hosts.uiStatus()), [
         "host:machine+toolchain=answered",
@@ -739,9 +742,12 @@ exports.activate = (ctx) => ctx.log.info(
     await buildExtensionHost(HOST_DIRECTORY);
     const local = new LocalRuntime();
     const record = join(scratch, "ghost.jsonl");
-    const folders = { w1: join(scratch, "one"), w2: "/home/someone/on-ssh" };
+    const folders = {
+      [W1]: join(scratch, "one"),
+      [W2]: "/home/someone/on-ssh",
+    };
     const judged = [];
-    mkdirSync(folders.w1, { recursive: true });
+    mkdirSync(folders[W1], { recursive: true });
     const hosts = hostsOn(local, {
       extensions: {
         config: () => ({
@@ -821,11 +827,11 @@ exports.activate = (ctx) => ctx.log.info(
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line));
     try {
-      hosts.sync(["w1", "w2"], new Set(["w1", "w2"]));
+      hosts.sync([W1, W2], new Set([W1, W2]));
       const one = ghostPage(true);
       const two = ghostPage();
-      hosts.attachPage("w1", one);
-      hosts.attachPage("w2", two);
+      hosts.attachPage(W1, one);
+      hosts.attachPage(W2, two);
       await until(
         "both pages' UI host ends",
         () => one.peers.has("ui") && two.peers.has("ui"),
@@ -845,7 +851,7 @@ exports.activate = (ctx) => ctx.log.info(
           text: "x = 1\n",
           eol: "\n",
         });
-      open(one, join(folders.w1, "a.py"));
+      open(one, join(folders[W1], "a.py"));
       await until("the server running", () =>
         one.heard.some(
           (h) => h.method === "lsp/provides" && h.params.servers.length > 0,
@@ -865,7 +871,7 @@ exports.activate = (ctx) => ctx.log.info(
           .filter((m) => m.method === "textDocument/didOpen")
           .map((m) => m.params.textDocument.uri),
         [
-          `file://${join(folders.w1, "a.py")}`,
+          `file://${join(folders[W1], "a.py")}`,
           "file:///home/someone/on-ssh/b.py",
         ],
       );
@@ -873,7 +879,7 @@ exports.activate = (ctx) => ctx.log.info(
       // the second is its next start's.
       assert.deepEqual(
         messages.find((m) => m.method === "initialize").params.workspaceFolders,
-        [{ uri: `file://${folders.w1}`, name: "one" }],
+        [{ uri: `file://${folders[W1]}`, name: "one" }],
       );
       const { instances } = await two.peers
         .get("ui")
@@ -1038,8 +1044,8 @@ exports.activate = (ctx) => ctx.log.info(
       });
     };
     try {
-      hosts.sync(["w1"], new Set(["w1"]));
-      hosts.attachPage("w1", page);
+      hosts.sync([W1], new Set([W1]));
+      hosts.attachPage(W1, page);
       await until("the Workspace's host end", () =>
         page.peers.has("machine+toolchain"),
       );
@@ -1160,7 +1166,7 @@ exports.activate = (ctx) => ctx.log.info(
     const local = new LocalRuntime();
     const hosts = hostsOn(local, {
       extensions: runningIn(sideRunner, [reviewConfig]),
-      places: () => Promise.resolve(placeHere("w1", scratch, local)),
+      places: () => Promise.resolve(placeHere(W1, scratch, local)),
     });
     hosts.start();
     const copied = clipboard();
@@ -1372,7 +1378,7 @@ window.addEventListener("load", async () => {
     const program = hostProgramOn(local.id);
     const hosts = hostsOn(local, {
       extensions: runningIn(visRunner, [visConfig]),
-      places: () => Promise.resolve(placeHere("w1", folder, local)),
+      places: () => Promise.resolve(placeHere(W1, folder, local)),
       hostProgram: (place) =>
         starts
           ? program(place)
@@ -1390,7 +1396,7 @@ window.addEventListener("load", async () => {
     installWebFrames();
     // The Workspace's host, as its Editor page would start it.
     const editor = testPage();
-    hosts.attachPage("w1", editor);
+    hosts.attachPage(W1, editor);
     const { win, page, failures, showing } = regionsPage();
     installExtensionHostIpc(hosts, ipcMain, regionsIn(win));
     // DevHub's pages' own guard: a frame loads its registered token alone.

@@ -3,15 +3,15 @@ import { useMemo, useRef, type ReactNode } from "react";
 /**
  * `docs/design-language.md`, "Picker and command line" ("Whether it has a
  * preview").
- * - `"none"`: the list alone.
- * - `"rows"`: `PickerItem.preview` of the row the person is on.
- * - `{ aside }`: the column the source draws itself (an Editor's file, an
+ * - `none`: the list alone.
+ * - `rows`: `PickerItem.preview` of the row the person is on.
+ * - `aside`: the column the source draws itself (an Editor's file, an
  *   earlier session), about the row `onActiveChange` reports.
  */
 export type PickerPreviewColumn =
-  | "none"
-  | "rows"
-  | { readonly aside: ReactNode };
+  | { readonly kind: "none" }
+  | { readonly kind: "rows" }
+  | { readonly kind: "aside"; readonly aside: ReactNode };
 
 /**
  * `text` is words (a notice, an Issue, a note); `still` is an existing

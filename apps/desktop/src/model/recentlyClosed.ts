@@ -28,7 +28,8 @@ import {
 import { readTrail } from "./browserTrail.js";
 import { agoWords, JUST_NOW } from "./clockTime.js";
 import type { WorktreeDisposition } from "./intents.js";
-import { type ExtensionKey, PAGE_KIND } from "./page.js";
+import { PAGE_KIND } from "./page.js";
+import { type ExtensionKey } from "./extensionKey.js";
 import { cliSession } from "./sessionMeta.js";
 import {
   called,
@@ -449,7 +450,7 @@ export function closedAgentLink(
     kind: "reopen",
     entry: closed.entry,
     agent: closed.agent,
-    session: resumable.value.session,
+    session: resumable.value.sessionId,
   };
 }
 

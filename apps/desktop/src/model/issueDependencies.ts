@@ -114,8 +114,8 @@ export function planDependencySync(
   const writeAdd: IssuePair[] = [];
   const writeRemove: IssuePair[] = [];
   for (const [blocked, blockers] of input.github) {
-    const task = taskOf.get(blocked);
-    if (task === undefined || input.settling?.has(blocked) === true) continue;
+    const taskId = taskOf.get(blocked);
+    if (taskId === undefined || input.settling?.has(blocked) === true) continue;
     const onGitHub = itemsById(blockers);
     const onDevhub = devhub.get(blocked) ?? new Set<GitHubItemId>();
     const all = new Set([
@@ -150,16 +150,16 @@ export function planDependencySync(
           untrackedBlockers.push({
             kind: "untracked",
             blocker,
-            beforeId: task,
+            beforeId: taskId,
           });
           continue;
         }
-        addEdges.push({ from: taskRef(from), to: taskRef(task) });
+        addEdges.push({ from: taskRef(from), to: taskRef(taskId) });
         next.set(key, pair);
       } else if (inDevhub) {
         if (before) {
           const from = taskOf.get(blocker)!;
-          removeEdges.push({ from: taskRef(from), to: taskRef(task) });
+          removeEdges.push({ from: taskRef(from), to: taskRef(taskId) });
           next.delete(key);
         } else {
           writeAdd.push(pair);

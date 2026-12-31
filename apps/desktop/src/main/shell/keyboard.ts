@@ -342,7 +342,7 @@ export function handleInput(
 	editing: (role: EditingRole) => void,
 ): void {
 	if (input.type !== "keyDown") return;
-	if ("url" in surface && surface.recordsKeys === true) return;
+	if (surface.kind === "page" && surface.recordsKeys === true) return;
 	const decision = router.route(routedKeyOf(input, surface));
 	if (decision.kind === "forward") return;
 	if (decision.kind === "pass") {

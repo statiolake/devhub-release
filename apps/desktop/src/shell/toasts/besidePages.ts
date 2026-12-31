@@ -8,18 +8,21 @@
 
 import { boxesOverlap, type LayoutRect, type Size } from "../../model/geometry";
 
-/**
- * The stack's distance from the window's right edge, in CSS pixels, so that it
- * shares no area with any of `pages`; `undefined` when it stays in its corner
- * with no page under it; `"over"` when no room is left beside the pages and it
- * stands in its corner over one.
- */
+export type StackBeside =
+  /** In its corner, with no page under it. */
+  | { readonly kind: "corner" }
+  /** So far from the window's right edge, in CSS pixels. */
+  | { readonly kind: "beside"; readonly right: number }
+  /** In its corner, over a page: no room is left beside the pages. */
+  | { readonly kind: "over" };
+
+/** Where the stack shares no area with any of `pages`. */
 export function besidePages(
   stack: LayoutRect,
   pages: readonly LayoutRect[],
   windowWidth: number,
   gutter: number,
-): number | "over" | undefined {
+): StackBeside {
   let right = gutter;
   for (let moves = 0; moves <= pages.length; moves += 1) {
     const box: LayoutRect = {
@@ -28,17 +31,18 @@ export function besidePages(
       width: stack.width,
       height: stack.height,
     };
-    if (box.x < gutter) return "over";
+    if (box.x < gutter) return { kind: "over" };
     const under = pages.find((page) => boxesOverlap(page, box));
-    if (under === undefined) return right === gutter ? undefined : right;
+    if (under === undefined)
+      return right === gutter ? { kind: "corner" } : { kind: "beside", right };
     right = windowWidth - under.x + gutter;
   }
-  return "over";
+  return { kind: "over" };
 }
 
-/** `right` is `besidePages`'; `down`, how far under its corner. */
+/** `down`, how far under its corner. */
 export interface StackPlace {
-  readonly right: number | "over" | undefined;
+  readonly beside: StackBeside;
   readonly down: number;
   /** How many of the notices are drawn: the last of `heights`. */
   readonly shown: number;
@@ -95,11 +99,11 @@ export function stackPlace(
     const height = stackHeight(stack, shown);
     for (const y of tops) {
       if (y + height > window.height) break;
-      const right = at(y, height);
+      const beside = at(y, height);
       const box: LayoutRect = {
         x:
           window.width -
-          (typeof right === "number" ? right : gutter) -
+          (beside.kind === "beside" ? beside.right : gutter) -
           stack.width,
         y,
         width: stack.width,
@@ -107,8 +111,8 @@ export function stackPlace(
         height: height + stack.gap,
       };
       if (!clear.some((one) => boxesOverlap(one, box)))
-        return { right, down: y - stack.y, shown };
+        return { beside, down: y - stack.y, shown };
     }
   }
-  return { right: at(stack.y, stackHeight(stack, 1)), down: 0, shown: 1 };
+  return { beside: at(stack.y, stackHeight(stack, 1)), down: 0, shown: 1 };
 }

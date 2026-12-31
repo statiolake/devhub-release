@@ -157,8 +157,8 @@ export function clippedLine(text: string): string {
  * on with, so it is not offered.
  */
 export function listedId(cli: string, id: unknown): SessionId | undefined {
-	const session = asSessionId(id);
-	if (session !== undefined) return session;
+	const sessionId = asSessionId(id);
+	if (sessionId !== undefined) return sessionId;
 	console.warn(
 		`[devhub] ${cli} lists a session as ${JSON.stringify(id)}, which is no session's id; left out`,
 	);

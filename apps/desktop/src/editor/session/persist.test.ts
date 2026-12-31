@@ -67,12 +67,12 @@ describe("session persistence", () => {
     ]);
     expect(r.buffers.get(2)?.lastCursor).toEqual({ lineNumber: 7, column: 2 });
     expect(step.effects).toEqual([
-      { type: "loadBuffer", buffer: 1 },
-      { type: "openWindow", window: aWindow(1) },
-      { type: "loadBuffer", buffer: 2 },
-      { type: "openWindow", window: aWindow(2) },
-      { type: "loadBuffer", buffer: 3 },
-      { type: "openWindow", window: aWindow(3) },
+      { type: "loadBuffer", bufferId: 1 },
+      { type: "openWindow", windowId: aWindow(1) },
+      { type: "loadBuffer", bufferId: 2 },
+      { type: "openWindow", windowId: aWindow(2) },
+      { type: "loadBuffer", bufferId: 3 },
+      { type: "openWindow", windowId: aWindow(3) },
     ]);
   });
 
@@ -141,7 +141,7 @@ describe("the windows main reads of a kept session", () => {
       windows: new Map(s.windows).set(aWindow(9), {
         id: aWindow(9),
         number: 9,
-        buffer: 8,
+        bufferId: 8,
         cursorsByBuffer: new Map(),
       }),
     };
@@ -153,28 +153,28 @@ describe("the windows main reads of a kept session", () => {
         id: aWindow(1),
         number: 1,
         label: "src/a.ts",
-        buffer: 1,
+        bufferId: 1,
         file: machineFile("/work/src/a.ts"),
       },
       {
         id: aWindow(2),
         number: 2,
         label: "[コンテナ] /usr/lib/b.rs",
-        buffer: 2,
+        bufferId: 2,
         file: { on: "toolchain", path: "/usr/lib/b.rs" },
       },
       {
         id: aWindow(3),
         number: 3,
         label: "src/a.ts",
-        buffer: 1,
+        bufferId: 1,
         file: machineFile("/work/src/a.ts"),
       },
       {
         id: aWindow(9),
         number: 9,
         label: "ファイルツリー",
-        buffer: 8,
+        bufferId: 8,
         files: true,
       },
     ]);
@@ -246,8 +246,11 @@ describe("a list buffer", () => {
       text: "a.ts:1:2: foo\nb.ts:3:1: foo",
     });
     return {
-      s: madeWindow(added.session, { buffer: added.buffer, from: aWindow(1) }),
-      buffer: added.buffer,
+      s: madeWindow(added.session, {
+        on: { kind: "buffer", bufferId: added.bufferId },
+        from: aWindow(1),
+      }),
+      buffer: added.bufferId,
     };
   }
 
@@ -284,7 +287,9 @@ describe("a list buffer", () => {
     for (const b of raw.buffers) if (b.number === buffer) b.list = { title: 3 };
     const r = parseSession(JSON.stringify(raw), "/work").session;
     expect(r.buffers.has(buffer)).toBe(false);
-    expect([...r.windows.values()].map((w) => w.buffer)).not.toContain(buffer);
+    expect([...r.windows.values()].map((w) => w.bufferId)).not.toContain(
+      buffer,
+    );
   });
 });
 

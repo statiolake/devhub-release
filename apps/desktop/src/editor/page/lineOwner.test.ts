@@ -28,7 +28,7 @@ function rebound(...rows: readonly (readonly [string, string, string])[]) {
       place,
       command,
       args: [],
-      source: ["keybindings", at],
+      source: { kind: "person", row: at },
     })) as Parameters<typeof personHas>[0],
   );
 }

@@ -57,35 +57,43 @@ interface Frame {
 	readonly size: number;
 }
 
-/** One off the front of `buffer`, or nothing until more has arrived. */
-export function decodeFrame(buffer: Buffer): Frame | undefined | "too-big" {
-	if (buffer.length < 2) return undefined;
+/** What stands at the front of a buffer; `partial`: more is to arrive. */
+type FrameRead =
+	| { readonly kind: "frame"; readonly frame: Frame }
+	| { readonly kind: "partial" }
+	| { readonly kind: "too-big" };
+
+export function decodeFrame(buffer: Buffer): FrameRead {
+	if (buffer.length < 2) return { kind: "partial" };
 	const fin = (buffer[0]! & 0x80) !== 0;
 	const opcode = buffer[0]! & 0x0f;
 	const masked = (buffer[1]! & 0x80) !== 0;
 	let length = buffer[1]! & 0x7f;
 	let offset = 2;
 	if (length === 126) {
-		if (buffer.length < 4) return undefined;
+		if (buffer.length < 4) return { kind: "partial" };
 		length = buffer.readUInt16BE(2);
 		offset = 4;
 	} else if (length === 127) {
-		if (buffer.length < 10) return undefined;
+		if (buffer.length < 10) return { kind: "partial" };
 		const big = buffer.readBigUInt64BE(2);
-		if (big > BigInt(MAX_INCOMING)) return "too-big";
+		if (big > BigInt(MAX_INCOMING)) return { kind: "too-big" };
 		length = Number(big);
 		offset = 10;
 	}
 	const maskOffset = offset;
 	if (masked) offset += 4;
-	if (buffer.length < offset + length) return undefined;
+	if (buffer.length < offset + length) return { kind: "partial" };
 	const payload = Buffer.from(buffer.subarray(offset, offset + length));
 	if (masked) {
 		for (let index = 0; index < payload.length; index += 1) {
 			payload[index]! ^= buffer[maskOffset + (index % 4)]!;
 		}
 	}
-	return { fin, opcode, payload, size: offset + length };
+	return {
+		kind: "frame",
+		frame: { fin, opcode, payload, size: offset + length },
+	};
 }
 
 /**
@@ -142,12 +150,13 @@ export function acceptWebSocket(
 	/** Once closed, nothing is read or kept: what comes after is nobody's. */
 	const drain = (): void => {
 		while (open) {
-			const frame = decodeFrame(buffer);
-			if (frame === undefined) return;
-			if (frame === "too-big") {
+			const read = decodeFrame(buffer);
+			if (read.kind === "partial") return;
+			if (read.kind === "too-big") {
 				tooBig();
 				return;
 			}
+			const { frame } = read;
 			buffer = buffer.subarray(frame.size);
 			switch (frame.opcode) {
 				case 0x0:

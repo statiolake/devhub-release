@@ -3,6 +3,7 @@
  * ends: `docs/editor.md` "Buffers, windows, tab pages".
  */
 
+import type { BufferStart } from "../../model/editorIds";
 import type { BufferId } from "../core/types";
 import { isOneOf } from "../../model/oneOf";
 import { tidyPath } from "../../model/pathNames";
@@ -35,26 +36,33 @@ import { Relative } from "../../model/paneCommands";
 import { DIRECTIONS } from "../../model/layoutPlaces";
 
 /**
- * For a place the tree is making (the Editor's port): on `buffer`, else
+ * For a place the tree is making (the Editor's port): `on` that, else
  * `from`'s, else a new empty one. It is not current until the tree gives its
  * place the keyboard.
  */
 export function openWindow(
   session: Session,
-  window: PageId,
-  args: { readonly from?: PageId; readonly buffer?: BufferId | "new" },
+  windowId: PageId,
+  args: { readonly from?: PageId; readonly on?: BufferStart },
 ): SessionStep {
   const from =
     args.from === undefined ? undefined : session.windows.get(args.from);
   const effects: SessionEffect[] = [];
-  const ready = readied(session, args.buffer ?? from?.buffer ?? "new", effects);
+  const ready = readied(
+    session,
+    args.on ??
+      (from === undefined
+        ? { kind: "new" }
+        : { kind: "buffer", bufferId: from.bufferId }),
+    effects,
+  );
   const made = addWindow(ready.session, {
-    id: window,
-    buffer: ready.buffer,
+    id: windowId,
+    bufferId: ready.bufferId,
     ...(from === undefined
       ? {}
-      : ready.buffer !== from.buffer
-        ? { alternate: from.buffer }
+      : ready.bufferId !== from.bufferId
+        ? { alternate: from.bufferId }
         : from.alternate === undefined
           ? {}
           : { alternate: from.alternate }),
@@ -62,23 +70,23 @@ export function openWindow(
   });
   effects.push({
     type: "openWindow",
-    window,
+    windowId,
     ...(from === undefined ? {} : { from: from.id }),
   });
   return ok(made, effects);
 }
 
 /**
- * Beside `window` (default: the current one), on `buffer` (default: the same
- * one). `size`: along the split, in the tree's cells. The tree makes the window
+ * Beside `window` (default: the current one), `on` that (default: the same
+ * buffer). `size`: along the split, in the tree's cells. The tree makes the window
  * (`openWindow`) once the `pane split` lands.
  */
 export function splitWindow(
   session: Session,
   args: {
     readonly side: LayoutDirection;
-    readonly window?: PageId;
-    readonly buffer?: BufferId | "new";
+    readonly windowId?: PageId;
+    readonly on?: BufferStart;
     readonly size?: number;
     /** True by default. */
     readonly focus?: boolean;
@@ -86,23 +94,23 @@ export function splitWindow(
     readonly bound?: boolean;
   },
 ): SessionStep {
-  const window = args.window ?? currentWindowId(session);
-  const from = windowOf(session, window);
+  const windowId = args.windowId ?? currentWindowId(session);
+  const from = windowOf(session, windowId);
   const effects: SessionEffect[] = [];
   const ready =
-    args.buffer === undefined
-      ? { session, buffer: from.buffer }
-      : readied(session, args.buffer, effects);
+    args.on === undefined
+      ? { session, bufferId: from.bufferId }
+      : readied(session, args.on, effects);
   effects.push(
     pane(
       "split",
       args.side,
       "--of",
-      paneOf(window),
+      paneOf(windowId),
       "--kind",
       "editor",
       "--buffer",
-      String(ready.buffer),
+      String(ready.bufferId),
       ...(args.focus === false ? [] : ["--focus"]),
       ...(args.bound === true ? ["--bound"] : []),
       ...(args.size === undefined ? [] : ["--size", String(args.size)]),
@@ -115,19 +123,20 @@ export function splitWindow(
 export function listBelow(
   session: Session,
   list: Parameters<typeof addList>[1],
-  args: { readonly window?: PageId; readonly focus?: boolean } = {},
-): { readonly step: SessionStep; readonly buffer: BufferId } {
-  const { session: added, buffer } = addList(session, list);
-  const window = args.window ?? currentWindowIfAny(session)?.id;
+  args: { readonly windowId?: PageId; readonly focus?: boolean } = {},
+): { readonly step: SessionStep; readonly bufferId: BufferId } {
+  const { session: added, bufferId: buffer } = addList(session, list);
+  const on = { kind: "buffer", bufferId: buffer } as const;
+  const windowId = args.windowId ?? currentWindowIfAny(session)?.id;
   return {
-    buffer,
+    bufferId: buffer,
     step:
-      window === undefined
-        ? tabWindow(added, { buffer })
+      windowId === undefined
+        ? tabWindow(added, { on })
         : splitWindow(added, {
             side: "down",
-            window,
-            buffer,
+            windowId,
+            on,
             ...(args.focus === undefined ? {} : { focus: args.focus }),
           }),
   };
@@ -136,13 +145,13 @@ export function listBelow(
 export function tabWindow(
   session: Session,
   args: {
-    readonly buffer: BufferId | "new";
+    readonly on: BufferStart;
     /** True by default. */
     readonly focus?: boolean;
   },
 ): SessionStep {
   const effects: SessionEffect[] = [];
-  const ready = readied(session, args.buffer, effects);
+  const ready = readied(session, args.on, effects);
   effects.push(
     pane(
       "tab",
@@ -150,7 +159,7 @@ export function tabWindow(
       "--kind",
       "editor",
       "--buffer",
-      String(ready.buffer),
+      String(ready.bufferId),
       ...(args.focus === false ? [] : ["--focus"]),
     ),
   );
@@ -159,19 +168,19 @@ export function tabWindow(
 
 export function closeWindow(
   session: Session,
-  args: { readonly window?: PageId; readonly force?: boolean } = {},
+  args: { readonly windowId?: PageId; readonly force?: boolean } = {},
 ): SessionStep {
-  const window = args.window ?? currentWindowId(session);
-  const win = windowOf(session, window);
+  const windowId = args.windowId ?? currentWindowId(session);
+  const win = windowOf(session, windowId);
   const force = args.force === true;
-  if (bufferOf(session, win.buffer).writing === true)
-    return afterWrites(session, { kind: "closeWindow", window, force });
-  const refused = force ? undefined : closing(session, [window]);
+  if (bufferOf(session, win.bufferId).writing === true)
+    return afterWrites(session, { kind: "closeWindow", windowId, force });
+  const refused = force ? undefined : closing(session, [windowId]);
   if (refused !== undefined) return failedUnsaved(session, refused, "close");
   return ok(session, [
     // `--top`: a window opened over something (`devhub <file>` in a
     // terminal) gives its place back to it.
-    pane("close", paneOf(window), "--top", ...(force ? ["--force"] : [])),
+    pane("close", paneOf(windowId), "--top", ...(force ? ["--force"] : [])),
   ]);
 }
 
@@ -180,7 +189,7 @@ export function moveBuffer(
   session: Session,
   { from, into }: { readonly from: PageId; readonly into: PageId },
 ): SessionStep {
-  const { buffer, cursorsByBuffer } = windowOf(session, from);
+  const { bufferId: buffer, cursorsByBuffer } = windowOf(session, from);
   const cursors = cursorsByBuffer.get(buffer);
   const shows = editBuffer(
     cursors === undefined
@@ -189,11 +198,11 @@ export function moveBuffer(
           session,
           withCursorsIn(windowOf(session, into), buffer, cursors),
         ),
-    { buffer, window: into },
+    { bufferId: buffer, windowId: into },
   );
   return andThen(
     andThen(shows, (s) => goToWindow(s, into)),
-    (s) => closeWindow(s, { window: from }),
+    (s) => closeWindow(s, { windowId: from }),
   );
 }
 
@@ -202,7 +211,7 @@ export function windowsTold(
 ): readonly ReturnType<typeof windowTold>[] {
   const root = tidyPath(session.root);
   return [...session.windows.values()].map((win) => {
-    const buffer = bufferOf(session, win.buffer);
+    const buffer = bufferOf(session, win.bufferId);
     return windowTold(win, { ...buffer, modified: isModified(buffer) }, root);
   });
 }
@@ -213,12 +222,12 @@ export function windowsTold(
  */
 export function closing(
   session: Session,
-  windows: readonly PageId[],
+  windowIds: readonly PageId[],
 ): BufferId | undefined {
   const told = windowsTold(session);
-  for (const id of windows) {
-    const lost = closeLoses(told, id, windows);
-    if (lost !== undefined) return lost.buffer;
+  for (const id of windowIds) {
+    const lost = closeLoses(told, id, windowIds);
+    if (lost !== undefined) return lost.bufferId;
   }
   return undefined;
 }
@@ -230,14 +239,14 @@ export function closing(
  */
 export function closeWindows(
   session: Session,
-  windows: readonly PageId[],
+  windowIds: readonly PageId[],
   force: boolean,
 ): SessionStep {
   const effects: SessionEffect[] = [];
   const left = new Map(session.windows);
-  for (const window of windows) {
-    if (!left.delete(window)) continue;
-    effects.push({ type: "closeWindow", window });
+  for (const windowId of windowIds) {
+    if (!left.delete(windowId)) continue;
+    effects.push({ type: "closeWindow", windowId });
   }
   let s: Session = {
     ...session,
@@ -247,10 +256,10 @@ export function closeWindows(
       : { current: undefined }),
   };
   if (force) {
-    for (const window of windows) {
-      const win = session.windows.get(window);
-      if (win === undefined || isShown(s, win.buffer)) continue;
-      const entry = bufferOf(s, win.buffer);
+    for (const windowId of windowIds) {
+      const win = session.windows.get(windowId);
+      if (win === undefined || isShown(s, win.bufferId)) continue;
+      const entry = bufferOf(s, win.bufferId);
       if (isModified(entry)) s = unloaded(s, entry.number, effects);
     }
   }
@@ -260,13 +269,13 @@ export function closeWindows(
 /** `place`: the tree is told too. False when it was the tree that said it. */
 export function goToWindow(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   args: { readonly place?: boolean } = {},
 ): SessionStep {
-  windowOf(session, window);
+  windowOf(session, windowId);
   return ok(
-    session.current === window ? session : { ...session, current: window },
-    args.place === false ? [] : [pane("focus", paneOf(window))],
+    session.current === windowId ? session : { ...session, current: windowId },
+    args.place === false ? [] : [pane("focus", paneOf(windowId))],
   );
 }
 

@@ -52,13 +52,13 @@ describe("requests that are not approvals", () => {
 		expect(() =>
 			harness.command({
 				kind: "answer",
-				request: request.id,
+				requestId: request.id,
 				answer: { kind: "choice", choiceId: "accept", text: undefined },
 			}),
 		).toThrow(/did not offer/);
 		harness.command({
 			kind: "answer",
-			request: request.id,
+			requestId: request.id,
 			answer: { kind: "answers", values: { lang: "Rust" } },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -96,7 +96,7 @@ describe("requests that are not approvals", () => {
 		expect(harness.transcript.entries).toEqual([]);
 		harness.command({
 			kind: "answer",
-			request: harness.transcript.requests[0]!.id,
+			requestId: harness.transcript.requests[0]!.id,
 			answer: {
 				kind: "answers",
 				values: { lang: "Zig", token: "not-a-real-token" },
@@ -112,7 +112,7 @@ describe("requests that are not approvals", () => {
 		harness.receive(ASKING);
 		harness.command({
 			kind: "answer",
-			request: harness.transcript.requests[0]!.id,
+			requestId: harness.transcript.requests[0]!.id,
 			answer: { kind: "answers", values: { token: "x" } },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -131,7 +131,7 @@ describe("requests that are not approvals", () => {
 		live.receive(ASKING);
 		live.command({
 			kind: "answer",
-			request: live.transcript.requests[0]!.id,
+			requestId: live.transcript.requests[0]!.id,
 			answer: { kind: "answers", values: { lang: "Rust", token: "x" } },
 		});
 		const replayed = ready();
@@ -176,7 +176,7 @@ describe("requests that are not approvals", () => {
 		]);
 		harness.command({
 			kind: "answer",
-			request: request.id,
+			requestId: request.id,
 			answer: { kind: "choice", choiceId: "session", text: undefined },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -220,7 +220,7 @@ describe("requests that are not approvals", () => {
 		]);
 		harness.command({
 			kind: "answer",
-			request: request.id,
+			requestId: request.id,
 			answer: { kind: "answers", values: {} },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -240,7 +240,7 @@ describe("requests that are not approvals", () => {
 			});
 			harness.command({
 				kind: "answer",
-				request: request.id,
+				requestId: request.id,
 				answer: { kind: "choice", choiceId: action, text: undefined },
 			});
 			expect(harness.lastWrite()).toEqual({
@@ -334,7 +334,7 @@ describe("requests that are not approvals", () => {
 		});
 		harness.command({
 			kind: "answer",
-			request: request.id,
+			requestId: request.id,
 			answer: {
 				kind: "answers",
 				values: {
@@ -381,7 +381,7 @@ describe("requests that are not approvals", () => {
 		});
 		harness.command({
 			kind: "answer",
-			request: request.id,
+			requestId: request.id,
 			answer: { kind: "answers", values: {} },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -429,7 +429,7 @@ describe("requests that are not approvals", () => {
 			]);
 			harness.command({
 				kind: "answer",
-				request: request.id,
+				requestId: request.id,
 				answer: { kind: "choice", choiceId, text: undefined },
 			});
 			expect(harness.lastWrite()).toEqual({

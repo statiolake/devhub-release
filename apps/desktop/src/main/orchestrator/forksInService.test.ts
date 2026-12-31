@@ -36,15 +36,15 @@ import {
 /** The leader's, or `agent`'s. */
 const asksLeave = (
 	run: { readonly service: OrchestratorService },
-	task: TaskId,
-	agent?: AgentId,
+	taskId: TaskId,
+	agentId?: AgentId,
 ) =>
 	raiseShown(
 		run.service,
-		aRaise(task, {
+		aRaise(taskId, {
 			recommendation: { text: "承認する", reversible: true },
 			title: "本番DB",
-			...(agent === undefined ? {} : { agentId: agent }),
+			...(agentId === undefined ? {} : { agentId }),
 		}),
 	);
 
@@ -106,9 +106,9 @@ describe("the service with forks", () => {
 				event_prompt: "{EVENT}",
 				fork_deliveries: options.forkDeliveries ?? true,
 			}),
-			deliver: (agent, { text }) => {
+			deliver: (agentId, { text }) => {
 				sent.push(text);
-				to.push([agent, text]);
+				to.push([agentId, text]);
 				return { kind: "written", written: 0 };
 			},
 			publish: () => undefined,
@@ -421,8 +421,8 @@ describe("the service with forks", () => {
 		await tick();
 		expect(run.service.leaderTurns.isFork(anAgentId("fork-1"))).toBe(true);
 		const other = run.service.tasks.newTask({ title: "別件" });
-		for (const leader of [ORCH, anAgentId("fork-1")]) {
-			expect(() => run.service.tasks.bindTask(other.id, leader)).toThrow(
+		for (const leaderId of [ORCH, anAgentId("fork-1")]) {
+			expect(() => run.service.tasks.bindTask(other.id, leaderId)).toThrow(
 				/はリーダー \(リーダーかその fork\) で、タスクのエージェントにはなりません/u,
 			);
 			expect(run.store.task(other.id)?.agents).toEqual([]);
@@ -580,14 +580,14 @@ describe("the service with forks", () => {
 	describe("an escalation's cause, recorded by DevHub", () => {
 		const ask = (
 			run: ReturnType<typeof world>,
-			task: TaskId,
+			taskId: TaskId,
 			raisedBy?: AgentId,
 		) =>
 			run.service.escalations.raise({
 				origin: "leader",
 				kind: "question",
 				recommendation: { text: "承認する", reversible: true },
-				taskId: task,
+				taskId,
 				title: "本番DB",
 				markdown: BODY,
 				...(raisedBy === undefined ? {} : { raisedBy }),

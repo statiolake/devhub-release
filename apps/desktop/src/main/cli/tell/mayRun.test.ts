@@ -10,16 +10,16 @@ import { actStanding } from "./mayRun.js";
 import { typedSubjects } from "./subjects.js";
 import { answered, CALLERS, commandOf, TARGET } from "./whoMayRun.testKit.js";
 
-const worker: SessionContext = { role: "worker", task: aTaskId(12) };
-const gateCheck: SessionContext = { role: "gate-check", gate: aGateId(4) };
+const worker: SessionContext = { role: "worker", taskId: aTaskId(12) };
+const gateCheck: SessionContext = { role: "gate-check", gateId: aGateId(4) };
 const gatesCheck: SessionContext = {
 	role: "gate-check",
-	gates: [aGateId(4), aGateId(6)],
+	gateIds: [aGateId(4), aGateId(6)],
 };
 const handler: SessionContext = {
 	role: "handler",
-	task: aTaskId(3),
-	escalation: anEscalationId(5),
+	taskId: aTaskId(3),
+	escalationId: anEscalationId(5),
 };
 
 const OWN = { told: false, also: false };

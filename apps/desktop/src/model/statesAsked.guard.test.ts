@@ -312,7 +312,7 @@ const ASKED: readonly Asked[] = [
   {
     by: "suppressionOf",
     owner: "model/escalationKinds.ts",
-    raw: /subject === "" \? "" : linkId\(/u,
+    raw: /\{ cardId: linkId\(/u,
     others: {},
   },
   {

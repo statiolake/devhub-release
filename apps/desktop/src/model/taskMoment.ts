@@ -87,7 +87,7 @@ export interface Moment {
   /** The open agents' sessions were read. */
   readonly sessionsRead: boolean;
   readonly plan: Plan;
-  readonly leader?: AgentId | undefined;
+  readonly leaderId?: AgentId | undefined;
   /**
    * The leader is not listed yet since DevHub started, or since it was assigned
    * (`TaskTelling.leaderReach`).
@@ -622,7 +622,7 @@ function escalationStep(moment: TaskMoment): NextStep | undefined {
   const one = unshownOf(moment.escalations);
   if (one === undefined) return undefined;
   if (isDraft(one)) return { kind: "draft" };
-  return awaitsScreener(one) || moment.now.leader !== undefined
+  return awaitsScreener(one) || moment.now.leaderId !== undefined
     ? { kind: "screening" }
     : { kind: "no_leader", screening: true };
 }
@@ -639,7 +639,7 @@ export function nextOf(
   { trying = false, stood = moment.stood }: Supposing = {},
 ): Due {
   const failed = failureOf(moment);
-  const leader = moment.now.leader !== undefined;
+  const leader = moment.now.leaderId !== undefined;
   const limited = readLimited(moment);
   const retry = (one: FailureShown): Due => ({
     on: { kind: "retry", failed: one },

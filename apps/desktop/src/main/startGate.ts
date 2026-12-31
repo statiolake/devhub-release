@@ -10,31 +10,45 @@ import type { Effect } from "../model/coordinator.js";
 
 /** A page's ask, by its channel and what it gives, or an effect of the model's. */
 export type StartAsk =
-	| { readonly channel: string; readonly given: readonly unknown[] }
-	| { readonly effect: Effect["kind"] };
+	| {
+			readonly kind: "call";
+			readonly channel: string;
+			readonly given: readonly unknown[];
+	  }
+	| { readonly kind: "effect"; readonly effect: Effect["kind"] };
 
 export type Opened =
-	| { readonly effect: Effect["kind"] }
-	| { readonly family: Family }
+	| { readonly kind: "everything" }
+	| { readonly kind: "effect"; readonly effect: Effect["kind"] }
+	| { readonly kind: "family"; readonly family: Family }
 	/** Some calls of one, where `when` takes what is given. */
 	| {
+			readonly kind: "calls";
 			readonly channels: readonly string[];
 			readonly when: (given: readonly unknown[]) => boolean;
 	  };
+
+/** Opened by the start's last step. */
+export const EVERYTHING: Opened = { kind: "everything" };
 
 export function callsOf<F extends Family>(
 	family: F,
 	names: readonly (keyof F & string)[],
 	when: (given: readonly unknown[]) => boolean = () => true,
 ): Opened {
-	return { channels: names.map((name) => family[name]!.channel), when };
+	return {
+		kind: "calls",
+		channels: names.map((name) => family[name]!.channel),
+		when,
+	};
 }
 
 function opens(opened: Opened, asked: StartAsk): boolean {
-	if ("effect" in opened)
-		return "effect" in asked && asked.effect === opened.effect;
-	if ("effect" in asked) return false;
-	return "family" in opened
+	if (opened.kind === "everything") return true;
+	if (opened.kind === "effect")
+		return asked.kind === "effect" && asked.effect === opened.effect;
+	if (asked.kind === "effect") return false;
+	return opened.kind === "family"
 		? Object.values(opened.family).some(
 				(call) => call.channel === asked.channel,
 			)
@@ -51,12 +65,10 @@ export class StartGate {
 	}
 
 	/**
-	 * What waited for `opened` goes now, in the order it came; `"everything"`: the
-	 * start is over.
+	 * What waited for `opened` goes now, in the order it came.
 	 */
-	open(opened: readonly Opened[] | "everything"): void {
-		if (opened === "everything") this.#opened = undefined;
-		else this.#opened?.push(...opened);
+	open(opened: readonly Opened[]): void {
+		this.#opened?.push(...opened);
 		const held = this.#held;
 		this.#held = held.filter(({ asked }) => !this.#isOpen(asked));
 		for (const { asked, run } of held) if (this.#isOpen(asked)) run();

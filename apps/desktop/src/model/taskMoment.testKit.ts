@@ -155,7 +155,7 @@ export const NOW: Moment = {
   taken: new Map(),
   sessionsRead: true,
   plan: new Plan({ tasks: [], gates: [], edges: [] }),
-  leader: anAgentId("leader"),
+  leaderId: anAgentId("leader"),
   leaderStarting: false,
   off: false,
   away: false,
@@ -279,12 +279,12 @@ export function taskMoment(...facts: readonly Said[]): TaskMoment {
             ...(asks === "prompt"
               ? {
                   permission: {
-                    request: requestId("r1"),
+                    requestId: requestId("r1"),
                     what: "Bash: pwd",
                     choices: [],
                   },
                 }
-              : { question: { request: requestId("r1"), questions: [] } }),
+              : { question: { requestId: requestId("r1"), questions: [] } }),
           }),
         ]),
     ...(working
@@ -339,7 +339,7 @@ export function taskMoment(...facts: readonly Said[]): TaskMoment {
       agents,
       live: new Map(agents.map((one) => [one.id, one])),
       taken: new Map([[aTaskId(1), agents]]),
-      leader: leader ? NOW.leader : undefined,
+      leaderId: leader ? NOW.leaderId : undefined,
       off,
       away,
       sessionsRead: sessionsRead && holder !== "sessionsNotRead",

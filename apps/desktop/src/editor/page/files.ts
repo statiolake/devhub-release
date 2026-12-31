@@ -5,6 +5,7 @@
  * wrong. `bufferFiles.ts` carries it out on the text models.
  */
 
+import type { monaco } from "../monaco/load";
 import { UNSAVED } from "../../model/editorSession";
 import type { Mutable } from "../../model/mutable";
 import { withoutFinalLineEnd } from "../core/text";
@@ -161,15 +162,18 @@ export function externalChange(
   }
 }
 
-export const conflictKey = (buffer: BufferId): string =>
-  `conflict:${String(buffer)}`;
-export const goneKey = (buffer: BufferId): string => `gone:${String(buffer)}`;
-export const readKey = (buffer: BufferId): string => `read:${String(buffer)}`;
-export const writeKey = (buffer: BufferId): string => `write:${String(buffer)}`;
-export const unsavedKey = (buffer: BufferId): string =>
-  `unsaved:${String(buffer)}`;
-export const encodingKey = (buffer: BufferId): string =>
-  `encoding:${String(buffer)}`;
+export const conflictKey = (bufferId: BufferId): string =>
+  `conflict:${String(bufferId)}`;
+export const goneKey = (bufferId: BufferId): string =>
+  `gone:${String(bufferId)}`;
+export const readKey = (bufferId: BufferId): string =>
+  `read:${String(bufferId)}`;
+export const writeKey = (bufferId: BufferId): string =>
+  `write:${String(bufferId)}`;
+export const unsavedKey = (bufferId: BufferId): string =>
+  `unsaved:${String(bufferId)}`;
+export const encodingKey = (bufferId: BufferId): string =>
+  `encoding:${String(bufferId)}`;
 
 export function ambiguousSummary(
   name: string,
@@ -232,6 +236,11 @@ export const changedNotice = (
 /** After `:w >>` only the reading before it is out of date. */
 export const APPEND_DETAIL =
   "もう一度実行すると、いまの内容の終わりに追加します。";
+
+/** A file's text, or why it was not opened. */
+export type Shown =
+  | { readonly kind: "model"; readonly model: monaco.editor.ITextModel }
+  | { readonly kind: "unopened"; readonly file: UnopenedFile };
 
 /** A file that was not opened, as it is said where its text would be. */
 export interface UnopenedFile extends Wording {

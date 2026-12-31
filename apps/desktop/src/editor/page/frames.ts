@@ -85,14 +85,14 @@ export function shownName(
 
 export function statusLine(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   state: WindowState,
   /** `container` until it is known. */
   container?: string,
   file?: FileStatusMark,
   git?: GitFileState,
 ): StatusLine {
-  const entry = bufferIn(session, window);
+  const entry = bufferIn(session, windowId);
   const kind = isWrittenKind(entry.kind)
     ? "text"
     : isDrawnKind(entry.kind)

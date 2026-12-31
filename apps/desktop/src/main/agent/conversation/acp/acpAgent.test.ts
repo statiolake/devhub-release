@@ -162,7 +162,7 @@ describe("an agent declared by its ACP command alone", () => {
 			);
 			const [request] = asking.requests;
 			expect(request).toMatchObject({
-				entry: "tool/call-1",
+				entryId: "tool/call-1",
 				choices: [
 					{ id: "allow", label: "Allow", tone: "allow" },
 					{ id: "reject", label: "Reject", tone: "deny" },
@@ -170,7 +170,7 @@ describe("an agent declared by its ACP command alone", () => {
 			});
 			await conversation.command({
 				kind: "answer",
-				request: request!.id,
+				requestId: request!.id,
 				answer: { kind: "choice", choiceId: choice, text: undefined },
 			});
 			const after = await until(

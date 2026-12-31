@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import type { JsonObject } from "./jsonValue.js";
 import type { LspClientFeature } from "./languageServerTable.js";
 import type { SettingsTree } from "./workspaceSettings.js";

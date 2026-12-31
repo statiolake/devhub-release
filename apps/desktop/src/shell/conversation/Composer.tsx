@@ -141,7 +141,7 @@ export interface ComposerProps {
   readonly openSetting: (setting: SettingName) => void;
   readonly restored: CameBack | undefined;
   readonly savedDraft: string | undefined;
-  readonly openTask: (call: EntryId) => void;
+  readonly openTask: (callId: EntryId) => void;
   readonly edits: ReadonlyMap<PendingId, string>;
   /** Filled with what tells main the draft now, for the queued messages' editors. */
   readonly draftFlush: RefObject<() => void>;

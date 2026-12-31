@@ -78,7 +78,7 @@ describe("the permission fixture", () => {
 			{
 				kind: "user",
 				id: "user:00000000-0000-4000-8000-0000000000a1",
-				parent: null,
+				parentId: null,
 				text: "Run pwd with Bash",
 				images: [],
 				origin: "person",
@@ -88,7 +88,7 @@ describe("the permission fixture", () => {
 			{
 				kind: "assistant",
 				id: "assistant:msg_01:0",
-				parent: null,
+				parentId: null,
 				blocks: [
 					{ kind: "thinking", text: "The user wants pwd." },
 					{ kind: "text", markdown: "I'll run `pwd`." },
@@ -98,7 +98,7 @@ describe("the permission fixture", () => {
 			{
 				kind: "tool",
 				id: "tool:toolu_01",
-				parent: null,
+				parentId: null,
 				tool: "Bash",
 				title: { verb: "Bash", target: "pwd" },
 				input: { command: "pwd", description: "Print the working directory" },
@@ -111,7 +111,7 @@ describe("the permission fixture", () => {
 			{
 				kind: "assistant",
 				id: "assistant:msg_02:0",
-				parent: null,
+				parentId: null,
 				blocks: [
 					{ kind: "text", markdown: "You are in `/home/testuser/project`." },
 				],
@@ -245,7 +245,7 @@ describe("the permission fixture", () => {
 		expect(entry(adapter, "assistant:msg_01:0")).toEqual({
 			kind: "assistant",
 			id: "assistant:msg_01:0",
-			parent: null,
+			parentId: null,
 			blocks: [
 				{ kind: "thinking", text: "The user wants pwd." },
 				{ kind: "text", markdown: "I'll run `pwd`." },
@@ -264,7 +264,7 @@ describe("the permission fixture", () => {
 		const events = play(adapter, lines);
 		expect(events).toContainEqual({
 			kind: "text-delta",
-			entry: entryId("assistant:msg_01:0"),
+			entryId: entryId("assistant:msg_01:0"),
 			block: 1,
 			text: "I'll run ",
 		});
@@ -290,7 +290,7 @@ describe("the permission fixture", () => {
 		expect(adapter.transcript.requests).toEqual([
 			{
 				id: requestId("perm-1"),
-				entry: entryId("tool:toolu_01"),
+				entryId: entryId("tool:toolu_01"),
 				subject: {
 					kind: "command",
 					command: "pwd",
@@ -320,7 +320,7 @@ describe("the permission fixture", () => {
 
 		const answer = adapter.encode({
 			kind: "answer",
-			request: requestId("perm-1"),
+			requestId: requestId("perm-1"),
 			answer: { kind: "choice", choiceId: "allow", text: undefined },
 		});
 		expect(answer).toEqual([lines[asked + 1]!.line]);
@@ -371,7 +371,7 @@ describe("permission requests", () => {
 		const adapter = askingForBash();
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("perm"),
+			requestId: requestId("perm"),
 			answer: { kind: "choice", choiceId: "suggestion:0", text: undefined },
 		});
 		expect(JSON.parse(line!)).toEqual({
@@ -399,7 +399,7 @@ describe("permission requests", () => {
 		const adapter = askingForBash();
 		const [line] = perform(adapter, {
 			kind: "answer",
-			request: requestId("perm"),
+			requestId: requestId("perm"),
 			answer: { kind: "choice", choiceId: "deny", text: "use make clean" },
 		});
 		expect(JSON.parse(line!).response.response).toEqual({
@@ -431,7 +431,7 @@ describe("permission requests", () => {
 			const adapter = askingForBash();
 			perform(adapter, {
 				kind: "answer",
-				request: requestId("perm"),
+				requestId: requestId("perm"),
 				answer: { kind: "choice", choiceId: "deny", text },
 			});
 			expect((entry(adapter, "tool:toolu_1") as ToolEntry).denial).toEqual(
@@ -444,7 +444,7 @@ describe("permission requests", () => {
 		const adapter = askingForBash();
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("perm"),
+			requestId: requestId("perm"),
 			answer: { kind: "choice", choiceId: "deny", text: undefined },
 		});
 		expect(JSON.parse(line!).response.response.message).toMatch(
@@ -458,7 +458,7 @@ describe("permission requests", () => {
 			const adapter = askingForBash();
 			const [line] = adapter.encode({
 				kind: "answer",
-				request: requestId("perm"),
+				requestId: requestId("perm"),
 				answer: { kind: "choice", choiceId: "deny", text },
 			});
 			expect(JSON.parse(line!)).toEqual({
@@ -487,7 +487,7 @@ describe("permission requests", () => {
 		const adapter = askingForBash();
 		perform(adapter, {
 			kind: "answer",
-			request: requestId("perm"),
+			requestId: requestId("perm"),
 			answer: { kind: "choice", choiceId: "allow", text: undefined },
 		});
 		expect(
@@ -502,14 +502,14 @@ describe("permission requests", () => {
 		expect(() =>
 			adapter.encode({
 				kind: "answer",
-				request: requestId("nope"),
+				requestId: requestId("nope"),
 				answer: { kind: "choice", choiceId: "allow", text: undefined },
 			}),
 		).toThrow("この依頼はもう開いていません");
 		expect(() =>
 			adapter.encode({
 				kind: "answer",
-				request: requestId("perm"),
+				requestId: requestId("perm"),
 				answer: { kind: "choice", choiceId: "sometimes", text: undefined },
 			}),
 		).toThrow(/did not offer/);
@@ -545,7 +545,7 @@ describe("permission requests", () => {
 		asksTheQuestion(adapter, input);
 		const [request] = adapter.transcript.requests;
 		expect(request).toMatchObject({
-			entry: "tool:toolu_q",
+			entryId: "tool:toolu_q",
 			subject: {
 				kind: "question",
 				questions: [
@@ -567,7 +567,7 @@ describe("permission requests", () => {
 		});
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("q"),
+			requestId: requestId("q"),
 			answer: {
 				kind: "answers",
 				values: {
@@ -604,7 +604,7 @@ describe("permission requests", () => {
 		asksTheQuestion(adapter, input);
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("q"),
+			requestId: requestId("q"),
 			answer: { kind: "answers", values: { "Which database?": "SQLite" } },
 		});
 		const { updatedInput } = (
@@ -651,7 +651,7 @@ describe("permission requests", () => {
 		asksTheQuestion(adapter, input);
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("q"),
+			requestId: requestId("q"),
 			answer: {
 				kind: "answers",
 				values: { "Which database?": "SQLite" },
@@ -757,7 +757,7 @@ describe("an MCP server's elicitation", () => {
 	function answered(adapter: ClaudeAdapter, answer: RequestAnswer): unknown {
 		const [line] = perform(adapter, {
 			kind: "answer",
-			request: requestId("el-1"),
+			requestId: requestId("el-1"),
 			answer,
 		});
 		return JSON.parse(line!);
@@ -779,7 +779,7 @@ describe("an MCP server's elicitation", () => {
 		});
 		expect(request).toEqual({
 			id: requestId("el-1"),
-			entry: undefined,
+			entryId: undefined,
 			subject: {
 				kind: "elicitation",
 				server: "tickets",
@@ -918,7 +918,7 @@ describe("an MCP server's elicitation", () => {
 		expect(() =>
 			adapter.encode({
 				kind: "answer",
-				request: requestId("el-1"),
+				requestId: requestId("el-1"),
 				answer: {
 					kind: "choice",
 					choiceId: "remember:session",
@@ -938,7 +938,7 @@ describe("an MCP server's elicitation", () => {
 		expect(() =>
 			fresh.encode({
 				kind: "answer",
-				request: requestId("el-1"),
+				requestId: requestId("el-1"),
 				answer: { kind: "answers", values: { title: "" } },
 			}),
 		).toThrow(/sent unfinished/);
@@ -1032,7 +1032,7 @@ describe("the person's answer to AskUserQuestion", () => {
 	const ANSWER = {
 		kind: "answer",
 		id: "answer:toolu_q",
-		parent: null,
+		parentId: null,
 		answers: [
 			{
 				header: "Database",
@@ -1079,7 +1079,7 @@ describe("the person's answer to AskUserQuestion", () => {
 		);
 		perform(adapter, {
 			kind: "answer",
-			request: requestId("q"),
+			requestId: requestId("q"),
 			answer: {
 				kind: "answers",
 				values: {
@@ -1161,7 +1161,7 @@ describe("the person's answer to AskUserQuestion", () => {
 		);
 		const [line] = adapter.encode({
 			kind: "answer",
-			request: requestId("q"),
+			requestId: requestId("q"),
 			answer: { kind: "choice", choiceId: "deny", text },
 		});
 		return JSON.parse(line!);
@@ -1364,7 +1364,7 @@ describe("a call the CLI's own permission check refused", () => {
 			denied({ tool_use_id: "toolu_inner", agent_id: "agent-x" }),
 		);
 		expect(entry(adapter, "tool:toolu_inner")).toMatchObject({
-			parent: "tool:toolu_agent",
+			parentId: "tool:toolu_agent",
 			denial: { summary: "自動モードが拒否: Modify Shared Resources" },
 		});
 		expect(
@@ -1381,7 +1381,7 @@ describe("a call the CLI's own permission check refused", () => {
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
 		).toMatchObject([
 			{
-				parent: "tool:toolu_agent",
+				parentId: "tool:toolu_agent",
 				level: "info",
 				text: NOTICE_WORDS.toolDenied("Bash", "").text,
 				quoted: "[Modify Shared Resources]",
@@ -1406,7 +1406,7 @@ describe("a call the CLI's own permission check refused", () => {
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
 		).toMatchObject([
 			{
-				parent: null,
+				parentId: null,
 				level: "info",
 				text: NOTICE_WORDS.toolDenied("Bash", "").text,
 				detail: expect.stringContaining("権限ルールが拒否: Bash(git push:*)"),

@@ -247,8 +247,8 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	}
 
 	/** By what was decided of it: its words count from when it was seen. */
-	#keptReset(entry: EntryId): number | undefined {
-		if (this.value?.entry !== entry) return undefined;
+	#keptReset(entryId: EntryId): number | undefined {
+		if (this.value?.entry !== entryId) return undefined;
 		const { at, resetsAt } = this.value;
 		return resetsAt ?? (at === undefined ? undefined : at - RESET_MARGIN_MS);
 	}
@@ -263,9 +263,9 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	/** The person pressed Cancel, or Dismiss. */
 	async cancel(): Promise<void> {
 		const standing = this.#standing;
-		const entry = standing?.entry;
+		const entryId = standing?.entry;
 		if (standing !== undefined) await this.asked(endOf(standing));
-		if (this.#standing?.entry !== entry) return;
+		if (this.#standing?.entry !== entryId) return;
 		this.#timer.disarm();
 		this.#display(undefined);
 	}

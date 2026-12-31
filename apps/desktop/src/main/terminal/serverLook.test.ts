@@ -52,14 +52,15 @@ const window = (id: string, kind: string, agent: string, pid: string) =>
 
 describe("one look at the server", () => {
 	it("names the server, its sessions, every client and every PTY with its pid", () => {
-		const seen = readServerLook(
+		const read = readServerLook(
 			answer([
 				...[marker("1"), session, LISTED, "131", LISTED],
 				window(TERMINAL_PTY, "terminal", "", "201"),
 				...[window(AGENT_PTY, "agent", AGENT, "210"), LISTED],
 			]),
 		);
-		if (seen === "wrong") throw new Error("read as another server's");
+		if (read.kind === "foreign") throw new Error("read as another server's");
+		const seen = read.look;
 		expect(seen.sessions.map((one) => one.name)).toEqual(["devhub-pty"]);
 		expect(seen.serverPid).toBe("200");
 		expect(seen.clients).toEqual([131]);
@@ -80,7 +81,7 @@ describe("one look at the server", () => {
 	it("finds no window on a server with no session, which refuses their listing", () => {
 		expect(
 			readServerLook(answer([marker("1"), LISTED], "no current target")),
-		).toEqual({ ...NO_SERVER, serverPid: "200" });
+		).toEqual({ kind: "ours", look: { ...NO_SERVER, serverPid: "200" } });
 	});
 
 	it("throws a refusal of any other listing, and of the windows where there is a session", () => {
@@ -95,15 +96,19 @@ describe("one look at the server", () => {
 	});
 
 	it("finds nothing where there is no server, or it went meanwhile", () => {
-		expect(readServerLook(answer([], "no server"))).toBe(NO_SERVER);
+		expect(readServerLook(answer([], "no server"))).toEqual({
+			kind: "ours",
+			look: NO_SERVER,
+		});
 		expect(readServerLook(answer([marker("1")], "no server"))).toMatchObject({
-			sessions: [],
-			windows: [],
+			look: { sessions: [], windows: [] },
 		});
 	});
 
 	it("reads nothing from a server DevHub does not own", () => {
-		expect(readServerLook(answer([marker(""), session, LISTED]))).toBe("wrong");
+		expect(readServerLook(answer([marker(""), session, LISTED]))).toEqual({
+			kind: "foreign",
+		});
 	});
 
 	it("refuses an answer that is not the shape it asked for", () => {
@@ -119,9 +124,7 @@ describe("one look at the server", () => {
 				answer([marker("1"), session, LISTED, "7", LISTED, "pty", LISTED]),
 			),
 		).toMatchObject({
-			clients: [7],
-			windows: [],
-			unread: [expect.any(String)],
+			look: { clients: [7], windows: [], unread: [expect.any(String)] },
 		});
 	});
 });

@@ -350,7 +350,7 @@ describe("a turn", () => {
 			if (opened?.kind !== "request-opened") continue;
 			if (opened.request.subject.kind === "command") {
 				expect(opened.request).toMatchObject({
-					entry: entryId(`${MAIN}/item-pwd`),
+					entryId: entryId(`${MAIN}/item-pwd`),
 					subject: {
 						kind: "command",
 						command: "pwd",
@@ -367,7 +367,7 @@ describe("a turn", () => {
 				]);
 				harness.command({
 					kind: "answer",
-					request: opened.request.id,
+					requestId: opened.request.id,
 					answer: { kind: "choice", choiceId: "accept", text: undefined },
 				});
 				expect(harness.lastWrite()).toEqual({
@@ -386,7 +386,7 @@ describe("a turn", () => {
 				});
 				harness.command({
 					kind: "answer",
-					request: opened.request.id,
+					requestId: opened.request.id,
 					answer: {
 						kind: "choice",
 						choiceId: "acceptForSession",
@@ -454,7 +454,7 @@ describe("a turn", () => {
 		expect(harness.entry(`${MAIN}/item-say`)).toEqual({
 			kind: "assistant",
 			id: `${MAIN}/item-say`,
-			parent: null,
+			parentId: null,
 			blocks: [{ kind: "text", markdown: "I'll run `pwd` first." }],
 			streaming: true,
 		});
@@ -477,7 +477,7 @@ describe("a turn", () => {
 		expect(conversationStatus(harness.transcript)).toBe("waiting");
 		harness.command({
 			kind: "answer",
-			request: request!.id,
+			requestId: request!.id,
 			answer: { kind: "choice", choiceId: "execpolicy", text: undefined },
 		});
 		expect(harness.lastWrite()).toEqual({
@@ -493,7 +493,7 @@ describe("a turn", () => {
 		expect(() =>
 			harness.command({
 				kind: "answer",
-				request: request!.id,
+				requestId: request!.id,
 				answer: { kind: "choice", choiceId: "accept", text: undefined },
 			}),
 		).toThrow(/already answered/);
@@ -502,7 +502,7 @@ describe("a turn", () => {
 		expect(() =>
 			harness.command({
 				kind: "answer",
-				request: request!.id,
+				requestId: request!.id,
 				answer: { kind: "choice", choiceId: "accept", text: undefined },
 			}),
 		).toThrow("この依頼はもう開いていません");

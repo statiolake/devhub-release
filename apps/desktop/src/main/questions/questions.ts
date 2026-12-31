@@ -8,6 +8,7 @@
  * from when it was asked, drawn or not.
  */
 
+import { CANCELLED, lineTyped, rowPicked } from "../../ipc/quickPick.js";
 import type { ModalRequest } from "../../ipc/modals.js";
 import { ON_A_QUESTION } from "../../model/paneCommands.js";
 import type { TrustRequest } from "../trust/folderTrust.js";
@@ -23,6 +24,7 @@ import { Listeners } from "../../model/listeners.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import type { BrowserPromptSubject } from "../../ipc/pageHost.js";
 import type {
+	PickAnswer,
 	QuickPickRequestWire,
 	QuickPickRowWire,
 } from "../../ipc/quickPick.js";
@@ -69,7 +71,7 @@ export interface SecretQuestionCard {
  * A value of its own, not a name: whatever an Agent, an extension or a page is
  * called, it is not the person.
  */
-export const THE_PERSON: unique symbol = Symbol("the person");
+export const THE_PERSON = { kind: "person" } as const;
 
 /** As `pane asks` says them. */
 export const ASKED_FOR = {
@@ -80,13 +82,25 @@ export const ASKED_FOR = {
 
 const YOU = "you";
 
+/** An Agent, an extension or a page is said by its name. */
+export type Asker =
+	| typeof THE_PERSON
+	| { readonly kind: "named"; readonly name: string };
+
+export type QuestionSubject =
+	| { readonly kind: "panes"; readonly ids: readonly PaneId[] }
+	| { readonly kind: "agent"; readonly agentId: AgentId }
+	/** What a site left in the browser. */
+	| { readonly kind: "site"; readonly site: string }
+	/** A part of DevHub. */
+	| { readonly kind: "part"; readonly part: string };
+
 export interface PersonQuestion<W extends string = string>
 	extends Pick<
 		QuickPickRequestWire,
 		"title" | "question" | "facts" | "sessionPreview" | "files" | "input"
 	> {
-	/** An Agent, an extension or a page is said by its name. */
-	readonly who: string | typeof THE_PERSON;
+	readonly who: Asker;
 	/**
 	 * The person's act it is asked of, taken as the act began (`Questions.act`);
 	 * undefined: nobody's, and it comes up by itself. Said by every question the
@@ -99,7 +113,7 @@ export interface PersonQuestion<W extends string = string>
 	 * stands is one question (`put`); one about panes goes with the last of them
 	 * (`panesLeft`).
 	 */
-	readonly about?: readonly PaneId[] | string;
+	readonly about?: QuestionSubject;
 	/** In a few words, for `pane asks`. */
 	readonly what: string;
 	/** Each word once. */
@@ -161,12 +175,14 @@ export type Unanswered =
 			readonly why: "gone" | "withdrawn" | "standing";
 	  };
 
-export interface StandingQuestion extends Omit<PersonQuestion, "who" | "act"> {
+export interface StandingQuestion extends Omit<PersonQuestion, "act"> {
 	readonly id: string;
-	readonly who: string;
 	/** In ms since the epoch. */
 	readonly since: number;
 }
+
+/** `withdrawn`: main took the question down. */
+export type WindowAnswer = PickAnswer | { readonly kind: "withdrawn" };
 
 export interface QuestionWindow {
 	act(): PersonsAct;
@@ -179,8 +195,7 @@ export interface QuestionWindow {
 		act: PersonsAct | undefined,
 	): {
 		readonly id: string;
-		/** The row's index, the text typed, -1 for neither; undefined: taken down. */
-		readonly answer: Promise<number | string | undefined>;
+		readonly answer: Promise<WindowAnswer>;
 	};
 	withdraw(id: string): void;
 	again(id: string, act: PersonsAct | undefined): void;
@@ -281,7 +296,7 @@ export class Questions {
 			question: {
 				...asked,
 				id,
-				who: asked.who === THE_PERSON ? YOU : asked.who,
+				who: asked.who,
 				since: this.#clock.now(),
 			},
 			settle,
@@ -329,11 +344,12 @@ export class Questions {
 	}
 
 	#same(asked: PersonQuestion) {
-		if (asked.who !== THE_PERSON || asked.about === undefined) return undefined;
+		if (asked.who.kind !== "person" || asked.about === undefined)
+			return undefined;
 		return [...this.#standing.values()].find(
 			({ question, again }) =>
 				again !== undefined &&
-				question.who === YOU &&
+				question.who.kind === "person" &&
 				question.workspaceId === asked.workspaceId &&
 				aboutText(question.about) === aboutText(asked.about) &&
 				question.what === asked.what,
@@ -415,9 +431,9 @@ export class Questions {
 		for (const { id, about, workspaceId: where } of this.standing()) {
 			if (where !== workspaceId || about === undefined) continue;
 			if (
-				typeof about !== "string" &&
-				about.some((pane) => before.includes(pane)) &&
-				!about.some((pane) => now.includes(pane))
+				about.kind === "panes" &&
+				about.ids.some((paneId) => before.includes(paneId)) &&
+				!about.ids.some((paneId) => now.includes(paneId))
 			)
 				this.withdraw(id, "withdrawn");
 		}
@@ -430,8 +446,23 @@ export class Questions {
 	}
 }
 
-export const aboutText = (about: PersonQuestion["about"]): string =>
-	typeof about === "string" ? about : (about ?? []).join(" ");
+export const askerText = (who: Asker): string =>
+	who.kind === "person" ? YOU : who.name;
+
+export function aboutText(about: PersonQuestion["about"]): string {
+	switch (about?.kind) {
+		case undefined:
+			return "";
+		case "panes":
+			return about.ids.join(" ");
+		case "agent":
+			return about.agentId;
+		case "site":
+			return about.site;
+		case "part":
+			return about.part;
+	}
+}
 
 /** Without the words, which are not the person's. */
 function asRequest(
@@ -450,15 +481,22 @@ function asRequest(
 
 function picked(
 	question: Pick<PersonQuestion, "rows"> | undefined,
-	response: number | string | undefined,
+	answer: WindowAnswer,
 ): GivenAnswer {
-	if (response === undefined) return { kind: "unanswered", why: "withdrawn" };
-	if (typeof response === "string")
-		return { kind: "answered", word: TYPED, text: response };
-	const row = question?.rows[response];
-	return row === undefined
-		? { kind: "dismissed" }
-		: { kind: "answered", word: row.word };
+	switch (answer.kind) {
+		case "withdrawn":
+			return { kind: "unanswered", why: "withdrawn" };
+		case "cancelled":
+			return { kind: "dismissed" };
+		case "typed":
+			return { kind: "answered", word: TYPED, text: answer.text };
+		case "row": {
+			const row = question?.rows[answer.index];
+			return row === undefined
+				? { kind: "dismissed" }
+				: { kind: "answered", word: row.word };
+		}
+	}
 }
 
 /** Undefined when none was picked, whatever the reason. */
@@ -517,23 +555,21 @@ export function notLet(
 		: `マスターは許しませんでした (${act})。${more.limits ?? ""}繰り返し聞かず、会話の中でマスターに聞いてください。`;
 }
 
-/**
- * A page speaks in rows' numbers across the wire: the row's index, the text
- * typed, or -1 when the page is told of neither.
- */
+/** A page speaks in rows' numbers across the wire. */
 export async function askForPage(
 	questions: Pick<Questions, "ask">,
 	request: QuickPickRequestWire,
-): Promise<number | string> {
+): Promise<PickAnswer> {
 	const answer = await questions.ask({
-		who: request.title,
+		who: { kind: "named", name: request.title },
 		what: request.question,
 		act: undefined,
 		...request,
 		rows: request.rows.map((row, index) => ({ ...row, word: rowWord(index) })),
 	});
-	return (
-		typedAnswer(answer) ??
-		request.rows.findIndex((_, index) => rowWord(index) === wordOf(answer))
-	);
+	const typed = typedAnswer(answer);
+	if (typed !== undefined) return lineTyped(typed);
+	const word = wordOf(answer);
+	const index = request.rows.findIndex((_, at) => rowWord(at) === word);
+	return index < 0 ? CANCELLED : rowPicked(index);
 }

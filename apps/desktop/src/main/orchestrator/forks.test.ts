@@ -1416,11 +1416,11 @@ describe("a restart of the orchestrator", () => {
 describe("the person's pictures in a delivery (docs/orchestrator.md, 「Pictures with the person's words」)", () => {
 	const withPictures = (
 		id: EscalationId,
-		task: TaskId,
+		taskId: TaskId,
 		pictures: readonly string[],
 	): OrchestratorEvent => ({
 		type: "person.answered",
-		task: { id: task, number: numberOf(task), title: "" },
+		task: { id: taskId, number: numberOf(taskId), title: "" },
 		escalationId: id,
 		number: numberOf(id),
 		title: "q",

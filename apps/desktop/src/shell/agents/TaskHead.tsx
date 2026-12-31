@@ -8,6 +8,7 @@ import { taskMenuHandlers } from "./taskMenu";
 import { LinkedWords } from "./OrchestratorLinks";
 import { workflowStep, stepWords } from "./NodeState";
 import type { TaskOpens } from "./TaskPopover";
+import { taskMark } from "../../model/orchestrationNumbers";
 
 export function PinToggle({
   task,
@@ -67,7 +68,7 @@ export function TaskHead({
       className="orchestrator-task-head"
       onContextMenu={taskMenuHandlers(task, reportFailure).onContextMenu}
     >
-      <span className="orchestrator-node-id">%{task.id}</span>
+      <span className="orchestrator-node-id">{taskMark(task.number)}</span>
       <div className="orchestrator-task-heading">
         <Title className="orchestrator-task-title conversation-selectable">
           <LinkedWords text={task.title} target={links()} />

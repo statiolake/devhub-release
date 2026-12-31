@@ -438,7 +438,7 @@ export class Answers {
 			at: this.ports.now(),
 		});
 		this.ports.host.log(
-			`[suppress] ${taskMark(task.number)}: the person muted ${asked.event} on ${asked.subject} (${escalationRef(answered.number)})`,
+			`[suppress] ${taskMark(task.number)}: the person muted ${asked.event} on ${asked.cardId ?? "every card"} (${escalationRef(answered.number)})`,
 		);
 	}
 

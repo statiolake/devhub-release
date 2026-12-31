@@ -37,7 +37,7 @@ export function AgentsDevhubLinks({
       dispatch,
       openLinkedFile: (workspaceId, path, range) =>
         shellBridge().openLinkedFile(workspaceId, path, range),
-      sessionAgent: (session) => shellBridge().devhubSessionAgent(session),
+      sessionAgent: (sessionId) => shellBridge().devhubSessionAgent(sessionId),
     };
     return {
       places,

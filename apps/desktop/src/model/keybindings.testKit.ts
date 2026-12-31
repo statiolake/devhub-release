@@ -17,7 +17,7 @@ export const aBinding = (over: Partial<Binding> = {}): Binding => ({
   place: "global",
   command: "pane",
   args: [],
-  source: ["keybindings", 0],
+  source: { kind: "person", row: 0 },
   ...over,
 });
 
@@ -28,6 +28,6 @@ export const anEditorBinding = (
   place: "normal",
   command: "motion:searchForward",
   args: [],
-  source: ["keybindings", 0],
+  source: { kind: "person", row: 0 },
   ...over,
 });

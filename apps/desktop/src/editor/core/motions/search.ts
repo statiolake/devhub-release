@@ -7,6 +7,7 @@
  * match.
  */
 
+import { ok, refused, type Result } from "../../../model/result";
 import { lineWithin } from "../buffer";
 import type { SearchKind } from "../cmdline";
 import { vimError, type EditorError } from "../../../model/vimErrors";
@@ -42,29 +43,29 @@ function landing(
   ctx: MotionContext,
   match: Range,
   offset: string | undefined,
-): Required<Pick<MotionResult, "pos" | "type">> | EditorError {
+): Result<Required<Pick<MotionResult, "pos" | "type">>, EditorError> {
   if (offset === undefined || offset === "") {
-    return { pos: onMatch(ctx.buffer, match), type: "exclusive" };
+    return ok({ pos: onMatch(ctx.buffer, match), type: "exclusive" });
   }
   const parsed = parseOffset(offset);
-  if (parsed === undefined) return vimError.argument(offset);
+  if (parsed === undefined) return refused(vimError.argument(offset));
   if (parsed.kind === "line") {
     const line = lineWithin(ctx.buffer, match.startLineNumber + parsed.n);
-    return { pos: { lineNumber: line, column: 1 }, type: "linewise" };
+    return ok({ pos: { lineNumber: line, column: 1 }, type: "linewise" });
   }
   if (parsed.kind === "start") {
-    return {
+    return ok({
       pos: moveChars(ctx.buffer, rangeStart(match), parsed.n),
       type: "exclusive",
-    };
+    });
   }
   const lastChar = isEmptyRange(match)
     ? rangeStart(match)
     : moveChars(ctx.buffer, rangeEnd(match), -1);
-  return {
+  return ok({
     pos: moveChars(ctx.buffer, lastChar, parsed.n),
     type: "inclusive",
-  };
+  });
 }
 
 /**
@@ -91,9 +92,9 @@ function searchFrom(
     const match = matchBegunBy(ctx.buffer, cased, from);
     if (match === undefined) return undefined;
     const to = landing(ctx, match, offset);
-    return !("words" in to) &&
-      to.type !== "linewise" &&
-      comparePos(to.pos, from) > 0
+    return to.kind === "ok" &&
+      to.value.type !== "linewise" &&
+      comparePos(to.value.pos, from) > 0
       ? match
       : undefined;
   };
@@ -110,11 +111,12 @@ function searchFrom(
       sayMissed(ctx, search, backwards);
       return undefined;
     }
-    let target = landing(ctx, found.match, offset);
-    if ("words" in target) {
-      ctx.error(target);
+    const landed = landing(ctx, found.match, offset);
+    if (landed.kind === "refused") {
+      ctx.error(landed.refusal);
       return undefined;
     }
+    let target = landed.value;
     if (i === 0) {
       // a match whose offset position is not past the cursor is the one the cursor is on
       first = found.match;
@@ -136,11 +138,11 @@ function searchFrom(
         if (posEquals(rangeStart(next.match), rangeStart(first))) break;
         found = next;
         const again = landing(ctx, found.match, offset);
-        if ("words" in again) {
-          ctx.error(again);
+        if (again.kind === "refused") {
+          ctx.error(again.refusal);
           return undefined;
         }
-        target = again;
+        target = again.value;
       }
     }
     at = rangeStart(found.match);
@@ -169,15 +171,15 @@ function defineSearch(id: string, key: SearchKind) {
       // A line with nothing on it repeats the last offset too; `//` does not.
       const offset = text === "" ? previous?.offset : typed.offset;
       const wanted = takePattern(ctx, typed.pattern, { backwards, offset });
-      if ("error" in wanted) {
-        ctx.error(wanted.error);
+      if (wanted.kind === "refused") {
+        ctx.error(wanted.refusal);
         return undefined;
       }
       return searchFrom(
         ctx,
         cursor,
         count,
-        { ...wanted, backwards, offset },
+        { ...wanted.value, backwards, offset },
         backwards,
         text === "",
       );
@@ -196,11 +198,12 @@ function defineRepeat(id: string, key: "n" | "N", reverse: boolean) {
     jump: true,
     numbered: true,
     run(ctx, cursor, count): MotionResult | undefined {
-      const last = checkedPattern(ctx.get(lastSearch));
-      if ("error" in last) {
-        ctx.error(last.error);
+      const checked = checkedPattern(ctx.get(lastSearch));
+      if (checked.kind === "refused") {
+        ctx.error(checked.refusal);
         return undefined;
       }
+      const last = checked.value;
       ctx.set(switchedOff, undefined);
       return searchFrom(
         ctx,

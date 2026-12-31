@@ -58,7 +58,7 @@ export function ChordHelp({ rows, onDismiss }: ChordHelpProps) {
   );
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title={commandTitle("show_chord_help")}
       question="プレフィックスのキーを押して離し、次のキーを押します。名前かキーで絞り込み、Return で実行できます。"
       items={items}

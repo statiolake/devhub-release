@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../model/refusal.js";
 import { StartupRefusal } from "../diagnostics/mainErrors.js";
-import { startGate } from "../startGate.js";
+import { EVERYTHING, startGate } from "../startGate.js";
 import { resetLifecycleForTests } from "./lifecycle.js";
 import { failedAt, StartPlan } from "./startPlan.js";
 
 afterEach(() => {
 	resetLifecycleForTests();
-	startGate.open("everything");
+	startGate.open([EVERYTHING]);
 });
 
 describe("the start's steps", () => {
 	it("run in order, each on what those before it made, and open what waited", async () => {
 		const ran: string[] = [];
-		const asked = { effect: "persist_state" } as const;
+		const asked = { kind: "effect", effect: "persist_state" } as const;
 		const plan = StartPlan.begin
 			.step({ name: "one", run: () => ({ first: 1 }) })
 			.step({
@@ -29,7 +29,7 @@ describe("the start's steps", () => {
 				run: ({ first, second }) => {
 					ran.push(`three on ${String(first)} and ${String(second)}`);
 				},
-				opens: "everything",
+				opens: () => [EVERYTHING],
 			});
 		expect(plan.names).toEqual(["one", "two", "three"]);
 		expect(await plan.carryOut()).toEqual({ first: 1, second: 2 });

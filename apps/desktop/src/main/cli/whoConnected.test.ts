@@ -66,8 +66,8 @@ async function where(
 		ptys,
 		ownSsh: () => ownSsh,
 		pageOfPty: (id) => PAGES.get(id),
-		openedBy: (page) => (page === "p-r2" ? AGENT : undefined),
-		usedByOthers: (page) => page === "p-r2" || page === "p-r4",
+		openedBy: (pageId) => (pageId === "p-r2" ? AGENT : undefined),
+		usedByOthers: (pageId) => pageId === "p-r2" || pageId === "p-r4",
 		peer: async (_devhub, _socket, roots) => answer(await roots()),
 	});
 }

@@ -199,8 +199,8 @@ describe("a held message the window has open to change", () => {
 		await invoke(CONVERSATION_CALLS.startEditingPending, AGENT, id);
 		await invoke(CONVERSATION_STREAM_CALLS.detach, AGENT);
 		expect(edits).toEqual([
-			["start", id, "window"],
-			["stop all", "window"],
+			["start", id, { kind: "window" }],
+			["stop all", { kind: "window" }],
 		]);
 	});
 });

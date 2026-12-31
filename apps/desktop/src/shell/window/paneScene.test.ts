@@ -20,7 +20,7 @@ const scene = (
   more: Partial<PaneScene> = {},
 ): PaneScene => ({
   body,
-  tab: aTabId("0"),
+  tabId: aTabId("0"),
   tabs: 1,
   zoomed: undefined,
   cell: { width: 8, height: 16 },
@@ -36,16 +36,16 @@ const shownOf = (s: PaneScene) =>
 describe("how one picture of a tree turns into the next", () => {
   it("is at once with nothing before, in another tab, or in another rectangle", () => {
     const one = scene({ a: whole });
-    expect(changeBetween(undefined, one)).toBe("at once");
+    expect(changeBetween(undefined, one)).toEqual({ kind: "at_once" });
     expect(
-      changeBetween(one, scene({ b: whole }, { tab: aTabId("1"), tabs: 2 })),
-    ).toBe("at once");
+      changeBetween(one, scene({ b: whole }, { tabId: aTabId("1"), tabs: 2 })),
+    ).toEqual({ kind: "at_once" });
     expect(
       changeBetween(
         one,
         scene({ a: whole }, { body: { ...body, width: 900 } }),
       ),
-    ).toBe("at once");
+    ).toEqual({ kind: "at_once" });
   });
 
   it("is a split, a close, a zoom, a step, or nothing", () => {
@@ -88,7 +88,9 @@ describe("how one picture of a tree turns into the next", () => {
     expect(changeBetween(two, scene({ a: right, b: left }))).toEqual({
       kind: "structural",
     });
-    expect(changeBetween(two, scene({ a: left, b: right }))).toBe("same");
+    expect(changeBetween(two, scene({ a: left, b: right }))).toEqual({
+      kind: "same",
+    });
   });
 });
 

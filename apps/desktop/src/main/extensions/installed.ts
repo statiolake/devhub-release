@@ -1,10 +1,11 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * How each configured extension stands on this Mac: the one walk from its
  * settings entry over the lock and the unpacked directory to what may run. No
  * network is asked.
  */
 
-import { byExtension, type ExtensionKey } from "../../model/page.js";
+import { byExtension, type ExtensionKey } from "../../model/extensionKey.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../model/config.js";
@@ -77,36 +78,36 @@ export type Installed =
 export function readVersion(
 	root: string,
 	entry: LockEntry,
-): ReadVersion | UnreadVersion {
+): Result<ReadVersion, UnreadVersion> {
 	const { repository, tag, sha256 } = entry;
 	const directory = versionDirectory(root, entry, sha256);
 	const path = join(directory, MANIFEST_FILE);
 	const subject = `${repository} ${tag}`;
 	if (!existsSync(path))
-		return {
+		return refused({
 			state: "damaged",
 			problem: `${subject}: ${path} がありません。${tag} をインストールし直してください`,
-		};
+		});
 	let text: string;
 	try {
 		text = readFileSync(path, "utf8");
 	} catch (failure: unknown) {
 		// One version that does not read costs only itself.
-		return {
+		return refused({
 			state: "damaged",
 			problem: `${subject}: ${path} を読めません（${unreadReason(failure, path)}）。読めるようにするか、${tag} をインストールし直してください`,
-		};
+		});
 	}
 	const read = parseManifest(text);
 	if (read.kind === "ok")
-		return {
+		return ok({
 			entry,
 			directory,
 			manifest: read.value.manifest,
 			unread: read.value.unread,
-		};
+		});
 	const api = otherApi(read.refusal)?.api;
-	return {
+	return refused({
 		state:
 			api === undefined
 				? "damaged"
@@ -114,7 +115,7 @@ export function readVersion(
 					? "older-api"
 					: "newer-api",
 		problem: manifestRefusal(read.refusal, subject),
-	};
+	});
 }
 
 /**
@@ -138,8 +139,9 @@ export function installedExtensions(
 				state: "not-installed",
 				...(entry === undefined ? {} : { installedTag: entry.tag }),
 			};
-		const read = readVersion(root, entry);
-		if ("problem" in read) return read;
+		const there = readVersion(root, entry);
+		if (there.kind === "refused") return there.refusal;
+		const read = there.value;
 		const approved = approvedFor(entry, read.manifest);
 		if (approved === null) return { state: "not-allowed", ...read };
 		if (!enabled) return { state: "installed", approved, ...read };

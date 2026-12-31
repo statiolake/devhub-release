@@ -47,7 +47,6 @@ import {
   CANNOT_WAIT,
   type EngineCore,
   type FeedOptions,
-  takesNoKeys,
 } from "./engineCore";
 import type { JumpLocation, PendingAnswer } from "./pending";
 import {
@@ -200,11 +199,11 @@ export class Run
     return this.services.options.get(
       ref.key,
       this.core.buffer,
-      this.services.window,
+      this.services.windowId,
     ) as T;
   }
   get options(): OptionsPort {
-    const { options, window } = this.services;
+    const { options, windowId: window } = this.services;
     const buffer = this.core.buffer;
     const known = (name: string) => {
       const entry = options.find(name);
@@ -326,7 +325,7 @@ export class Run
       get state() {
         return host.state;
       },
-      get window() {
+      get windowId() {
         return currentWindowId(host.state);
       },
       apply: (step) => {
@@ -353,7 +352,12 @@ export class Run
         // line) waits for it, at any depth, and goes on in the window that
         // results; a refusal fails the command, with the tree's words.
         if (answer !== undefined)
-          this.core.suspendForResult(answer, "none", () => true, true);
+          this.core.suspendForResult(
+            answer,
+            { kind: "none" },
+            () => true,
+            true,
+          );
         return !isFailed(step);
       },
       tabs: () => host.tabs(),
@@ -436,12 +440,13 @@ export class Run
     return ok;
   }
   /** A line naming an action (`docs/editor.md` "Actions on the command line"). */
-  private pressAction(action: ActionLine): boolean {
+  private pressAction(line: ActionLine): boolean {
     const fail = (why: EditorError) => {
       this.error(why);
       return false;
     };
-    if ("error" in action) return fail(action.error);
+    if (line.kind === "refused") return fail(line.refusal);
+    const action = line.value;
     const name = entryName(action);
     const { registry } = this.services;
     const entry = registry.findNamed(action);
@@ -487,12 +492,12 @@ export class Run
         const parsed = commands[index];
         if (index > from) {
           const there = services.elsewhere?.();
-          if (takesNoKeys(there)) {
-            this.error(there.error);
+          if (there?.kind === "refused") {
+            this.error(there.refusal);
             return false;
           }
-          if (there !== undefined && there.core !== core) {
-            const next = there;
+          if (there !== undefined && there.value.core !== core) {
+            const next = there.value;
             return next.core.continueFrom(core, () => {
               const outer = exDepth.get(next.core);
               exDepth.set(next.core, depth);
@@ -532,16 +537,16 @@ export class Run
           new Run(core, services, { command }),
           parsed,
         );
-        if ("error" in resolved) {
-          this.error(resolved.error);
+        if (resolved.kind === "refused") {
+          this.error(resolved.refusal);
           return false;
         }
         const run = new Run(core, services, {
           command,
-          exCommand: resolved,
+          exCommand: resolved.value,
           again: againOf(line, parsed),
         });
-        entry.run(run, resolved);
+        entry.run(run, resolved.value);
         finish(run);
         // What only beeped (`:j` on the last line, `:u` with nothing to undo)
         // does not keep the rest of the line from running, as in Neovim; what
@@ -616,7 +621,7 @@ export class Run
     }
     this.core.suspendForResult(
       pending,
-      options.deadlineMs,
+      options.deadline,
       (value) =>
         this.answered((run) => {
           then(run, value);
@@ -851,18 +856,23 @@ export function jumpTo(
   to: JumpLocation,
   { split = false }: JumpOptions = {},
 ): void {
-  let buffer = to.buffer;
+  let buffer = to.bufferId;
   let session: Session | undefined;
   if (to.file !== undefined) {
     const added = addBuffer(ctx.session.state, to.file);
-    buffer = added.buffer;
+    buffer = added.bufferId;
     session = added.session;
   }
   if (split) {
     buffer ??= ctx.buffer.id;
     const port = ctx.session;
     if (
-      !port.apply(splitWindow(session ?? port.state, { side: "down", buffer }))
+      !port.apply(
+        splitWindow(session ?? port.state, {
+          side: "down",
+          on: { kind: "buffer", bufferId: buffer },
+        }),
+      )
     )
       return;
     session = port.state;
@@ -877,9 +887,9 @@ export function jumpTo(
   const port = ctx.session;
   port.apply(
     jumpToBuffer(session ?? port.state, {
-      window: port.window,
+      windowId: port.windowId,
       cursors: ctx.cursors,
-      buffer,
+      bufferId: buffer,
       pos: to.pos,
       opened: true,
     }),

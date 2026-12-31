@@ -4,7 +4,7 @@
  * started, kept running and stopped.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { textOrJson } from "../../model/jsonValue.js";
 import { endedAs } from "../../model/endedWords.js";
 import type { WorkspaceId } from "../../model/ids.js";
@@ -105,7 +105,7 @@ interface UiPartConnection {
 type Connection = AttachedHost | UiPartConnection;
 
 function workspaceOn(connection: Connection): WorkspaceId | null {
-  return connection.kind === "host" ? connection.workspace : null;
+  return connection.kind === "host" ? connection.workspaceId : null;
 }
 
 interface Instance extends PlacedPart {
@@ -118,7 +118,11 @@ interface Instance extends PlacedPart {
   readonly budget: RestartBudget;
 }
 
-function hostedIn({ role, repository, workspace }: PlacedPart): WorkspaceId {
+function hostedIn({
+  role,
+  repository,
+  workspaceId: workspace,
+}: PlacedPart): WorkspaceId {
   if (workspace === null)
     throw new Error(`${partOf(role, repository)} is of no Workspace`);
   return workspace;
@@ -218,7 +222,7 @@ export class Broker {
     const workspace = (id: WorkspaceId): Promise<OpenWorkspaceInfo> =>
       this.#mainPeer().request(
         "ext/workspace",
-        { workspace: id },
+        { workspaceId: id },
         PART_CALL_TIMEOUT_MS,
       );
     const files = new PartFiles({
@@ -226,7 +230,7 @@ export class Broker {
         (
           await this.#mainPeer().request(
             "ext/files",
-            { workspace: id, role, files: asked, to },
+            { workspaceId: id, role, files: asked, to },
             PART_CALL_TIMEOUT_MS,
           )
         ).files,
@@ -234,27 +238,27 @@ export class Broker {
     });
     this.#framesOf = new BrokerFrames({
       ...held,
-      suspended: (workspace) => this.#suspended.has(workspace),
+      suspended: (workspaceId) => this.#suspended.has(workspaceId),
     });
     this.#pagesOf = new BrokerPages({
       ...held,
       masked: (text) => this.redactions.masked(text),
       extension: (repository) => this.#extension(repository),
-      openUi: async (repository, workspace) => {
+      openUi: async (repository, workspaceId) => {
         await this.#ready;
-        await this.#ensureFor({ repository, role: "ui" }, workspace);
+        await this.#ensureFor({ repository, role: "ui" }, workspaceId);
       },
       workspace,
-      showPage: async (caller, workspace) => {
+      showPage: async (caller, workspaceId) => {
         await this.#service(
           caller,
           "page.reveal",
-          [workspace],
+          [workspaceId],
           [...this.#pagesOf.workspacesOf(caller.extension.repository)],
         );
       },
-      readServed: (repository, workspace, id, path) =>
-        this.#framesOf.read(repository, workspace, id, path),
+      readServed: (repository, workspaceId, id, path) =>
+        this.#framesOf.read(repository, workspaceId, id, path),
     });
     this.#servicesOf = new BrokerServices({
       ...held,
@@ -262,7 +266,7 @@ export class Broker {
       main: (params) =>
         this.#mainPeer().request("ext/service", params, PART_CALL_TIMEOUT_MS),
       workspaceOf: (caller) => this.#workspaceOf(caller),
-      reach: ({ repository, workspace }) =>
+      reach: ({ repository, workspaceId: workspace }) =>
         workspace !== null
           ? [workspace]
           : this.#pagesOf.workspacesOf(repository),
@@ -284,13 +288,13 @@ export class Broker {
       workspaceOf: (caller) => this.#workspaceOf(caller),
       running: () => this.#instances.values(),
       setBufferSetting: (...args) => this.#editorOf.setBufferSetting(...args),
-      treeChanged: (workspace, settings) =>
-        this.#servicesOf.settingsChanged(workspace, settings),
+      treeChanged: (workspaceId, settings) =>
+        this.#servicesOf.settingsChanged(workspaceId, settings),
     });
     this.#editorOf = new BrokerEditor({
       ...held,
       files,
-      page: (workspace) => this.#pages.get(workspace),
+      page: (workspaceId) => this.#pages.get(workspaceId),
       main: (caller, member, args) => this.#service(caller, member, args, []),
     });
     this.#commandsOf = new BrokerCommands({
@@ -300,13 +304,14 @@ export class Broker {
       ready: this.#ready,
       extensions: () => this.#extensions.values(),
       extension: (repository) => this.#extension(repository),
-      start: async (part, workspace) => {
-        await this.#ensureFor(part, workspace);
+      start: async (part, workspaceId) => {
+        await this.#ensureFor(part, workspaceId);
       },
     });
     this.#languagesOf = new BrokerLanguages({
       ...held,
-      hostServing: (role, workspace) => this.#hostServing(role, workspace)?.rpc,
+      hostServing: (role, workspaceId) =>
+        this.#hostServing(role, workspaceId)?.rpc,
       hostOf: (part) => this.#hostOf(part),
       extension: (repository) => this.#extensions.get(repository),
       ensure: (part) => this.#ensure(part),
@@ -315,16 +320,16 @@ export class Broker {
 
   #hostServing(
     role: PartRole,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
   ): AttachedHost | undefined {
     return [...this.#hosts].find(
-      (host) => host.workspace === workspace && host.roles.includes(role),
+      (host) => host.workspaceId === workspaceId && host.roles.includes(role),
     );
   }
 
   #hostOf(part: PlacedPart): RpcPeer | undefined {
     return [...this.#hosts].find(
-      (host) => host.workspace === part.workspace && runs(host, part),
+      (host) => host.workspaceId === part.workspaceId && runs(host, part),
     )?.rpc;
   }
 
@@ -348,7 +353,7 @@ export class Broker {
 
   #workspaceOf(caller: Caller): WorkspaceId | null {
     return (
-      caller.workspace ??
+      caller.workspaceId ??
       this.#lastWorkspace.get(caller.extension.repository) ??
       null
     );
@@ -371,10 +376,10 @@ export class Broker {
         this.attachMain(rpc);
         return;
       case "page":
-        this.attachPage(rpc, peer.workspace);
+        this.attachPage(rpc, peer.workspaceId);
         return;
       case "pageHost":
-        this.attachPageHost(rpc, peer.workspace);
+        this.attachPageHost(rpc, peer.workspaceId);
         return;
       case "uiPart":
         this.attachUiPart(rpc, peer.repository);
@@ -388,7 +393,7 @@ export class Broker {
           rpc.close();
           return;
         }
-        this.attachHost(rpc, peer.workspace, peer.roles, place);
+        this.attachHost(rpc, peer.workspaceId, peer.roles, place);
         return;
       case "ui":
         return;
@@ -400,39 +405,49 @@ export class Broker {
     rpc.on("broker/configure", (config) => this.configure(config));
     rpc.on("broker/trustChanged", () => void this.trustChanged());
     rpc.on("broker/themeChanged", () => this.#servicesOf.themeChanged());
-    rpc.on("broker/agentsChanged", ({ workspace }) =>
+    rpc.on("broker/agentsChanged", ({ workspaceId: workspace }) =>
       this.#servicesOf.agentsChanged(workspace),
     );
-    rpc.on("broker/workspaceSettings", ({ workspace, settings }) => {
-      this.#settingsOf.workspaceTree(workspace, settings);
-    });
+    rpc.on(
+      "broker/workspaceSettings",
+      ({ workspaceId: workspace, settings }) => {
+        this.#settingsOf.workspaceTree(workspace, settings);
+      },
+    );
     rpc.on("broker/personSettings", ({ settings }) => {
       this.#settingsOf.personTree(settings);
     });
     rpc.on("broker/runSettings", ({ run }) => {
       this.#settingsOf.runLayer(run);
     });
-    rpc.on("broker/suspend", ({ workspace }) => this.suspend(workspace));
-    rpc.handle("broker/resume", async ({ workspace }) => ({
+    rpc.on("broker/suspend", ({ workspaceId: workspace }) =>
+      this.suspend(workspace),
+    );
+    rpc.handle("broker/resume", async ({ workspaceId: workspace }) => ({
       failures: await this.resume(workspace),
     }));
-    rpc.handle("command/run", ({ workspace, repository, id, args, context }) =>
-      this.#commandsOf.run(
-        workspace,
-        repository,
-        [id, ...(args ?? [])],
-        context,
-      ),
+    rpc.handle(
+      "command/run",
+      ({ workspaceId: workspace, repository, id, args, context }) =>
+        this.#commandsOf.run(
+          workspace,
+          repository,
+          [id, ...(args ?? [])],
+          context,
+        ),
     );
-    rpc.handle("command/list", async ({ workspace, repository }) => ({
-      commands: await this.#commandsOf.registered(workspace, repository),
-    }));
+    rpc.handle(
+      "command/list",
+      async ({ workspaceId: workspace, repository }) => ({
+        commands: await this.#commandsOf.registered(workspace, repository),
+      }),
+    );
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("broker/retry", ({ repository }) => {
       this.retry(repository);
       return null;
     });
-    rpc.handle("link/file", async ({ workspace, file, line }) => ({
+    rpc.handle("link/file", async ({ workspaceId: workspace, file, line }) => ({
       taken: await this.#servicesOf.offerFile(workspace, file, line),
     }));
     rpc.onClose(() => {
@@ -468,8 +483,8 @@ export class Broker {
         let why: string;
         try {
           const answer = await this.#deliver(instance);
-          if (!("untrusted" in answer)) return;
-          why = answer.untrusted;
+          if (answer.kind === "delivered") return;
+          why = answer.why;
         } catch (failure: unknown) {
           why = failureText(failure);
         }
@@ -479,7 +494,7 @@ export class Broker {
       }),
     );
     for (const part of refusedBefore) {
-      const { repository, role, workspace } = part;
+      const { repository, role, workspaceId: workspace } = part;
       if (workspace === null || !this.#hostUp(workspace, role)) continue;
       this.#ensure(part).then(
         () => this.#pagesOf.askAgain(repository, workspace),
@@ -526,50 +541,50 @@ export class Broker {
     for (const host of this.#hosts) void this.#startup(host);
   }
 
-  attachPage(rpc: RpcPeer, workspace: WorkspaceId): void {
-    this.#pages.set(workspace, rpc);
-    this.#servicesOf.pageAttached(workspace);
-    this.#editorOf.pageAttached(workspace, rpc);
+  attachPage(rpc: RpcPeer, workspaceId: WorkspaceId): void {
+    this.#pages.set(workspaceId, rpc);
+    this.#servicesOf.pageAttached(workspaceId);
+    this.#editorOf.pageAttached(workspaceId, rpc);
     rpc.on("ui/active", ({ active }) =>
-      this.#servicesOf.activeChanged(workspace, active),
+      this.#servicesOf.activeChanged(workspaceId, active),
     );
     rpc.onClose(() => {
-      if (this.#pages.get(workspace) !== rpc) return;
-      this.#pages.delete(workspace);
+      if (this.#pages.get(workspaceId) !== rpc) return;
+      this.#pages.delete(workspaceId);
       // Its buffers went with it; a page attached again says its own.
-      this.#languagesSeen.delete(workspace);
-      this.#servicesOf.pageGone(workspace);
+      this.#languagesSeen.delete(workspaceId);
+      this.#servicesOf.pageGone(workspaceId);
     });
     rpc.handle("ext/activate", async ({ event }) => ({
-      activated: await this.activate(workspace, event),
+      activated: await this.activate(workspaceId, event),
     }));
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("ext/commands", () => this.#commandsOf.list());
     rpc.handle("ext/run", ({ repository, words }) =>
-      this.#commandsOf.run(workspace, repository, words),
+      this.#commandsOf.run(workspaceId, repository, words),
     );
     rpc.handle("ext/complete", ({ repository, words }) =>
-      this.#commandsOf.complete(workspace, repository, words),
+      this.#commandsOf.complete(workspaceId, repository, words),
     );
     rpc.handle("ext/log", ({ name }) => ({
       lines: this.logLines(this.#byName(name).repository),
     }));
   }
 
-  attachPageHost(rpc: RpcPeer, workspace: WorkspaceId): void {
-    this.#pagesOf.attach(rpc, workspace);
+  attachPageHost(rpc: RpcPeer, workspaceId: WorkspaceId): void {
+    this.#pagesOf.attach(rpc, workspaceId);
   }
 
   attachHost(
     rpc: RpcPeer,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     roles: readonly PartRole[],
     place: HostPlaceWire,
   ): void {
     const connection: AttachedHost = {
       kind: "host",
       rpc,
-      workspace,
+      workspaceId,
       roles,
       place,
       started: new Set(),
@@ -578,7 +593,7 @@ export class Broker {
     this.#listen(connection, (repository, role) =>
       this.#hostCaller(connection, repository, role),
     );
-    this.#languagesOf.attachHost(rpc, workspace, (repository, role) =>
+    this.#languagesOf.attachHost(rpc, workspaceId, (repository, role) =>
       runs(connection, { repository, role }),
     );
     rpc.on("part/exited", (exited) => {
@@ -594,7 +609,7 @@ export class Broker {
         placedPartKey({
           repository: exited.repository,
           role: exited.role,
-          workspace,
+          workspaceId,
         }),
         `ended with ${endedAs(exited)}`,
         exited.stderr,
@@ -630,7 +645,7 @@ export class Broker {
         );
       }
       return this.#caller(
-        { repository, role, workspace: null },
+        { repository, role, workspaceId: null },
         { kind: "local" },
       );
     });
@@ -659,48 +674,48 @@ export class Broker {
 
   // --- activity ---------------------------------------------------
 
-  suspend(workspace: WorkspaceId): void {
-    const already = this.#suspended.get(workspace);
+  suspend(workspaceId: WorkspaceId): void {
+    const already = this.#suspended.get(workspaceId);
     if (already !== undefined) {
       // Inactive again before it was up: what stops stays stopped.
       already.resuming = false;
       return;
     }
     const instances = [...this.#instances.values()].filter(
-      (one) => one.workspace === workspace && one.state !== "down",
+      (one) => one.workspaceId === workspaceId && one.state !== "down",
     );
     const stopping = Promise.all(
       instances.map(async (one) => {
         await this.#stopInstance(one);
-        this.#logPart(one, `stopped: ${workspace} is inactive`);
+        this.#logPart(one, `stopped: ${workspaceId} is inactive`);
       }),
     );
-    this.#suspended.set(workspace, {
+    this.#suspended.set(workspaceId, {
       parts: instances,
       stopping,
       resuming: false,
     });
   }
 
-  async resume(workspace: WorkspaceId): Promise<string[]> {
-    const suspended = this.#suspended.get(workspace);
+  async resume(workspaceId: WorkspaceId): Promise<string[]> {
+    const suspended = this.#suspended.get(workspaceId);
     if (suspended === undefined) return [];
     suspended.resuming = true;
     await suspended.stopping;
-    if (this.#suspended.get(workspace) !== suspended || !suspended.resuming)
+    if (this.#suspended.get(workspaceId) !== suspended || !suspended.resuming)
       return [];
-    this.#suspended.delete(workspace);
+    this.#suspended.delete(workspaceId);
     const failures: string[] = [];
     await Promise.all(
       suspended.parts.map(async ({ repository, role }) => {
         try {
-          await this.#ensure({ repository, role, workspace });
+          await this.#ensure({ repository, role, workspaceId });
         } catch (failure: unknown) {
           if (failure instanceof WaitsForTrust) return;
           const name =
             this.#extensions.get(repository)?.manifest.name ?? repository;
           const message = this.redactions.masked(
-            `${partOf(role, name)} did not start again for ${workspace}: ${failureText(failure)}`,
+            `${partOf(role, name)} did not start again for ${workspaceId}: ${failureText(failure)}`,
           );
           this.#options.log("error", message);
           failures.push(message);
@@ -708,7 +723,7 @@ export class Broker {
       }),
     );
     for (const host of this.#hosts) {
-      if (host.workspace === workspace) void this.#startup(host);
+      if (host.workspaceId === workspaceId) void this.#startup(host);
     }
     return failures;
   }
@@ -720,16 +735,16 @@ export class Broker {
    * start with it (`#startup`).
    */
   async activate(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     event: ActivationEvent,
   ): Promise<PartAddress[]> {
     await this.#ready;
     const language = languageOf(event) !== undefined;
     if (language) {
       const seen =
-        this.#languagesSeen.get(workspace) ?? new Set<ActivationEvent>();
+        this.#languagesSeen.get(workspaceId) ?? new Set<ActivationEvent>();
       seen.add(event);
-      this.#languagesSeen.set(workspace, seen);
+      this.#languagesSeen.set(workspaceId, seen);
     }
     const activated: PartAddress[] = [];
     const failures: string[] = [];
@@ -738,12 +753,12 @@ export class Broker {
         partsForEvent(extension.manifest, event)
           .filter(
             (role) =>
-              !language || role === "ui" || this.#hostUp(workspace, role),
+              !language || role === "ui" || this.#hostUp(workspaceId, role),
           )
           .map(async (role) => {
             try {
               const part = { repository: extension.repository, role };
-              await this.#ensureFor(part, workspace);
+              await this.#ensureFor(part, workspaceId);
               activated.push(part);
             } catch (failure: unknown) {
               if (failure instanceof WaitsForTrust) return;
@@ -758,9 +773,9 @@ export class Broker {
     return activated;
   }
 
-  #hostUp(workspace: WorkspaceId, role: PartRole): boolean {
-    if (this.#suspended.has(workspace)) return false;
-    return this.#hostServing(role, workspace) !== undefined;
+  #hostUp(workspaceId: WorkspaceId, role: PartRole): boolean {
+    if (this.#suspended.has(workspaceId)) return false;
+    return this.#hostServing(role, workspaceId) !== undefined;
   }
 
   async #startupUi(): Promise<void> {
@@ -771,7 +786,7 @@ export class Broker {
       this.#ensure({
         repository: extension.repository,
         role: "ui",
-        workspace: null,
+        workspaceId: null,
       }).catch((failure: unknown) =>
         this.#options.log(
           "error",
@@ -785,10 +800,10 @@ export class Broker {
     await this.#ready;
     if (!this.#hosts.has(host)) return;
     // Inactive: `resume` runs it.
-    if (this.#suspended.has(host.workspace)) return;
+    if (this.#suspended.has(host.workspaceId)) return;
     const events: ActivationEvent[] = [
       "startup",
-      ...(this.#languagesSeen.get(host.workspace) ?? []),
+      ...(this.#languagesSeen.get(host.workspaceId) ?? []),
     ];
     for (const extension of this.#extensions.values()) {
       const roles = new Set(
@@ -799,7 +814,7 @@ export class Broker {
         this.#ensure({
           repository: extension.repository,
           role,
-          workspace: host.workspace,
+          workspaceId: host.workspaceId,
         }).catch((failure: unknown) =>
           this.#options.log(
             failure instanceof WaitsForTrust ? "info" : "error",
@@ -810,14 +825,18 @@ export class Broker {
     }
   }
 
-  #ensure({ repository, role, workspace }: PlacedPart): Promise<Connection> {
-    const key = placedPartKey({ repository, role, workspace });
+  #ensure({
+    repository,
+    role,
+    workspaceId: workspace,
+  }: PlacedPart): Promise<Connection> {
+    const key = placedPartKey({ repository, role, workspaceId: workspace });
     let instance = this.#instances.get(key);
     if (instance === undefined) {
       instance = {
         repository,
         role,
-        workspace,
+        workspaceId: workspace,
         state: "starting",
         message: undefined,
         connection: undefined,
@@ -867,9 +886,13 @@ export class Broker {
     return started.starting;
   }
 
-  #ensureFor(part: PartAddress, workspace: WorkspaceId): Promise<Connection> {
-    if (part.role === "ui") this.#lastWorkspace.set(part.repository, workspace);
-    return this.#ensure({ ...part, workspace: homeOf(part.role, workspace) });
+  #ensureFor(part: PartAddress, workspaceId: WorkspaceId): Promise<Connection> {
+    if (part.role === "ui")
+      this.#lastWorkspace.set(part.repository, workspaceId);
+    return this.#ensure({
+      ...part,
+      workspaceId: homeOf(part.role, workspaceId),
+    });
   }
 
   async #start(instance: Instance): Promise<Connection> {
@@ -909,21 +932,21 @@ export class Broker {
       this.#logPart(instance, "activated");
       return connection;
     }
-    const workspace = hostedIn(instance);
+    const workspaceId = hostedIn(instance);
     await this.#stopping.get(placedPartKey(instance));
-    let host = this.#hostServing(instance.role, workspace);
+    let host = this.#hostServing(instance.role, workspaceId);
     if (host === undefined) {
       const { down } = await this.#mainPeer().request(
         "ext/host",
-        { workspace, role: instance.role },
+        { workspaceId, role: instance.role },
         PART_CALL_TIMEOUT_MS,
       );
       if (down !== null) throw refused(down);
-      host = this.#hostServing(instance.role, workspace);
+      host = this.#hostServing(instance.role, workspaceId);
     }
     if (host === undefined) {
       throw refused(
-        `no ${instance.role} host of ${workspace} is running, so ${partOf(instance.role, manifest.name)} cannot start`,
+        `no ${instance.role} host of ${workspaceId} is running, so ${partOf(instance.role, manifest.name)} cannot start`,
       );
     }
     const place = partPlace(
@@ -933,14 +956,14 @@ export class Broker {
     );
     instance.placeLabel = partPlaceLabel(place);
     const delivered = await this.#deliver(instance);
-    if ("untrusted" in delivered) {
+    if (delivered.kind === "untrusted") {
       const { repository, role } = instance;
       this.#waitForTrust.set(placedPartKey(instance), {
         repository,
         role,
-        workspace,
+        workspaceId,
       });
-      throw new WaitsForTrust(delivered.untrusted);
+      throw new WaitsForTrust(delivered.why);
     }
     this.#waitForTrust.delete(placedPartKey(instance));
     instance.byTrust = delivered.byTrust;
@@ -953,7 +976,7 @@ export class Broker {
       settings: await this.#settingsOf.give(
         extension,
         instance.role,
-        instance.workspace,
+        instance.workspaceId,
       ),
     };
     const key = partKey({
@@ -998,7 +1021,7 @@ export class Broker {
     const { repository, role } = instance;
     return this.#mainPeer().request(
       "ext/deliver",
-      { repository, workspace: hostedIn(instance), role },
+      { repository, workspaceId: hostedIn(instance), role },
       PART_CALL_TIMEOUT_MS,
     );
   }
@@ -1071,7 +1094,7 @@ export class Broker {
         if (
           connection.kind === "host" &&
           notRunning(instance) &&
-          instance.workspace === connection.workspace &&
+          instance.workspaceId === connection.workspaceId &&
           connection.roles.includes(instance.role)
         )
           this.#instances.delete(key);
@@ -1184,7 +1207,7 @@ export class Broker {
       this.subscriptions.end(connection, {
         repository: params.repository,
         role: params.role,
-        workspace: workspaceOn(connection),
+        workspaceId: workspaceOn(connection),
         id: params.subscription,
       });
     });
@@ -1204,13 +1227,13 @@ export class Broker {
       );
     }
     return this.#caller(
-      { repository, role, workspace: connection.workspace },
+      { repository, role, workspaceId: connection.workspaceId },
       partPlace(role, connection.place.machine, connection.place.container),
     );
   }
 
   #caller(
-    { repository, role, workspace }: PlacedPart,
+    { repository, role, workspaceId: workspace }: PlacedPart,
     place: PartPlace,
   ): Caller {
     const extension =
@@ -1218,7 +1241,7 @@ export class Broker {
     return {
       extension,
       role,
-      workspace,
+      workspaceId: workspace,
       place,
       label: partCalled(role, partPlaceLabel(place)),
     };
@@ -1267,7 +1290,7 @@ export class Broker {
             member: member as ApiMemberName,
             id: params.subscription,
             args: params.args,
-            workspace: workspaceOn(connection),
+            workspaceId: workspaceOn(connection),
           };
     if (subscription !== undefined) this.subscriptions.hold(subscription);
     try {
@@ -1309,16 +1332,16 @@ export class Broker {
     });
     try {
       rolePart(manifest, params.to);
-      let workspace: WorkspaceId | null;
-      if (params.workspace !== undefined && caller.workspace !== null) {
-        if (params.workspace !== caller.workspace) {
+      let workspaceId: WorkspaceId | null;
+      if (params.workspace !== undefined && caller.workspaceId !== null) {
+        if (params.workspace !== caller.workspaceId) {
           throw refused(
             `${partOf(caller.role, manifest.name)} reaches its own Workspace's parts, not ${params.workspace}'s`,
           );
         }
       }
-      if (params.to === "ui") workspace = null;
-      else if (caller.workspace !== null) workspace = caller.workspace;
+      if (params.to === "ui") workspaceId = null;
+      else if (caller.workspaceId !== null) workspaceId = caller.workspaceId;
       else if (params.workspace !== undefined) {
         const named = this.#pagesOf
           .workspacesOf(repository)
@@ -1328,10 +1351,10 @@ export class Broker {
             `${partOf("ui", manifest.name)} named Workspace ${params.workspace}, which has none of its pages open`,
           );
         }
-        workspace = named;
+        workspaceId = named;
       } else {
-        workspace = this.#lastWorkspace.get(repository) ?? null;
-        if (workspace === null) {
+        workspaceId = this.#lastWorkspace.get(repository) ?? null;
+        if (workspaceId === null) {
           throw refused(
             `${partOf("ui", manifest.name)} called its ${params.to} part before any Workspace's page activated it`,
           );
@@ -1340,7 +1363,7 @@ export class Broker {
       const connection = await this.#ensure({
         repository,
         role: params.to,
-        workspace,
+        workspaceId,
       });
       const result = await connection.rpc.request(
         "part/call",
@@ -1388,7 +1411,7 @@ export class Broker {
                 instance.role === role,
             )
             .map((instance) => ({
-              workspace: instance.workspace,
+              workspaceId: instance.workspaceId,
               place: instance.placeLabel,
               state: instance.state,
               ...(instance.message === undefined

@@ -159,7 +159,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			name: "worker",
 			named: false,
 			kind: "codex",
-			session: sessionId("s1"),
+			sessionId: sessionId("s1"),
 		});
 		store.observe([seen], place, 3, new Set([A]));
 		store.observe([], place, 4, new Set());
@@ -290,7 +290,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		};
 		writeFileSync(join(dir, ARCHIVE_FILE), `${JSON.stringify(bug)}\n`);
 		const loaded = TaskStore.load(dir);
-		expect(loaded.migrated?.join(" ")).toContain("converted to version 12");
+		expect(loaded.migrated?.join(" ")).toContain("converted to version 13");
 		expect(
 			JSON.parse(readFileSync(join(dir, ARCHIVE_FILE), "utf8").trim()),
 		).toEqual({

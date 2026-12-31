@@ -570,8 +570,9 @@ function agentOf(
   };
 }
 
+/** A standalone browser's: none of the hosts' (`WA`, …). */
 const workspaceNumbered = (n) =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
 /** The first standalone browser's. */
 const W1 = workspaceNumbered(1);
 
@@ -3003,7 +3004,7 @@ async function main() {
       await assert.rejects(at.evaluate(at[reader], script), (error) => {
         assert.match(
           error.message,
-          new RegExp(`つながっているタブ ${String(at[filled].id)} `, "u"),
+          new RegExp(`つながっているタブ ${String(at[filled].number)} `, "u"),
         );
         return true;
       });
@@ -3014,7 +3015,7 @@ async function main() {
       await assert.rejects(touched.fill(touched[filled]), (error) => {
         assert.match(
           error.message,
-          new RegExp(`タブ ${String(touched[reader].id)}。.*tabs new`, "u"),
+          new RegExp(`タブ ${String(touched[reader].number)}。.*tabs new`, "u"),
         );
         return true;
       });
@@ -3529,7 +3530,7 @@ async function main() {
     assert.match(cli.message, /あなたのプライベートコンテナ admin のタブ/u);
     const viaCli = browser.tabs().at(-1);
     assert.deepEqual(viaCli.container.of, {
-      agent: "agent-containers",
+      agentId: "agent-containers",
       name: "admin",
     });
     assert.equal(
@@ -5150,7 +5151,7 @@ async function main() {
     assert.equal(web.container.folder, undefined);
     const strip = host
       .pageHost(WL)
-      .browser.tabs.find((one) => one.id === local.id);
+      .browser.tabs.find((one) => one.pageId === local.id);
     assert.equal(strip.container.folder, realpathSync(site));
     const listed = await agentRuns(host, "agentL", ["tabs"]);
     const localLine = listed.message
@@ -5674,19 +5675,18 @@ async function main() {
     );
     const kept = browserJson(userData);
     const idsA = a.tabs().map((tab) => tab.id);
+    const asKept = (tab, path) => ({
+      id: tab.id,
+      number: tab.number,
+      url: `${base}${path}`,
+      title: tab.contents.getTitle(),
+    });
     assert.deepEqual(kept.tabs[WA], {
-      urls: [`${base}/a3`, `${base}/a1`, `${base}/a2`],
-      ids: idsA,
-      titles: a.tabs().map((tab) => tab.contents.getTitle()),
-      trails: [null, null, null],
-      front: 1,
+      tabs: ["/a3", "/a1", "/a2"].map((path, at) => asKept(a.tabs()[at], path)),
+      frontId: idsA[1],
     });
     assert.deepEqual(kept.tabs[WB], {
-      urls: [`${base}/b1`],
-      ids: [first.browser(WB).tabs()[0].id],
-      titles: [first.browser(WB).tabs()[0].contents.getTitle()],
-      trails: [null],
-      front: -1,
+      tabs: [asKept(first.browser(WB).tabs()[0], "/b1")],
     });
     const restart = await quitting(a, first.browser(WB));
     assert.deepEqual(
@@ -5700,10 +5700,7 @@ async function main() {
     const againA = second.browser(WA);
     assert.deepEqual(
       againA.tabs().map((tab) => againA.shownPage(tab)),
-      kept.tabs[WA].urls.map((url, index) => ({
-        url,
-        title: kept.tabs[WA].titles[index],
-      })),
+      kept.tabs[WA].tabs.map(({ url, title }) => ({ url, title })),
     );
     assert.deepEqual(
       againA.tabs().map((tab) => tab.id),
@@ -5742,7 +5739,10 @@ async function main() {
       undefined,
       "a closed Workspace's tabs are not kept",
     );
-    assert.deepEqual(after.tabs[WB].urls, [`${base}/b1`]);
+    assert.deepEqual(
+      after.tabs[WB].tabs.map((tab) => tab.url),
+      [`${base}/b1`],
+    );
     second.forget(WB);
   });
 
@@ -5775,9 +5775,10 @@ async function main() {
     const all = { urls: ["/t1", "/t2", "/t3"], at: 1 };
     assert.deepEqual(paths(tab), all);
     const kept = browserJson(userData);
-    assert.deepEqual(kept.tabs[WA].trails, [
-      { urls: all.urls.map((path) => base + path), at: 1 },
-    ]);
+    assert.deepEqual(
+      kept.tabs[WA].tabs.map((tab) => tab.trail),
+      [{ urls: all.urls.map((path) => base + path), at: 1 }],
+    );
     assert.doesNotMatch(JSON.stringify(kept), /pageState/u);
     const restart = await quitting(first.browser(WA));
     await restart();
@@ -5795,7 +5796,7 @@ async function main() {
     await at(again, "/t2");
 
     // As `Panes.openAgain` does.
-    await second.act(WA, { kind: "close-tab", id: again.id });
+    await second.act(WA, { kind: "close-tab", pageId: again.id });
     assert.equal(closed.length, 1);
     await second.openLink(WA, closed[0].url, closed[0].trail);
     const reopened = second.browser(WA).activeTab();
@@ -5891,12 +5892,12 @@ async function main() {
     const tab = browser.activeTab();
     const at = (path) =>
       waitFor(`the tab at ${path}`, () => {
-        const one = host.chrome(WA).tabs.find((each) => each.id === tab.id);
+        const one = host.chrome(WA).tabs.find((each) => each.pageId === tab.id);
         return one?.url === `${base}${path}` && !one.loading && one;
       }).catch((error) => {
         const history = tab.contents.navigationHistory;
         throw new Error(
-          `${error.message}: its tab is ${JSON.stringify(host.chrome(WA).tabs.find((each) => each.id === tab.id))}, its history ${JSON.stringify(history.getAllEntries().map((one) => one.url))} at ${String(history.getActiveIndex())}`,
+          `${error.message}: its tab is ${JSON.stringify(host.chrome(WA).tabs.find((each) => each.pageId === tab.id))}, its history ${JSON.stringify(history.getAllEntries().map((one) => one.url))} at ${String(history.getActiveIndex())}`,
         );
       });
     assert.equal((await at("/h1")).canGoBack, false, "a new tab has no Back");
@@ -5956,7 +5957,7 @@ async function main() {
     assert.notEqual(blank, tab);
     await host.act(WA, { kind: "navigate", url: `${base}/n1` });
     const fresh = await waitFor("the new tab at /n1", () => {
-      const one = host.chrome(WA).tabs.find((each) => each.id === blank.id);
+      const one = host.chrome(WA).tabs.find((each) => each.pageId === blank.id);
       return one?.url === `${base}/n1` && !one.loading && one;
     });
     assert.equal(fresh.canGoBack, false, "the blank page is not behind it");

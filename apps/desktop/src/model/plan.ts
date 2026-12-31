@@ -488,8 +488,8 @@ export class Plan {
     const chain = this.satisfierLoop(id);
     if (chain !== undefined) return chain;
     if (this.input.cards === undefined) return undefined;
-    for (const task of held) {
-      const no = this.cardsRefuse(task);
+    for (const taskId of held) {
+      const no = this.cardsRefuse(taskId);
       if (no !== undefined) return no.why;
     }
     return undefined;
@@ -500,11 +500,11 @@ export class Plan {
    * not read, so none may be added yet, and one that stands stays.
    */
   cardsRefuse(
-    task: TaskId,
+    taskId: TaskId,
   ): { readonly why: string; readonly read: boolean } | undefined {
-    const cards = this.input.cards?.(task);
+    const cards = this.input.cards?.(taskId);
     if (cards === undefined) return undefined;
-    const ref = this.mark(taskRef(task));
+    const ref = this.mark(taskRef(taskId));
     const notRead = (what: string) => ({
       read: false,
       why: `${what}ので、タスクが止まっているか分かりません。少ししてからやり直してください`,

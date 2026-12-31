@@ -25,6 +25,7 @@ const web = createServer((req, res) => {
 });
 const site = await originOf(web);
 
+const ANY_PAGE = "00000000-0000-4000-8000-000000000001";
 const app = await run.start();
 
 try {
@@ -49,7 +50,7 @@ try {
           (async () => {
             const host = window.devhub.pageHost(id);
             // Refused of an id main never made, never answered of one it ended.
-            await host.getKnownAddresses(1);
+            await host.getKnownAddresses("${ANY_PAGE}");
             return new Promise((heard) => host.onPageHost(heard));
           })(),
           new Promise((done) => setTimeout(() => done(undefined), 1500)),
@@ -111,7 +112,7 @@ try {
       assert.deepEqual(await raised(), [], "no region failure raised");
       const shown = await doc.evaluate(`(async () => {
         const ids = ${JSON.stringify(after.map(([id]) => id))};
-        for (const id of ids) await window.devhub.pageHost(id).getKnownAddresses(1).catch((e) => { throw new Error(id + ": " + e.message); });
+        for (const id of ids) await window.devhub.pageHost(id).getKnownAddresses("${ANY_PAGE}").catch((e) => { throw new Error(id + ": " + e.message); });
         return true;
       })()`);
       assert.equal(shown, true);

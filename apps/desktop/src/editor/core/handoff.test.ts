@@ -1,3 +1,4 @@
+import { ok } from "../../model/result";
 import { machineFile } from "../../model/workspaceFile";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
@@ -63,14 +64,14 @@ function editor(
     string,
     { engine: Engine; services: ExecutorServices }
   >();
-  const engineOf = (window: PageId) => {
-    const win = store.state.windows.get(window);
-    if (!win) throw new Error(`no window ${String(window)}`);
-    const key = `${String(window)}:${String(win.buffer)}`;
+  const engineOf = (windowId: PageId) => {
+    const win = store.state.windows.get(windowId);
+    if (!win) throw new Error(`no window ${String(windowId)}`);
+    const key = `${String(windowId)}:${String(win.bufferId)}`;
     let made = engines.get(key);
     if (!made) {
-      const buffer = bufferOf(win.buffer);
-      const pos = at[window] ?? { lineNumber: 1, column: 1 };
+      const buffer = bufferOf(win.bufferId);
+      const pos = at[windowId] ?? { lineNumber: 1, column: 1 };
       made = createEngine({
         buffer,
         view: new FakeView(buffer),
@@ -83,7 +84,7 @@ function editor(
           const there = engineOf(now);
           return there.engine === made?.engine
             ? undefined
-            : { core: there.engine, services: there.services };
+            : ok({ core: there.engine, services: there.services });
         },
       });
       engines.set(key, made);
@@ -95,8 +96,8 @@ function editor(
     store,
     tree,
     /** The tree answers the oldest pane command: the keyboard went to `window`. */
-    went: (window: PageId) =>
-      tree.answer((now) => goToWindow(now, window, { place: false })),
+    went: (windowId: PageId) =>
+      tree.answer((now) => goToWindow(now, windowId, { place: false })),
     shared,
     text: (n: number) => bufferOf(n).getValue(),
     engineOf: (w: PageId) => engineOf(w).engine,

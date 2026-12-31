@@ -4,7 +4,7 @@
  * that was not pressed: a tag only installed waits for a press of its own.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import type { ExtensionStatus } from "../../model/extensions/status.js";
 import {

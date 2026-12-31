@@ -10,7 +10,12 @@ import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { PaneHandle } from "./PaneHandle";
-import { readSheet, rulesOf, stylesheets } from "../../../test/sheet";
+import {
+  readSheet,
+  rulesOf,
+  selectorsOf,
+  stylesheets,
+} from "../../../test/sheet";
 import { HANDLE_HEIGHT } from "./handleZone";
 import { PANE_INSET } from "../../model/windowLayout";
 
@@ -27,7 +32,7 @@ describe("the handle's span", () => {
   it("holds the handle at its widest", () => {
     const drawn = render(
       <PaneHandle
-        pane={aPaneId("p1")}
+        paneId={aPaneId("p1")}
         style={{}}
         near
         beneath="terminal"
@@ -70,7 +75,9 @@ describe("the handle's span", () => {
 
   const RULES = stylesheets("src").flatMap((path) => rulesOf(readSheet(path)));
   const says = (selector: string, property: string): string[] =>
-    RULES.filter((rule) => rule.selector.endsWith(selector)).flatMap((rule) =>
+    RULES.filter((rule) =>
+      selectorsOf(rule.selector).some((one) => one.trim().endsWith(selector)),
+    ).flatMap((rule) =>
       [...rule.body.matchAll(/([\w-]+):\s*([^;]+);/gu)]
         .filter(([, name]) => name === property)
         .map(([, , value]) => value!),
@@ -82,7 +89,11 @@ describe("the handle's span", () => {
     [".ended-conversation-head", "padding"],
     [".lsp-trace-bar:first-child", "padding-inline-end"],
     [
-      '.conversation-subagent-pane[data-place="maximized"] .conversation-subagent-pane-header',
+      '.conversation-subagent-pane[data-place="maximized"] > .conversation-subagent-pane-header',
+      "padding-inline-end",
+    ],
+    [
+      '.conversation-sash[data-axis="row"] + .conversation-subagent-pane > .conversation-subagent-pane-header',
       "padding-inline-end",
     ],
     [
@@ -94,7 +105,6 @@ describe("the handle's span", () => {
   });
 
   it.each([
-    [".conversation-subagent-column", "padding-top"],
     [".conversation-transcript", "padding"],
     [".find-bar", "top"],
     [".orchestrator-request-composer", "top"],
@@ -115,7 +125,7 @@ describe("the handle's span", () => {
     const said: (readonly string[])[] = [];
     const drawn = render(
       <PaneHandle
-        pane={aPaneId("p1")}
+        paneId={aPaneId("p1")}
         style={{}}
         near
         beneath="terminal"

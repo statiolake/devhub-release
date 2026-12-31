@@ -16,23 +16,28 @@ describe("the tree's asks about an Editor page's windows", () => {
 		const { made, sent } = panes();
 		const first = made.ask(aWorkspaceId("w1"), {
 			kind: "open",
-			window: aPageId("window4"),
-			buffer: 2,
+			windowId: aPageId("window4"),
+			on: { kind: "buffer", bufferId: 2 },
 		});
 		expect(sent).toEqual([]);
 		expect(made.asking(aWorkspaceId("w1"))).toBe(true);
 		expect(made.asking(aWorkspaceId("w2"))).toBe(false);
 		const held = made.take(aWorkspaceId("w1"));
 		expect(held).toEqual([
-			{ id: 1, kind: "open", window: "window4", buffer: 2 },
+			{
+				id: 1,
+				kind: "open",
+				windowId: "window4",
+				on: { kind: "buffer", bufferId: 2 },
+			},
 		]);
 		const second = made.ask(aWorkspaceId("w1"), {
 			kind: "close",
-			windows: [aPageId("window3")],
+			windowIds: [aPageId("window3")],
 			force: false,
 		});
 		expect(sent).toEqual([
-			["w1", { id: 2, kind: "close", windows: ["window3"], force: false }],
+			["w1", { id: 2, kind: "close", windowIds: ["window3"], force: false }],
 		]);
 		made.answer(aWorkspaceId("w1"), 1, {
 			kind: "refused",
@@ -52,22 +57,22 @@ describe("the tree's asks about an Editor page's windows", () => {
 		made.take(aWorkspaceId("w1"));
 		void made.ask(aWorkspaceId("w1"), {
 			kind: "open",
-			window: aPageId("window1"),
+			windowId: aPageId("window1"),
 		});
 		made.pageRetired(aWorkspaceId("w1"));
 		expect(made.take(aWorkspaceId("w1"))).toEqual([
-			{ id: 1, kind: "open", window: "window1" },
+			{ id: 1, kind: "open", windowId: "window1" },
 		]);
 	});
 
 	it("fails what a page that went for good held, and forgets its windows", async () => {
 		const { made } = panes();
 		made.report(aWorkspaceId("w1"), [
-			{ id: aPageId("window1"), number: 1, label: "a", buffer: 1 },
+			{ id: aPageId("window1"), number: 1, label: "a", bufferId: 1 },
 		]);
 		const asked = made.ask(aWorkspaceId("w1"), {
 			kind: "open",
-			window: aPageId("window1"),
+			windowId: aPageId("window1"),
 		});
 		made.pageGone(aWorkspaceId("w1"));
 		await expect(asked).rejects.toThrow(/went before it answered/u);
@@ -77,11 +82,11 @@ describe("the tree's asks about an Editor page's windows", () => {
 	it("keeps what a discarded page last said of its windows", () => {
 		const { made } = panes();
 		made.report(aWorkspaceId("w1"), [
-			{ id: aPageId("window1"), number: 1, label: "a", buffer: 1 },
+			{ id: aPageId("window1"), number: 1, label: "a", bufferId: 1 },
 		]);
 		made.pageRetired(aWorkspaceId("w1"));
 		expect(made.windows(aWorkspaceId("w1"))).toEqual([
-			{ id: "window1", number: 1, label: "a", buffer: 1 },
+			{ id: "window1", number: 1, label: "a", bufferId: 1 },
 		]);
 	});
 

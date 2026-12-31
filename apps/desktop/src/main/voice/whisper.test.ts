@@ -456,6 +456,6 @@ describe("the Agents page's requests", () => {
 		).rejects.toThrow("is not one of small");
 		await expect(
 			manage(VOICE_SETUP_CALLS.enable.channel, "small", true),
-		).resolves.toBe(true);
+		).resolves.toEqual({ kind: "on" });
 	});
 });

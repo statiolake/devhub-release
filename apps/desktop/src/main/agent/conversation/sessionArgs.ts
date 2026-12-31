@@ -37,9 +37,9 @@ function wordsOf(kind: AgentProfile["kind"]): SessionWords {
 
 export function resumeArgs(
 	kind: AgentProfile["kind"],
-	session: SessionId,
+	sessionId: SessionId,
 ): readonly string[] {
-	return [wordsOf(kind).resume, session];
+	return [wordsOf(kind).resume, sessionId];
 }
 
 export type CliArguments = Pick<AgentProfile, "kind" | "args">;

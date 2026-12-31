@@ -14,13 +14,13 @@ const agent = (
   id: AgentId,
   presentation: "gui" | "tui",
   managed: boolean,
-  session?: SessionId,
+  sessionId?: SessionId,
 ): Agent =>
   agentAs({
     id,
     presentation,
     managed,
-    ...(session === undefined ? {} : { session }),
+    ...(sessionId === undefined ? {} : { sessionId }),
   });
 
 const RECORDS = [

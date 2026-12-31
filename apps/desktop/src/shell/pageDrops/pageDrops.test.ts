@@ -131,7 +131,7 @@ describe("the router", () => {
       ),
     );
     declarePageDrop("page:w1:editor:3", {
-      files: { over: () => ({ effect: "copy" }), take },
+      files: { over: () => ({ kind: "lands", effect: "copy" }), take },
     });
     fireEvent.drop(field, { dataTransfer: rowDrag("/w/a.txt") });
     await nextMoment();
@@ -153,7 +153,7 @@ describe("the router", () => {
     const { field } = page("page:w1:group:g");
     declarePageDrop("page:w1:group:g", {
       files: {
-        over: () => ({ effect: "copy" }),
+        over: () => ({ kind: "lands", effect: "copy" }),
         take: () => Promise.reject(new TypeError("x is undefined")),
       },
     });
@@ -197,6 +197,7 @@ describe("a page over a page", () => {
 
   it("says beside the pointer what letting go does under Shift, and does it", async () => {
     const { field, take } = taking(() => ({
+      kind: "lands",
       effect: "move",
       says: "グループにする",
     }));
@@ -213,6 +214,7 @@ describe("a page over a page", () => {
 
   it("without Shift only says what Shift does, and letting go does nothing", async () => {
     const { field, take } = taking(() => ({
+      kind: "lands",
       effect: "move",
       says: "グループにする",
     }));
@@ -228,6 +230,7 @@ describe("a page over a page", () => {
 
   it("says why not while it is dragged, and letting go does nothing", async () => {
     const { field, take } = taking(() => ({
+      kind: "refused",
       refused: "グループにできません",
       reason: "すでに入っています",
     }));
@@ -248,7 +251,7 @@ describe("a page over a page", () => {
     underShift("dragOver", field, dataTransfer);
     expect(dataTransfer.dropEffect).toBe("none");
     expect(words()).toBeUndefined();
-    const asked = vi.fn(() => ({ effect: "move" }) as const);
+    const asked = vi.fn(() => ({ kind: "lands", effect: "move" }) as const);
     const other = taking(asked);
     carryPage(undefined);
     underShift("dragOver", other.field, carried());
@@ -256,10 +259,16 @@ describe("a page over a page", () => {
   });
 
   it("is the same page's answer when the layout drags the pane", async () => {
-    const { field, take, left } = taking(() => ({ effect: "move" }));
+    const { field, take, left } = taking(() => ({
+      kind: "lands",
+      effect: "move",
+    }));
     const AT = { x: 10, y: 10 };
     const again = vi.fn();
-    expect(pageOver(field, dragged, AT, again)).toEqual({ effect: "move" });
+    expect(pageOver(field, dragged, AT, again)).toEqual({
+      kind: "lands",
+      effect: "move",
+    });
     expect(pageOver(document.body, dragged, AT, again)).toBeUndefined();
     expect(left).toHaveBeenCalledOnce();
     letGoOnPage(field, dragged, AT);

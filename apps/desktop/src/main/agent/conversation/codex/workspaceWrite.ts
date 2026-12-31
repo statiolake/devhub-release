@@ -56,10 +56,10 @@ export async function codexProfileWorkspace(
 		args: [...workspaceProfile([], NOTHING_MORE), ...trusting(trusted)],
 	});
 	// It does not know the request.
-	if ("refusal" in listed!) return undefined;
+	if (listed!.kind === "refused") return undefined;
 	const reader = new Reader(undefined);
 	const profiles = reader.array(
-		reader.fields(listed!.result, Place.of("permissionProfile/list")),
+		reader.fields(listed!.value, Place.of("permissionProfile/list")),
 		"data",
 		Place.of("permissionProfile/list"),
 		(one) => reader.fields(one, Place.of("permissionProfile/list.data")),

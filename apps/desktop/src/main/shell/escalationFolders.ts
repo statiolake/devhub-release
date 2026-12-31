@@ -45,9 +45,9 @@ export class EscalationFolders {
 	 * What an escalation's relative paths are relative to: the folder of the first
 	 * of its agents whose Workspace is on this machine, else the orchestrator's.
 	 */
-	#base(agents: readonly AgentId[]): string | undefined {
+	#base(agentIds: readonly AgentId[]): string | undefined {
 		const model = this.#ports.model();
-		const folder = agents
+		const folder = agentIds
 			.map((id) => rootHere(model.workspaceForAgent(id)))
 			.find((one) => one !== undefined);
 		return folder ?? this.#ports.orchestratorFolder();
@@ -61,7 +61,7 @@ export class EscalationFolders {
 	withFiles(
 		markdown: string,
 		number: EscalationNumber,
-		agents: readonly AgentId[],
+		agentIds: readonly AgentId[],
 		attachments: readonly AttachmentFile[] = [],
 	): string {
 		const roots = rootsOn(this.#ports.model(), THIS_MACHINE);
@@ -76,7 +76,7 @@ export class EscalationFolders {
 				"escalation",
 			),
 			folder,
-			baseDir: this.#base(agents),
+			baseDir: this.#base(agentIds),
 			allowedRoots:
 				orchestratorRoot === undefined ? roots : [...roots, orchestratorRoot],
 		}).markdown;

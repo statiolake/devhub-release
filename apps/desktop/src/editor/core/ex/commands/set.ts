@@ -89,7 +89,7 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
       (after) => {
         after.message(`${said(info, after)}: ${file} に書きました`);
       },
-      { deadlineMs: DEADLINE_MS.long },
+      { deadline: { kind: "after", ms: DEADLINE_MS.long } },
     );
     return;
   }

@@ -32,7 +32,12 @@ const REMEMBERED = 1024;
 /** An open that has no row yet. */
 export interface OpenAsk {
   /** Its Workspace is selected, and why; or it is not (`IntentFocus`). */
-  readonly select: "no" | { readonly reason: NavigationReason | undefined };
+  readonly select:
+    | { readonly kind: "no" }
+    | {
+        readonly kind: "yes";
+        readonly reason: NavigationReason | undefined;
+      };
   /** `open_folder`'s `managed`. */
   readonly managed: boolean;
   /** `open_folder`'s `byPerson`. */

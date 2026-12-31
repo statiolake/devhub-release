@@ -6,6 +6,7 @@
  * `*` is not expanded: it is a name.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import type { BufferId } from "../../model/editorIds";
 import { isHiddenFrom } from "../../model/hiddenName";
 import { byCodeUnit } from "../../model/nameOrder";
@@ -19,7 +20,7 @@ import {
   isAbsolutePath,
 } from "../../model/pathNames";
 import {
-  type EditorFailure,
+  type EditorError,
   vimError,
   coded,
   uncoded,
@@ -45,10 +46,8 @@ export interface NameEnv {
   readonly home?: string;
   readonly current?: string;
   readonly alternate?: string;
-  readonly ofBuffer?: (buffer: BufferId) => string | undefined;
+  readonly ofBuffer?: (bufferId: BufferId) => string | undefined;
 }
-
-export type NamedFile = { readonly text: string } | EditorFailure;
 
 /** A path as `%` shows it: relative to the root when under it. */
 export function relativeTo(root: string, path: string): string {
@@ -119,7 +118,10 @@ const noFileFor = (mark: string) =>
  * escapes expanded. The result is still relative when it was typed so
  * (`resolveFileName` makes it a path).
  */
-export function expandFileName(arg: string, env: NameEnv): NamedFile {
+export function expandFileName(
+  arg: string,
+  env: NameEnv,
+): Result<string, EditorError> {
   let out = "";
   let i = 0;
   while (i < arg.length) {
@@ -129,9 +131,7 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
       i += 2;
     } else if (i === 0 && isHomePath(arg)) {
       if (env.home === undefined)
-        return {
-          error: vimError.argument("~ (ホームフォルダが不明です)"),
-        };
+        return refused(vimError.argument("~ (ホームフォルダが不明です)"));
       out += env.home;
       i += 1;
     } else if (c === "%" || c === "#") {
@@ -139,25 +139,16 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
       let which: string | undefined;
       if (c === "%") {
         which = env.current;
-        if (which === undefined)
-          return {
-            error: vimError.namelessFile,
-          };
+        if (which === undefined) return refused(vimError.namelessFile);
       } else {
         const digits = /^\d+/u.exec(arg.slice(i))?.[0];
         if (digits !== undefined) {
           i += digits.length;
           which = env.ofBuffer?.(Number(digits));
-          if (which === undefined)
-            return {
-              error: noFileFor(`#${digits}`),
-            };
+          if (which === undefined) return refused(noFileFor(`#${digits}`));
         } else {
           which = env.alternate;
-          if (which === undefined)
-            return {
-              error: noFileFor("#"),
-            };
+          if (which === undefined) return refused(noFileFor("#"));
         }
       }
       const named = nameAt(which, arg, i, env);
@@ -168,22 +159,22 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
       i += 1;
     }
   }
-  return { text: out };
+  return ok(out);
 }
 
 export function resolveFileName(
   arg: string,
   env: NameEnv,
-): FileRef | EditorFailure {
+): Result<FileRef, EditorError> {
   const expanded = expandFileName(arg, env);
-  if ("error" in expanded) return expanded;
-  const { text } = expanded;
-  if (text === "") return { error: vimError.noFileName };
+  if (expanded.kind === "refused") return expanded;
+  const text = expanded.value;
+  if (text === "") return refused(vimError.noFileName);
   const { on, path } = readFileName(text);
-  if (on === "machine") return machineFile(normalisePath(env.root, path));
+  if (on === "machine") return ok(machineFile(normalisePath(env.root, path)));
   return isAbsolutePath(path)
-    ? { on, path: tidyPath(path) }
-    : { error: uncoded(`コンテナ内のファイルは絶対パスで指定します: ${text}`) };
+    ? ok({ on, path: tidyPath(path) })
+    : refused(uncoded(`コンテナ内のファイルは絶対パスで指定します: ${text}`));
 }
 
 // ---- the text of the file commands ----------------------------------------------------
@@ -258,20 +249,20 @@ export interface CompletionTarget {
 export function completionTarget(
   typed: string,
   env: NameEnv,
-): CompletionTarget | EditorFailure {
+): Result<CompletionTarget, EditorError> {
   const slash = typed.lastIndexOf("/");
   const typedDirectory = slash < 0 ? "" : typed.slice(0, slash + 1);
   const prefix = typed.slice(slash + 1);
   const expanded = expandFileName(typedDirectory, env);
-  if ("error" in expanded) return expanded;
-  return {
+  if (expanded.kind === "refused") return expanded;
+  return ok({
     directory: normalisePath(
       env.root,
-      expanded.text === "" ? "." : expanded.text,
+      expanded.value === "" ? "." : expanded.value,
     ),
     typedDirectory,
     prefix: unescapeName(prefix),
-  };
+  });
 }
 
 /** A name typed in an argument, its escapes taken off: a `\` makes whatever comes after it itself. */

@@ -162,12 +162,12 @@ export class OlderSessions {
 		| undefined {
 		const named = this.o.named();
 		const isNamed = (id: WorkspaceId | undefined) =>
-			id !== undefined && named.workspaces.has(id);
+			id !== undefined && named.workspaceIds.has(id);
 		const ofNamedWorkspace = ({ workspaceMark }: SessionInfo) =>
 			isNamed(readId<WorkspaceId>(workspaceMark));
 		const ofNamedAgent = ({ agentMark }: SessionInfo) => {
 			const id = readId<AgentId>(agentMark);
-			return id !== undefined && named.agents.has(id);
+			return id !== undefined && named.agentIds.has(id);
 		};
 		const ours = sessions.filter(
 			(session) =>

@@ -1,3 +1,4 @@
+import { type Result } from "../../model/result.js";
 /**
  * Putting a value in a page's field, for every road that fills one, a verb's or
  * a script's. What the field cannot take is refused, never passed over.
@@ -45,13 +46,11 @@ export interface WantedOption {
 	readonly index?: number;
 }
 
-export type ChosenOptions =
-	| { readonly values: readonly string[] }
-	| { readonly refused: string };
+export type ChosenOptions = Result<readonly string[]>;
 
 /** Run on a `<select>`: chooses `wanted` and no other. */
 export const CHOOSE_OPTIONS = `function(wanted){
-	if (!(this instanceof HTMLSelectElement)) return { refused: 'select (Playwright で選べるコンボボックス) ではない' };
+	if (!(this instanceof HTMLSelectElement)) return { kind: 'refused', refusal: 'select (Playwright で選べるコンボボックス) ではない' };
 	const options = [...this.options];
 	const reads = (o, words) => o.label === words || o.text.trim() === words;
 	const found = wanted.map(w => options.find(o =>
@@ -59,11 +58,11 @@ export const CHOOSE_OPTIONS = `function(wanted){
 		(w.label !== undefined && reads(o, w.label)) ||
 		(w.index !== undefined && o.index === w.index)));
 	const lost = wanted.filter((w, i) => !found[i]);
-	if (lost.length) return { refused: '選択肢 ' + lost.map(w => JSON.stringify(w.value ?? w.label ?? w.index)).join(', ') + ' はない。あるのは ' + options.map(o => JSON.stringify(o.label)).join(', ') };
+	if (lost.length) return { kind: 'refused', refusal: '選択肢 ' + lost.map(w => JSON.stringify(w.value ?? w.label ?? w.index)).join(', ') + ' はない。あるのは ' + options.map(o => JSON.stringify(o.label)).join(', ') };
 	for (const o of options) o.selected = found.includes(o);
 	this.dispatchEvent(new Event('input', {bubbles: true}));
 	this.dispatchEvent(new Event('change', {bubbles: true}));
-	return { values: found.map(o => o.value) };
+	return { kind: 'ok', value: found.map(o => o.value) };
 }`;
 
 /**
@@ -101,8 +100,9 @@ export async function chooseOptions(
 	const chosen = (await callOn(client.send, node, CHOOSE_OPTIONS, [
 		{ value: wanted },
 	])) as ChosenOptions;
-	if ("refused" in chosen) throw new Refusal(`${name}: ${chosen.refused}`);
-	return chosen.values;
+	if (chosen.kind === "refused")
+		throw new Refusal(`${name}: ${chosen.refusal}`);
+	return chosen.value;
 }
 
 /** How long a page may take to show a click on a box it draws itself. */

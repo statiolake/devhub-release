@@ -36,7 +36,7 @@ import { sessionPresent } from "../agent/conversation/resume.js";
 import { sessionWorktree } from "./sessionWorktree.js";
 import { ResumeRefused } from "../../model/resumeObstacle.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
-import type { StartModel } from "../../model/agentModel.js";
+import type { StartRunsOn } from "../../model/agentModel.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { SessionContext } from "../orchestrator/sessionContext.js";
 import type { AgentStart } from "../../model/paneCommands.js";
@@ -80,7 +80,7 @@ export class WorktreeResume {
 	async resumeSessionElsewhere(
 		request: ResumeElsewhere,
 		focus?: IntentFocus,
-		model?: StartModel,
+		runsOn?: StartRunsOn,
 		context?: SessionContext,
 		held?: AgentStart["held"],
 	): Promise<AskedAgent> {
@@ -115,7 +115,7 @@ export class WorktreeResume {
 					profileId: request.profileId,
 					resume: session.id,
 					...(focus === undefined ? {} : { focus }),
-					...(model === undefined ? {} : { model }),
+					...runsOn,
 				},
 				context,
 				undefined,
@@ -134,7 +134,7 @@ export class WorktreeResume {
 		here: () => Promise<WorkspaceId>,
 		profileId: AgentProfileId,
 		session: PastSession,
-		model: StartModel | undefined,
+		runsOn: StartRunsOn | undefined,
 		context: SessionContext | undefined,
 		held?: AgentStart["held"],
 	): Promise<AgentId> {
@@ -144,7 +144,7 @@ export class WorktreeResume {
 				? await this.resumeSessionElsewhere(
 						{ place, profileId, session: there },
 						"none",
-						model,
+						runsOn,
 						context,
 						held,
 					)
@@ -154,7 +154,7 @@ export class WorktreeResume {
 							profileId: profileId,
 							resume: session.id,
 							focus: "none",
-							...(model === undefined ? {} : { model }),
+							...runsOn,
 						},
 						context,
 						undefined,

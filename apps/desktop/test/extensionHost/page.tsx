@@ -6,7 +6,7 @@
  * `title`.
  */
 
-import type { ExtensionKey } from "../../src/model/page";
+import type { ExtensionKey } from "../../src/model/extensionKey";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { wearEditorTheme } from "../../src/editor/monaco/theme";

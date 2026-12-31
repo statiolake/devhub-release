@@ -63,7 +63,7 @@ export function memberConversations(
 	/** False: the request is over, or takes no such answer. */
 	const answerOpen = async (
 		agentId: AgentId,
-		request: RequestId,
+		requestId: RequestId,
 		answerOf: (open: PendingRequest) => RequestAnswer | undefined,
 	): Promise<boolean> => {
 		const its = await services.agents.conversations.find(agentId);
@@ -73,17 +73,17 @@ export function memberConversations(
 				"このエージェントには DevHub が読める会話がありません。",
 			);
 		const { transcript } = await its.snapshot();
-		const open = transcript.requests.find((one) => one.id === request);
+		const open = transcript.requests.find((one) => one.id === requestId);
 		const answer = open === undefined ? undefined : answerOf(open);
 		if (open === undefined || answer === undefined) return false;
-		await its.command({ kind: "answer", request: open.id, answer });
+		await its.command({ kind: "answer", requestId: open.id, answer });
 		return true;
 	};
 	return {
-		declineQuestion: (agentId, request, words) =>
-			answerOpen(agentId, request, (open) => declineQuestions(open, words)),
-		answerPermission: (agentId, request, answer) =>
-			answerOpen(agentId, request, () => answer),
+		declineQuestion: (agentId, requestId, words) =>
+			answerOpen(agentId, requestId, (open) => declineQuestions(open, words)),
+		answerPermission: (agentId, requestId, answer) =>
+			answerOpen(agentId, requestId, () => answer),
 		limitResumeWords: () => limitResumeSettingsOf(config()).message,
 		membersAre: (ids) => {
 			services.engine.membersAre(ids);
@@ -138,8 +138,11 @@ export function memberConversations(
 		},
 		lastWords: async (agentId, told) => {
 			const transcript = await transcriptOf(agentId);
-			if (transcript === undefined) return "gone";
-			return wordsAfterTold(transcript.entries, told) ?? "not_found";
+			if (transcript === undefined) return { kind: "gone" };
+			const turn = wordsAfterTold(transcript.entries, told);
+			return turn === undefined
+				? { kind: "not_found" }
+				: { kind: "turn", turn };
 		},
 		activity: async (agentId) => {
 			const its = await conversation(agentId);

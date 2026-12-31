@@ -202,8 +202,8 @@ describe("the strip's new-tab button", () => {
 
   it("a tab's close is the line the prefix's X runs, on the tab pressed", () => {
     expect(paneKeyWords("X")).toEqual(["close", "focused", "--scope", "tab"]);
-    const pane = aPaneId("r2");
-    expect(closeTabWords(pane)).toEqual(["close", pane, "--scope", "tab"]);
+    const paneId = aPaneId("r2");
+    expect(closeTabWords(paneId)).toEqual(["close", paneId, "--scope", "tab"]);
     expect(PANE_APP).toMatch(
       /onClose=\{\(index\) => \{\s*const tab = strip\[index\];\s*if \(tab === undefined\) return;\s*act\(closeTabWords\(tab\.focusedId\)\);\s*\}\}/u,
     );

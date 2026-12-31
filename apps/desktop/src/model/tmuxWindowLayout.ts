@@ -25,7 +25,7 @@ export type TmuxId = number;
 /** One node of a window's layout, where it is in the window in cells: a pane, or a row or column of nodes. */
 type TmuxLayoutNode = LayoutRect &
   (
-    | { readonly kind: "pane"; readonly pane: TmuxId }
+    | { readonly kind: "pane"; readonly paneId: TmuxId }
     | {
         readonly kind: SplitAxis;
         readonly children: readonly TmuxLayoutNode[];
@@ -80,7 +80,7 @@ function parseLayout(text: string): TmuxLayoutNode {
       };
     }
     expect(",");
-    return { kind: "pane", pane: number(), width, height, x, y };
+    return { kind: "pane", paneId: number(), width, height, x, y };
   };
   const root = node();
   if (i !== text.length) throw new Error(`trailing text in layout: ${text}`);
@@ -94,11 +94,11 @@ function parseLayout(text: string): TmuxLayoutNode {
  */
 export function readTmuxLayout(
   layout: string,
-  paneOf: (pane: TmuxId) => NewPane | undefined,
+  paneOf: (paneId: TmuxId) => NewPane | undefined,
 ): LayoutNode | undefined {
   const node = (of: TmuxLayoutNode): LayoutNode | undefined => {
     if (of.kind === "pane") {
-      const pane = paneOf(of.pane);
+      const pane = paneOf(of.paneId);
       return pane === undefined
         ? undefined
         : { kind: "pane", ...pane, coveredIds: [] };

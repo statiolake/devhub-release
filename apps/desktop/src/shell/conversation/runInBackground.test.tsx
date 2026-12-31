@@ -27,7 +27,7 @@ function building(): Transcript {
 
 const waitingOn = (transcript: Transcript): Transcript =>
   applyEvents(transcript, [
-    { kind: "foreground-tasks", tasks: [{ id: "b7", call: BUILD }] },
+    { kind: "foreground-tasks", tasks: [{ id: "b7", callId: BUILD }] },
   ]);
 
 /** What the CLI says once it moved the command: its call returned, its task runs. */
@@ -47,8 +47,7 @@ const moved = (transcript: Transcript): Transcript =>
         aRunningTask({
           id: "b7",
           title: "Build the app",
-          call: BUILD,
-          stoppable: true,
+          callId: BUILD,
         }),
       ],
     },

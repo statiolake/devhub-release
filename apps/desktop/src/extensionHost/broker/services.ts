@@ -4,7 +4,7 @@
  * state").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { settingsOfExtension } from "../../model/extensions/extensionSettings.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import type { CommandsBroker } from "./commands.js";
@@ -40,7 +40,7 @@ export interface ServicesBroker
   workspaceOf(caller: Caller): WorkspaceId | null;
   readonly authorize: Broker["authorize"];
   reach(
-    part: Pick<PlacedPart, "repository" | "workspace">,
+    part: Pick<PlacedPart, "repository" | "workspaceId">,
   ): readonly WorkspaceId[];
   paneLine(words: readonly string[]): Promise<PaneLineWire | null>;
   nameOf(repository: ExtensionKey): string | undefined;
@@ -65,12 +65,12 @@ export class BrokerServices {
       if (API_MEMBERS[member].byMain) this.#forward(member);
     broker.serve("workspace.terminal.run", async (caller, args) => {
       const member = "workspace.terminal.run";
-      const workspace = read.workspace(args[0]);
+      const workspaceId = read.workspace(args[0]);
       return broker.main(
         this.#asked(
           caller,
           member,
-          await terminalRunArgs(broker, caller, workspace, args),
+          await terminalRunArgs(broker, caller, workspaceId, args),
         ),
       );
     });
@@ -98,9 +98,13 @@ export class BrokerServices {
       );
     });
     broker.serve("ui.active", async (caller) => {
-      const workspace = broker.workspaceOf(caller);
-      if (workspace === null) return null;
-      return this.#mapped(caller.role, workspace, caller.extension.repository);
+      const workspaceId = broker.workspaceOf(caller);
+      if (workspaceId === null) return null;
+      return this.#mapped(
+        caller.role,
+        workspaceId,
+        caller.extension.repository,
+      );
     });
     broker.serve("links.handleFile", (caller) => {
       if (caller.role === "toolchain") {
@@ -158,17 +162,17 @@ export class BrokerServices {
 
   async #mapped(
     role: Caller["role"],
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
   ): Promise<JsonValue> {
-    const active = this.#active.get(workspace);
+    const active = this.#active.get(workspaceId);
     if (active === undefined || active === null) return null;
     // Its own settings, by name: another extension's are not its to read.
     const name = this.#broker.nameOf(repository);
     const settings =
       name === undefined ? {} : settingsOfExtension({ name }, active.settings);
-    const info = await this.#broker.workspace(workspace);
-    const [file, folder] = await this.#broker.files.outward(role, workspace, [
+    const info = await this.#broker.workspace(workspaceId);
+    const [file, folder] = await this.#broker.files.outward(role, workspaceId, [
       active.file,
       info.folder,
     ]);
@@ -183,19 +187,21 @@ export class BrokerServices {
 
   /** Answers whether a holder took the link. */
   async offerFile(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     file: string,
     line: number | undefined,
   ): Promise<boolean> {
     const holders = this.#broker.subscriptionsOf("links.handleFile", (s) =>
-      hears(s, workspace),
+      hears(s, workspaceId),
     );
     if (holders.length === 0) return false;
-    const info = await this.#broker.workspace(workspace);
+    const info = await this.#broker.workspace(workspaceId);
     for (const holder of holders) {
-      const [named] = await this.#broker.files.outward(holder.role, workspace, [
-        file,
-      ]);
+      const [named] = await this.#broker.files.outward(
+        holder.role,
+        workspaceId,
+        [file],
+      );
       if (named === null || named === undefined) continue;
       const taken = await this.#broker.ask(
         "links.handleFile",
@@ -209,10 +215,10 @@ export class BrokerServices {
     return false;
   }
 
-  pageAttached(workspace: WorkspaceId): void {
-    if (this.#opened.has(workspace)) return;
-    this.#opened.add(workspace);
-    void this.#broker.workspace(workspace).then(
+  pageAttached(workspaceId: WorkspaceId): void {
+    if (this.#opened.has(workspaceId)) return;
+    this.#opened.add(workspaceId);
+    void this.#broker.workspace(workspaceId).then(
       (info) => {
         this.#broker.publish("workspaces.onDidOpen", [{ ...info }], () => true);
       },
@@ -220,22 +226,25 @@ export class BrokerServices {
     );
   }
 
-  activeChanged(workspace: WorkspaceId, active: ActiveEditorWire | null): void {
-    this.#active.set(workspace, active);
-    void this.#tellActive(workspace);
+  activeChanged(
+    workspaceId: WorkspaceId,
+    active: ActiveEditorWire | null,
+  ): void {
+    this.#active.set(workspaceId, active);
+    void this.#tellActive(workspaceId);
   }
 
-  pageGone(workspace: WorkspaceId): void {
-    if (this.#active.get(workspace) === undefined) return;
-    this.#active.set(workspace, null);
-    void this.#tellActive(workspace);
+  pageGone(workspaceId: WorkspaceId): void {
+    if (this.#active.get(workspaceId) === undefined) return;
+    this.#active.set(workspaceId, null);
+    void this.#tellActive(workspaceId);
   }
 
-  async #tellActive(workspace: WorkspaceId): Promise<void> {
-    const active = this.#active.get(workspace);
+  async #tellActive(workspaceId: WorkspaceId): Promise<void> {
+    const active = this.#active.get(workspaceId);
     const subscribers = this.#broker.subscriptionsOf(
       "ui.onDidChangeActive",
-      (s) => hears(s, workspace),
+      (s) => hears(s, workspaceId),
     );
     const asked = new Map<string, Promise<JsonValue>>();
     for (const subscriber of subscribers) {
@@ -246,7 +255,7 @@ export class BrokerServices {
       if (mapped === undefined) {
         mapped = this.#mapped(
           subscriber.role,
-          workspace,
+          workspaceId,
           subscriber.repository,
         );
         asked.set(key, mapped);
@@ -259,12 +268,12 @@ export class BrokerServices {
         continue;
       }
       // Changed again meanwhile: that change tells it.
-      if (this.#active.get(workspace) !== active) return;
+      if (this.#active.get(workspaceId) !== active) return;
       const none = this.#toldNone.get(subscriber) ?? new Set();
       this.#toldNone.set(subscriber, none);
-      if (value !== null) none.delete(workspace);
-      else if (none.has(workspace)) continue;
-      else none.add(workspace);
+      if (value !== null) none.delete(workspaceId);
+      else if (none.has(workspaceId)) continue;
+      else none.add(workspaceId);
       this.#broker.publish(
         "ui.onDidChangeActive",
         [value],
@@ -277,17 +286,17 @@ export class BrokerServices {
     this.#broker.publish("ui.onDidChangeTheme", [], () => true);
   }
 
-  agentsChanged(workspace: WorkspaceId): void {
-    this.#broker.publish("agents.onDidChange", [workspace], (s) =>
-      this.#broker.reach(s).includes(workspace),
+  agentsChanged(workspaceId: WorkspaceId): void {
+    this.#broker.publish("agents.onDidChange", [workspaceId], (s) =>
+      this.#broker.reach(s).includes(workspaceId),
     );
   }
 
-  settingsChanged(workspace: WorkspaceId, settings: SettingsTree): void {
+  settingsChanged(workspaceId: WorkspaceId, settings: SettingsTree): void {
     this.#broker.publish(
       "workspace.settings.onDidChange",
       [settings],
-      ofWorkspace(workspace),
+      ofWorkspace(workspaceId),
     );
   }
 }

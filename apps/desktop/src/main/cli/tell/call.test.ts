@@ -44,9 +44,9 @@ const raising = (
 
 /** What the leader is told from now on. */
 function leaderTold({ service }: ReturnType<typeof setup>["ports"]) {
-	const told: { task: TaskId; text: string }[] = [];
-	service.lines.tellLeader = (task, text) => {
-		told.push({ task, text });
+	const told: { taskId: TaskId; text: string }[] = [];
+	service.lines.tellLeader = (taskId, text) => {
+		told.push({ taskId, text });
 	};
 	return told;
 }
@@ -75,8 +75,8 @@ describe("the session context: live first, its rules and its records", () => {
 			id === "fade0001-0000-4000-8000-000000000000"
 				? {
 						role: "handler",
-						task: a.id,
-						escalation: anEscalationId(1),
+						taskId: a.id,
+						escalationId: anEscalationId(1),
 						delivery: "fork-1",
 					}
 				: undefined;
@@ -102,7 +102,7 @@ describe("the session context: live first, its rules and its records", () => {
 		});
 		expect(new TellCall(ports, caller).sessionContext()).toMatchObject({
 			role: "worker",
-			task: b.id,
+			taskId: b.id,
 		});
 		ports.store.unbind(
 			b.id,
@@ -139,18 +139,18 @@ describe("the session context: live first, its rules and its records", () => {
 		open({ id: first, presentation: "tui" });
 		expect(who(first)).toBe("member");
 		observeAll(ports, [
-			agentAs({ id: first, name: "x", session: sessionId("s1") }),
+			agentAs({ id: first, name: "x", sessionId: sessionId("s1") }),
 		]);
 		// Not open any more, and nobody goes on with its session.
 		open();
 		expect(who(first)).toBe("member");
 		expect(who(next)).toBe("agent");
-		open({ id: next, session: sessionId("s1") });
+		open({ id: next, sessionId: sessionId("s1") });
 		expect(who(next)).toBe("member");
 		// The one its record names is open: the other is a copy of it.
 		open(
-			{ id: first, session: sessionId("s1") },
-			{ id: next, session: sessionId("s1") },
+			{ id: first, sessionId: sessionId("s1") },
+			{ id: next, sessionId: sessionId("s1") },
 		);
 		expect(who(next)).toBe("agent");
 		ports.store.close(a.id, { what: "完了" }, ports.clock.now());
@@ -247,7 +247,7 @@ describe("the session context: live first, its rules and its records", () => {
 		const { ports, a } = world();
 		expect(new TellCall(ports, HANDLER).sessionContext()).toMatchObject({
 			role: "handler",
-			task: a.id,
+			taskId: a.id,
 		});
 	});
 
@@ -382,8 +382,8 @@ describe("the session context: live first, its rules and its records", () => {
 			id === "fade0002-0000-4000-8000-000000000000"
 				? {
 						role: "handler",
-						task: a.id,
-						escalation: asked,
+						taskId: a.id,
+						escalationId: asked,
 						screening: [asked],
 						delivery: "fork-2",
 					}
@@ -609,7 +609,7 @@ describe("the session context: live first, its rules and its records", () => {
 			WORKER,
 		);
 		expect(edited.message).toContain("リーダーにも伝えました");
-		expect(told.at(-1)).toMatchObject({ task: a.id });
+		expect(told.at(-1)).toMatchObject({ taskId: a.id });
 		expect(told.at(-1)?.text).toMatch(
 			/メンバー aaaa1111-0000-4000-8000-000000000000 が task edit .*を実行しました/u,
 		);
@@ -639,7 +639,7 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(ports.store.task(a.id)).toBeDefined();
 		expect(told).toEqual([
 			{
-				task: a.id,
+				taskId: a.id,
 				text: expect.stringContaining(
 					`devhub --tell task drop ${String(a.number)} を求めています`,
 				),
@@ -690,7 +690,7 @@ describe("the session context: live first, its rules and its records", () => {
 		const context = ports.service.leaderTurns.forkContext;
 		ports.service.leaderTurns.forkContext = (id) => {
 			const its = context(id);
-			return its === undefined ? its : { ...its, escalation: asked };
+			return its === undefined ? its : { ...its, escalationId: asked };
 		};
 		await carriedOut(
 			ports,

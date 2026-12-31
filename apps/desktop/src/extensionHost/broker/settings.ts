@@ -2,7 +2,7 @@
  * An extension's settings as its parts are given them, and `settings.set`.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { isJsonObject, sameJson } from "../../model/jsonValue.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
@@ -86,12 +86,12 @@ export class BrokerSettings {
           throw refused(
             "a setting is set at a language or at a file, not both",
           );
-        const workspace = ports.workspaceOf(caller);
-        if (workspace === null)
+        const workspaceId = ports.workspaceOf(caller);
+        if (workspaceId === null)
           throw refused(
             "no Workspace's Editor has activated this part, so it has no file's buffer to set",
           );
-        await ports.setBufferSetting(caller, workspace, file, key, value);
+        await ports.setBufferSetting(caller, workspaceId, file, key, value);
         return null;
       }
       await ports
@@ -105,13 +105,13 @@ export class BrokerSettings {
     });
   }
 
-  workspaceTree(workspace: WorkspaceId, settings: SettingsTree): void {
-    const before = this.#trees.get(workspace);
-    this.#trees.set(workspace, settings);
+  workspaceTree(workspaceId: WorkspaceId, settings: SettingsTree): void {
+    const before = this.#trees.get(workspaceId);
+    this.#trees.set(workspaceId, settings);
     // Main tells a tree each time one is read; a part hears only a change, and
     // the first tree told changes nothing it was given.
     if (before !== undefined && !sameJson(before, settings))
-      this.#ports.treeChanged(workspace, settings);
+      this.#ports.treeChanged(workspaceId, settings);
     this.mayHaveChanged();
   }
 
@@ -132,30 +132,30 @@ export class BrokerSettings {
   async give(
     extension: BrokerExtension,
     role: PartRole,
-    workspace: WorkspaceId | null,
+    workspaceId: WorkspaceId | null,
   ): Promise<PartSettingsWire> {
-    const key = workspace ?? PERSON_TREE;
+    const key = workspaceId ?? PERSON_TREE;
     const held = this.#trees.get(key);
     const tree = await this.#ports
       .main()
-      .request("broker/settingsTree", { workspace }, PART_CALL_TIMEOUT_MS);
+      .request("broker/settingsTree", { workspaceId }, PART_CALL_TIMEOUT_MS);
     // One told meanwhile is newer than the answer.
     if (this.#trees.get(key) === held) this.#trees.set(key, tree);
-    return this.#now(extension, role, workspace);
+    return this.#now(extension, role, workspaceId);
   }
 
   #now(
     extension: BrokerExtension,
     role: PartRole,
-    workspace: WorkspaceId | null,
+    workspaceId: WorkspaceId | null,
   ): PartSettingsWire {
     const settings = extensionPartSettings(
       extension.manifest,
-      this.#trees.get(workspace ?? PERSON_TREE) ?? {},
+      this.#trees.get(workspaceId ?? PERSON_TREE) ?? {},
       this.#run,
     );
     this.#given.set(
-      placedPartKey({ repository: extension.repository, role, workspace }),
+      placedPartKey({ repository: extension.repository, role, workspaceId }),
       JSON.stringify(settings),
     );
     return settings;
@@ -170,7 +170,11 @@ export class BrokerSettings {
       const was = this.#given.get(placedPartKey(instance));
       const extension = this.#ports.extension(instance.repository);
       if (was === undefined || extension === undefined) continue;
-      const settings = this.#now(extension, instance.role, instance.workspace);
+      const settings = this.#now(
+        extension,
+        instance.role,
+        instance.workspaceId,
+      );
       if (JSON.stringify(settings) === was) continue;
       this.#ports.publish(
         "settings.onDidChange",

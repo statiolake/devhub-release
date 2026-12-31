@@ -187,19 +187,19 @@ export function answerOrchestratorCalls(
 			}
 			orchestrator.leaderTurns.dropFork(key, words);
 		},
-		moveOrchestratorTask: (task, place) => {
-			parts.services.orchestrator.tasks.moveTaskFromGraph(task, place);
+		moveOrchestratorTask: (taskId, place) => {
+			parts.services.orchestrator.tasks.moveTaskFromGraph(taskId, place);
 		},
-		orchestratorTaskWorktrees: (task) =>
-			parts.finishedWork.taskWorktreeRoots(task),
-		deleteOrchestratorTask: async (task, worktree) => {
-			await parts.finishedWork.deleteTask(task, worktree);
+		orchestratorTaskWorktrees: (taskId) =>
+			parts.finishedWork.taskWorktreeRoots(taskId),
+		deleteOrchestratorTask: async (taskId, worktree) => {
+			await parts.finishedWork.deleteTask(taskId, worktree);
 		},
-		setOrchestratorTaskPinned: (task, pinned) => {
-			parts.services.orchestrator.tasks.setPinned(task, pinned);
+		setOrchestratorTaskPinned: (taskId, pinned) => {
+			parts.services.orchestrator.tasks.setPinned(taskId, pinned);
 		},
-		runTaskCommand: async (task, repository, id) => {
-			await parts.extensionCommands.runTaskCommand(task, repository, id);
+		runTaskCommand: async (taskId, repository, id) => {
+			await parts.extensionCommands.runTaskCommand(taskId, repository, id);
 		},
 		restartOrchestrator: async (clean) => {
 			await parts.orchestratorHome.restart(clean);
@@ -216,12 +216,12 @@ export function answerOrchestratorCalls(
 		saveOrchestratorMemory: (text, digest) => {
 			parts.services.orchestrator.memory.editMemory(text, digest);
 		},
-		sendOrchestratorInstruction: (task, text, pictures) =>
+		sendOrchestratorInstruction: (taskId, text, pictures) =>
 			parts.drafts.carried(
-				(of) => of.kind === "instruction" && of.taskId === task,
+				(of) => of.kind === "instruction" && of.taskId === taskId,
 				() => {
 					parts.services.orchestrator.memberWords.instruct(
-						task,
+						taskId,
 						text,
 						pictures,
 					);

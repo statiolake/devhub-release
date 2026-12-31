@@ -324,14 +324,14 @@ export class BrowserAgents {
 			this.ports.existing(view.workspaceId)?.closeOwned(agentId);
 	}
 
-	prune(agents: ReadonlySet<AgentId>): void {
+	prune(agentIds: ReadonlySet<AgentId>): void {
 		for (const agentId of new Set([
 			...this.drivers.keys(),
 			...this.views.keys(),
 		]))
-			if (!agents.has(agentId)) this.gone(agentId);
+			if (!agentIds.has(agentId)) this.gone(agentId);
 		// What the person set on an Agent goes with it, whatever it used.
-		this.agentGrants.keepOnly(agents);
+		this.agentGrants.keepOnly(agentIds);
 	}
 
 	workspaceClosed(workspaceId: WorkspaceId): void {

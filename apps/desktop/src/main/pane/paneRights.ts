@@ -26,7 +26,7 @@ import {
 } from "../../model/terminalAccess.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
 import {
-	type PersonQuestion,
+	type Asker,
 	THE_PERSON,
 	notLet,
 	wordOf,
@@ -224,7 +224,7 @@ export class PaneRights {
 			return;
 		}
 		await this.consent(caller, first.workspace, {
-			pane: undefined,
+			paneId: undefined,
 			what: asked,
 			where: "エージェント",
 			rows: PERMISSION_ROWS.filter((row) => row.word !== "pane"),
@@ -278,7 +278,7 @@ export class PaneRights {
 		if (this.mayAct(caller, pane, act)) return false;
 		const who = ownerOf(caller.actor)!;
 		const answer = await this.consent(caller, workspace, {
-			pane: pane.id,
+			paneId: pane.id,
 			what,
 			// The pane by what its tab calls it, the id only on the CLI's line.
 			where: `${paneName(pane)} (${paneRuns(pane)}、${this.ownerWords(this.#ports.owners.owner(pane.page.id))}のもの)`,
@@ -321,7 +321,7 @@ export class PaneRights {
 		if (this.newTerminalGoes()) return false;
 		const { command, cwd } = terminal;
 		const answer = await this.consent(caller, workspace, {
-			pane: undefined,
+			paneId: undefined,
 			what: `コマンドを実行する: ${command.join(" ")}`,
 			where: `${where} (${cwd ?? "既定のフォルダ"})`,
 		});
@@ -358,7 +358,7 @@ export class PaneRights {
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
 		ask: {
-			readonly pane: PaneId | undefined;
+			readonly paneId: PaneId | undefined;
 			readonly what: string;
 			readonly where: string;
 			/** `PERMISSION_ROWS`; fewer where there is no pane to let. */
@@ -367,9 +367,11 @@ export class PaneRights {
 	): Promise<"once" | "pane"> {
 		const who = this.ownerText(ownerOf(caller.actor));
 		const answer = await this.#ports.questions.ask(caller, {
-			who,
+			who: { kind: "named", name: who },
 			workspaceId: workspace.id,
-			...(ask.pane === undefined ? {} : { about: [ask.pane] }),
+			...(ask.paneId === undefined
+				? {}
+				: { about: { kind: "panes", ids: [ask.paneId] } }),
 			what: ask.what,
 			title: `${who} の操作の確認`,
 			// The heading is one line, so what is asked leads; where, on the
@@ -379,15 +381,15 @@ export class PaneRights {
 		});
 		const word = wordOf(answer);
 		if (word === "once" || word === "pane") return word;
-		const act = `${ask.what}${ask.pane === undefined ? "" : ` (${ask.pane})`}`;
+		const act = `${ask.what}${ask.paneId === undefined ? "" : ` (${ask.paneId})`}`;
 		throw new Refusal(notLet(answer, act));
 	}
 
 	/** As a question's heading says. */
-	asker(caller: PaneCaller): PersonQuestion["who"] {
+	asker(caller: PaneCaller): Asker {
 		return caller.actor.kind === "person"
 			? THE_PERSON
-			: this.ownerText(ownerOf(caller.actor)!);
+			: { kind: "named", name: this.ownerText(ownerOf(caller.actor)!) };
 	}
 }
 

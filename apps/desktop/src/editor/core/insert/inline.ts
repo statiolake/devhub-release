@@ -11,24 +11,34 @@ import { onMac } from "../entryKeys";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { acceptedLog } from "./completion";
 
-/**
- * Where the primary cursor was when the ghost text was last asked for or
- * acted on: `null` none; `"accepted"` a part of it was just accepted, the
- * cursor moving with it.
- */
-export const inlineAt = defineState<Pos | "accepted" | null>({
+type InlineAt =
+  | { readonly kind: "none" }
+  /** Where the primary cursor was when it was last asked for or acted on. */
+  | { readonly kind: "at"; readonly pos: Pos }
+  /** A part of it was just accepted, the cursor moving with it. */
+  | { readonly kind: "accepted" };
+
+const NONE: InlineAt = { kind: "none" };
+
+/** The ghost text's place. */
+export const inlineAt = defineState<InlineAt>({
   id: "inline.at",
   scope: "buffer",
-  init: () => null,
+  init: () => NONE,
 });
 
 function primary(ctx: HookContext | InsertContext): Pos {
   return primaryOf(ctx.cursors).head;
 }
 
+const atPrimary = (ctx: HookContext | InsertContext): InlineAt => ({
+  kind: "at",
+  pos: primary(ctx),
+});
+
 function dismiss(ctx: HookContext | InsertContext): void {
   ctx.inline.dismiss();
-  ctx.set(inlineAt, null);
+  ctx.set(inlineAt, NONE);
 }
 
 /** Accepted, it is logged as what it typed; `false` when none is shown. */
@@ -37,7 +47,7 @@ export function acceptInline(ctx: InsertContext, part: InlinePart): boolean {
   const item = ctx.inline.accept(part);
   if (item === undefined) return false;
   ctx.logAs(acceptedLog(item));
-  ctx.set(inlineAt, part === "all" ? null : "accepted");
+  ctx.set(inlineAt, part === "all" ? NONE : { kind: "accepted" });
   return true;
 }
 
@@ -54,7 +64,7 @@ function cycle(ctx: InsertContext, by: 1 | -1): void {
   ctx.logAs([]);
   if (!serves(ctx, "inlineCompletion")) return;
   if (ctx.cursors.cursors.length > 1) return;
-  ctx.set(inlineAt, primary(ctx));
+  ctx.set(inlineAt, atPrimary(ctx));
   ctx.inline.cycle(by);
 }
 
@@ -95,22 +105,22 @@ export const inlineTyped = defineHook({
     if (event.typed !== undefined) {
       if (!ctx.features.provides("inlineCompletion")) return;
       if (ctx.cursors.cursors.length > 1) {
-        if (at !== null) ctx.inline.dismiss();
-        ctx.set(inlineAt, null);
+        if (at.kind !== "none") ctx.inline.dismiss();
+        ctx.set(inlineAt, NONE);
         return;
       }
-      ctx.set(inlineAt, primary(ctx));
+      ctx.set(inlineAt, atPrimary(ctx));
       ctx.inline.request();
       return;
     }
-    if (at === null) return;
+    if (at.kind === "none") return;
     // A part accepted: the rest is shown from where the cursor went.
-    if (at === "accepted") {
-      ctx.set(inlineAt, ctx.inline.shown() ? primary(ctx) : null);
+    if (at.kind === "accepted") {
+      ctx.set(inlineAt, ctx.inline.shown() ? atPrimary(ctx) : NONE);
       return;
     }
     // A move: what was shown, or asked for, is for another place.
-    if (ctx.cursors.cursors.length > 1 || !posEquals(at, primary(ctx))) {
+    if (ctx.cursors.cursors.length > 1 || !posEquals(at.pos, primary(ctx))) {
       dismiss(ctx);
     }
   },
@@ -121,7 +131,8 @@ export const inlineCloseOnLeaving = defineHook({
   on: "mode",
   run(ctx, event) {
     if (!leavesInsert(event)) return;
-    if (ctx.get(inlineAt) !== null || ctx.inline.shown()) ctx.inline.dismiss();
-    ctx.set(inlineAt, null);
+    if (ctx.get(inlineAt).kind !== "none" || ctx.inline.shown())
+      ctx.inline.dismiss();
+    ctx.set(inlineAt, NONE);
   },
 });

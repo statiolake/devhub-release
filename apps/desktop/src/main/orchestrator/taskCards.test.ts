@@ -231,7 +231,7 @@ describe("observed Project workflows", () => {
 		});
 		const release = (id: EscalationId) => {
 			const released = run.service.escalations.screen(id, {
-				by: aNumberedAgentId(1),
+				agentId: aNumberedAgentId(1),
 				reason: "成果物の公開",
 			});
 			run.routerDone();
@@ -1169,10 +1169,10 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		});
 		return { run };
 	};
-	const external = (task: TaskId, expectMs?: number) => ({
+	const external = (taskId: TaskId, expectMs?: number) => ({
 		conditions: [{ kind: "external" as const, what: "Bob の返事" }],
 		by: { kind: "party" as const, name: "upstream maintainer" },
-		before: [taskRef(task)],
+		before: [taskRef(taskId)],
 		...(expectMs === undefined
 			? {}
 			: { expect: { kind: "within" as const, ms: expectMs } }),

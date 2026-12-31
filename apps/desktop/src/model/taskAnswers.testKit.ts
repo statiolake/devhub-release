@@ -392,7 +392,7 @@ function dueWords(moment: TaskMoment): string {
   if (due === undefined) return "-";
   const on: Wait = due.on;
   if (due.overdue)
-    return `REPORT ${waitKey(causeOf(on, moment.now.leader) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
+    return `REPORT ${waitKey(causeOf(on, moment.now.leaderId) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
   if (isStep(on)) return stepWords(on);
   switch (on.kind) {
     case "retry":

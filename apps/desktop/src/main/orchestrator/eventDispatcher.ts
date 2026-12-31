@@ -120,15 +120,15 @@ export class EventDispatcher {
 
 	/** `event` sent now, or not at all: nothing here waits. */
 	dispatch(event: OrchestratorEvent): EventLogEntry {
-		const orchestrator = this.delivery.orchestrator();
-		if (orchestrator === undefined)
+		const orchestratorId = this.delivery.orchestrator();
+		if (orchestratorId === undefined)
 			this.delivery.log(
 				`[devhub] orchestrator event ${event.type} dropped: no orchestrator is assigned`,
 			);
 		const refused = this.#refused(event);
 		const entry = this.#entry(event, refused ?? { fate: "delivered" });
-		if (refused === undefined && orchestrator !== undefined)
-			this.#send(orchestrator, entry);
+		if (refused === undefined && orchestratorId !== undefined)
+			this.#send(orchestratorId, entry);
 		this.delivery.changed();
 		return entry;
 	}
@@ -161,9 +161,9 @@ export class EventDispatcher {
 	 * again on its next pass.
 	 */
 	turn(event: OrchestratorEvent): boolean {
-		const orchestrator = this.delivery.orchestrator();
-		if (orchestrator === undefined) return false;
-		this.#send(orchestrator, this.#entry(event, { fate: "delivered" }));
+		const orchestratorId = this.delivery.orchestrator();
+		if (orchestratorId === undefined) return false;
+		this.#send(orchestratorId, this.#entry(event, { fate: "delivered" }));
 		this.delivery.changed();
 		return true;
 	}

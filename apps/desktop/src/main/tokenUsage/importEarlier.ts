@@ -26,7 +26,7 @@ import type { OwnedSession, UsageStore } from "./usageStore.js";
 
 export type Billed = (
 	machine: MachineId,
-	session: SessionId,
+	sessionId: SessionId,
 	at: number,
 ) => boolean;
 
@@ -64,10 +64,10 @@ export async function importIndex(
 	for (const one of listIn(saved?.["owners"])) {
 		const [name, known] = listIn(one);
 		const [machine, cli, said] = String(name).split("\u0000");
-		const session = asSessionId(said);
+		const sessionId = asSessionId(said);
 		const owner = asRecord(known);
 		if (cli === undefined || !isTokenCli(cli)) continue;
-		if (!isMachineId(machine) || session === undefined) {
+		if (!isMachineId(machine) || sessionId === undefined) {
 			leaveOut(usageOf(said), "its owner's key is no session's");
 			continue;
 		}
@@ -75,7 +75,7 @@ export async function importIndex(
 		owners.push({
 			machine,
 			cli,
-			session,
+			session: sessionId,
 			owner: owner as unknown as SessionOwner,
 		});
 	}
@@ -85,10 +85,10 @@ export async function importIndex(
 		const file = asRecord(one);
 		const cli = text(file?.["cli"]);
 		const machine = file?.["machine"];
-		const session = asSessionId(file?.["session"]);
+		const sessionId = asSessionId(file?.["session"]);
 		if (file === undefined || cli === undefined || !isTokenCli(cli)) return [];
-		if (isMachineId(machine) && session !== undefined)
-			return [{ file, key: { machine, cli, session } }];
+		if (isMachineId(machine) && sessionId !== undefined)
+			return [{ file, key: { machine, cli, session: sessionId } }];
 		leaveOut(
 			usageOf(file["session"]),
 			"it is no session of a CLI on a machine",

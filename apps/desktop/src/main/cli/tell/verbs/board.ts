@@ -85,7 +85,8 @@ function subjectStatus(
 	const task = parseMarkedTaskNumber(typed);
 	if (task !== undefined) {
 		const found = ports.orchestrator.board.status({
-			task: call.task(task).id,
+			kind: "task",
+			taskId: call.task(task).id,
 		});
 		return {
 			message: subjectText(found!, undefined, now),
@@ -94,7 +95,7 @@ function subjectStatus(
 	}
 	const isItem = isWebUrl(typed) || parseIssueName(typed) !== undefined;
 	if (isItem) {
-		const found = ports.orchestrator.board.status({ item: ref });
+		const found = ports.orchestrator.board.status({ kind: "item", item: ref });
 		if (found === undefined) {
 			// Whether the item is off the Projects or the Projects were never read, with
 			// what GitHub polling says now.
@@ -113,7 +114,10 @@ function subjectStatus(
 		};
 	}
 	const agent = call.agent(ref);
-	const found = ports.orchestrator.board.status({ agentId: agent.id });
+	const found = ports.orchestrator.board.status({
+		kind: "agent",
+		agentId: agent.id,
+	});
 	if (found === undefined)
 		throw new Refusal(
 			`${nameAndId(agent.name, agent.id)} は Orchestrator の不変条件で読んでいません (リーダー自身は読まず、DevHub の起動前は何も読みません)。`,

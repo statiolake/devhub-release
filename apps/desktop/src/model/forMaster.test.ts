@@ -61,7 +61,7 @@ function shownOn(
       kind,
       ...(kind === "approval" ? { step: "publish" } : {}),
       ...(kind === "suppress_event"
-        ? { suppress: { event: "ci_failing" as const, subject: "" } }
+        ? { suppress: { event: "ci_failing" as const } }
         : {}),
     },
     10,
@@ -343,7 +343,7 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
     const released = releaseScreened(
       screening.file,
       screening.escalation.id,
-      "leader",
+      { kind: "leader" },
       "マスターにしか決められない",
       12,
     );
@@ -448,7 +448,7 @@ describe("stored with both on one task (before the rule of one)", () => {
 function liveOn(
   file: TasksFile,
   taskId: TaskId,
-  agent: AgentId,
+  agentId: AgentId,
   now = 20,
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const { file: next, raised } = raiseByDevhub(
@@ -458,11 +458,11 @@ function liveOn(
       condition: {
         subject: taskSubject(taskId),
         kind: "permission",
-        marks: { agentId: agent, request: requestId("r1") },
+        marks: { agentId, request: requestId("r1") },
       },
-      title: `権限の確認: ${agent}`,
+      title: `権限の確認: ${agentId}`,
       markdown: "待っている",
-      agentId: agent,
+      agentId,
     },
     taskId,
     now,

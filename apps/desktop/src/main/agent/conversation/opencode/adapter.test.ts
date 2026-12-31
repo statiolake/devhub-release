@@ -336,7 +336,9 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			["always", "allow"],
 			["reject", "deny"],
 		]);
-		expect(request?.entry).toBe(entryId("tool/chatcmpl-tool-8340a03a2549b7a4"));
+		expect(request?.entryId).toBe(
+			entryId("tool/chatcmpl-tool-8340a03a2549b7a4"),
+		);
 		expect(target.transcript.state).toEqual({
 			kind: "ready",
 			turn: "running",
@@ -344,7 +346,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 
 		const [answer] = target.encode({
 			kind: "answer",
-			request: request!.id,
+			requestId: request!.id,
 			answer: { kind: "choice", choiceId: "once", text: undefined },
 		});
 		expect(JSON.parse(answer!)).toEqual({

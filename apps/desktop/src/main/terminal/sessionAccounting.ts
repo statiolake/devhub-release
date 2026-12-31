@@ -32,12 +32,12 @@ export function sweepAccounting(
 	whole: boolean,
 ): SweepAccounting {
 	const ids = new Set<WorkspaceId>();
-	const agents = new Set<AgentId>(held);
+	const agentIds = new Set<AgentId>(held);
 	for (const workspace of workspaces) {
 		ids.add(workspace.id);
-		for (const agent of workspace.agents) agents.add(agent.id);
+		for (const agent of workspace.agents) agentIds.add(agent.id);
 	}
-	return { workspaces: ids, agents, whole };
+	return { workspaceIds: ids, agentIds, whole };
 }
 
 export function isAccounted(
@@ -50,9 +50,9 @@ export function isAccounted(
 			// (`pty/tmux/legacySessions.ts`).
 			return false;
 		case "workspace":
-			return accounted.workspaces.has(session.workspaceId);
+			return accounted.workspaceIds.has(session.workspaceId);
 		case "agent":
-			return accounted.agents.has(session.agentId);
+			return accounted.agentIds.has(session.agentId);
 		case "terminal":
 			// An older build's: a Workspace's terminals are its tree's.
 			return false;
@@ -61,11 +61,11 @@ export function isAccounted(
 			return true;
 		case "pty":
 			if (session.runs.kind !== "terminal")
-				return accounted.agents.has(session.runs.agentId);
+				return accounted.agentIds.has(session.runs.agentId);
 			// One that says no Workspace is not known to be done.
 			return (
 				session.workspaceId === undefined ||
-				accounted.workspaces.has(session.workspaceId)
+				accounted.workspaceIds.has(session.workspaceId)
 			);
 	}
 }

@@ -140,7 +140,7 @@ describe("a real claude session, as the page draws it", () => {
     );
     const touch = toolWhere(
       (tool) =>
-        tool.parent === agent.id &&
+        tool.parentId === agent.id &&
         JSON.stringify(tool.input).includes("touch note.txt"),
     );
     expect(subagent).toContainElement(entry(touch.id));
@@ -170,13 +170,13 @@ describe("a real claude session, as the page draws it", () => {
     ]);
     expect(buttons).toEqual([...others, first]);
     const about = toolWhere(
-      (tool) => tool.id === request.entry,
+      (tool) => tool.id === request.entryId,
       waiting.entries,
     );
-    expect(about.parent).not.toBeNull();
+    expect(about.parentId).not.toBeNull();
     expect(entry(about.id)).toContainElement(card);
     expect(
-      entry(about.parent!).querySelector("details.conversation-subagent"),
+      entry(about.parentId!).querySelector("details.conversation-subagent"),
     ).toContainElement(card);
     // The request arrived after the turn that started the subagent had ended.
     expect(waiting.state).toEqual({ kind: "ready", turn: "none" });

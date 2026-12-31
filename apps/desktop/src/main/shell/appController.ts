@@ -581,7 +581,7 @@ export class AppController {
 		projection: () => this.projection,
 		handOver: this.handOver,
 		arrivals: this.arrivals,
-		held: (session, focus) => this.askedAgents.held(session, focus),
+		held: (sessionId, focus) => this.askedAgents.held(sessionId, focus),
 	});
 
 	readonly secrets = new SecretsWiring({
@@ -681,15 +681,15 @@ export class AppController {
 		notices: this.notices,
 		homeOf: this.machineHomes.homeOf,
 		leaving: (agentId) => this.openSessions.leaving(agentId),
-		closing: (agent, session) => {
-			this.sessionMeta.closed(agent, session);
-			if (session !== undefined)
-				this.coordinator.model.setAgentSession(agent.id, session);
+		closing: (agent, sessionId) => {
+			this.sessionMeta.closed(agent, sessionId);
+			if (sessionId !== undefined)
+				this.coordinator.model.setAgentSession(agent.id, sessionId);
 			this.endedTaskAgents.closed(agent.id);
-			if (session !== undefined)
+			if (sessionId !== undefined)
 				this.kept.drafts.closing(agent.id, {
 					cli: agent.profile.kind,
-					session,
+					session: sessionId,
 				});
 		},
 		conversationGone: (gone) => {
@@ -766,8 +766,7 @@ export class AppController {
 		config: () => this.config,
 		model: () => this.coordinator.model,
 		session: (agentId) => this.services.agents.conversations.session(agentId),
-		sessionModel: (session) =>
-			this.sessionMeta.index.of({ cli: "claude", session })?.model,
+		sessionRunsOver: (session) => this.sessionMeta.index.of(session),
 		left: (profileId, kind) =>
 			this.profileUsability.profileLeft(profileId, kind),
 		searchPath: () => childEnvironment()["PATH"] ?? "",
@@ -861,7 +860,7 @@ export class AppController {
 		dispatch: (intent) => this.operations.dispatch(intent),
 		configuredProfile: (profileId) => this.agentProfiles.configured(profileId),
 		profileUsability: this.profileUsability,
-		modelOf: (agent) => this.sessionMeta.modelOf(agent),
+		runsOver: (agent) => this.sessionMeta.runsOver(agent),
 		hold: (agentId) => {
 			this.ownSessions.hold(agentId);
 		},
@@ -890,9 +889,6 @@ export class AppController {
 		services: this.services,
 		model: () => this.coordinator.model,
 		config: () => this.config,
-		apply: (intent) => {
-			this.operations.apply(intent);
-		},
 		questions: this.questions,
 		notices: this.notices,
 		acts: this.acts,
@@ -1334,9 +1330,7 @@ export class AppController {
 		repositories: () => this.repositoryStatus.last,
 		environment: childEnvironmentMade,
 		pace: this.pollCadence,
-		syncRoot: () => {
-			this.orchestratorHome.syncRoot();
-		},
+		orchestratorRoot: () => this.orchestratorHome.root(),
 	});
 
 	private readonly endedTaskAgents = new EndedTaskAgents({
@@ -1345,8 +1339,8 @@ export class AppController {
 		feed: this.orchestratorFeed,
 		folders: this.resumeFolders,
 		profiles: this.agentProfiles,
-		sessionKept: (folder, profileId, session) =>
-			this.pastSessions.kept(folder, profileId, session),
+		sessionKept: (folder, profileId, sessionId) =>
+			this.pastSessions.kept(folder, profileId, sessionId),
 		resumeTaskAgent: (agentId) => this.cliTell.resumeTaskAgent(agentId),
 		arrive: (intent) => {
 			this.keyboard.arrive(intent);
@@ -1443,7 +1437,7 @@ export class AppController {
 		this.askedAgents = new AskedAgents({
 			coordinator: this.coordinator,
 			dispatch: (intent, began) => this.operations.dispatch(intent, began),
-			holder: (session) => this.openSessions.holder(session),
+			holder: (sessionId) => this.openSessions.holder(sessionId),
 			tryAgain: (agentId) => this.failureAnswers.again(agentId),
 			waitsForTrust,
 			questions: this.questions,
@@ -1872,8 +1866,8 @@ export class AppController {
 		installSessionFolders(billing.claudeAccounts);
 		const agents = wireAgents({
 			claudeAccount: (agent) => billing.claudeAccount(agent),
-			claudeLaunchEnv: (agent, session) =>
-				billing.claudeLaunchEnv(agent, session),
+			claudeLaunchEnv: (agent, sessionId) =>
+				billing.claudeLaunchEnv(agent, sessionId),
 			carriedInto: (on) => this.recentlyClosed.carriedInto(on),
 			startsOnApi: (agent) => billing.startsOnApi(agent),
 			claudeBackend: (at) => billing.claudeBackend(at),
@@ -1912,8 +1906,8 @@ export class AppController {
 					? this.secrets.ssh.agentEnvironment(at.agentId)
 					: undefined,
 			recordedSession: (agentId) => this.openSessions.recorded(agentId),
-			earlierRuns: (agentId, session) =>
-				this.services.tasks.earlierRuns(agentId, session),
+			earlierRuns: (agentId, sessionId) =>
+				this.services.tasks.earlierRuns(agentId, sessionId),
 			setProfile: (agentId, profile) => {
 				this.operations.apply({
 					kind: "set_agent_profile",
@@ -1986,8 +1980,8 @@ export class AppController {
 				closeQuestions: this.closeQuestions,
 				agentProfiles: this.agentProfiles,
 				worktreeResume: this.worktreeResume,
-				held: (session, focus) => this.askedAgents.held(session, focus),
-				holder: (session) => this.openSessions.holder(session),
+				held: (sessionId, focus) => this.askedAgents.held(sessionId, focus),
+				holder: (sessionId) => this.openSessions.holder(sessionId),
 				linkedFiles: this.linkedFiles,
 				billing,
 				directTalk: orchestrator.directTalk,
@@ -2006,7 +2000,7 @@ export class AppController {
 					agent?.profile.kind !== "claude" ||
 					machine === undefined ||
 					!isThisMachine(machine) ||
-					billing.reported({ agentId, profile: agent.profile.id }, windows)
+					billing.reported({ agentId, profileId: agent.profile.id }, windows)
 				);
 			},
 		);
@@ -2016,9 +2010,9 @@ export class AppController {
 		engine.onUsed((agentId, requests) =>
 			this.tokenReports.heard(agentId, requests),
 		);
-		engine.onSession((agentId, session) => {
+		engine.onSession((agentId, sessionId) => {
 			const agent = this.coordinator.model.agent(agentId);
-			if (agent !== undefined) this.sessionMeta.sessionNamed(agent, session);
+			if (agent !== undefined) this.sessionMeta.sessionNamed(agent, sessionId);
 		});
 		const sweeper = wireSweeper({
 			userDataPath: this.userDataPath,
@@ -2525,7 +2519,7 @@ export class AppController {
 	/** An effect of the model's, at once, or at the end of the start for one that may start a program. */
 	private perform(effect: Effect): Promise<void> {
 		const { promise, resolve } = Promise.withResolvers<void>();
-		return startGate.hold({ effect: effect.kind }, () => {
+		return startGate.hold({ kind: "effect", effect: effect.kind }, () => {
 			resolve(this.carryOut(effect));
 		})
 			? promise
@@ -2674,8 +2668,8 @@ export class AppController {
 				this.secrets.credentials.refuse(asked),
 			declineBrowserAsk: (agentId, since, words) =>
 				this.browsers.agents.declineAsk(agentId, since, words),
-			declining: (agentId, request) => {
-				this.coordinator.model.declineAgentQuestion(agentId, request);
+			declining: (agentId, requestId) => {
+				this.coordinator.model.declineAgentQuestion(agentId, requestId);
 			},
 			...memberConversations({
 				services: this.services,

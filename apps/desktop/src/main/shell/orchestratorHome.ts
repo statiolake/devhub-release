@@ -34,7 +34,6 @@ import { ensureOrchestratorRoot } from "../orchestrator/root.js";
 import { runtimeById } from "../runtime/registry.js";
 import { Refusal } from "../../model/refusal.js";
 import { expandHome } from "../../model/homePath.js";
-import type { Operations } from "./operations.js";
 import type { LinkedFiles } from "./linkedFiles.js";
 import { RUNG_WORDS } from "../../model/row.js";
 
@@ -42,7 +41,6 @@ export interface OrchestratorHomePorts {
 	readonly services: LateServices;
 	readonly model: () => AppModel;
 	readonly config: () => Config;
-	readonly apply: Operations["apply"];
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Notices;
 	/** The menu's Restart Session and the row's close, asking nothing. */
@@ -74,7 +72,6 @@ export class OrchestratorHome {
 	 * the Orchestrator row's from the start, whatever `[orchestrator] root` says.
 	 */
 	#startingRoot: string | undefined;
-	#rootSyncing = false;
 	#rootCache: { readonly from: string; readonly path: string } | undefined;
 	/** The folder a clean restart starts the new orchestrator in. */
 	#restartRoot: string | undefined;
@@ -117,7 +114,7 @@ export class OrchestratorHome {
 	 * orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`), with
 	 * its symlinks resolved as a Workspace's root is.
 	 */
-	#rootPath(): string {
+	root(): string {
 		const from = this.#startingRoot ?? this.#settingsFolder();
 		if (this.#rootCache?.from !== from) {
 			let path = from;
@@ -129,23 +126,6 @@ export class OrchestratorHome {
 			this.#rootCache = { from, path };
 		}
 		return this.#rootCache.path;
-	}
-
-	/**
-	 * The model's orchestrator root follows the settings, and the folder one is
-	 * being started in.
-	 */
-	syncRoot(): void {
-		if (this.#rootSyncing) return;
-		if (this.#ports.model().orchestratorRoot === this.#rootPath()) return;
-		// After the projection that showed the difference, as `OrchestratorFeed.sync`.
-		this.#rootSyncing = true;
-		queueMicrotask(() => {
-			this.#rootSyncing = false;
-			const root = this.#rootPath();
-			if (this.#ports.model().orchestratorRoot === root) return;
-			this.#ports.apply({ kind: "orchestrator_root_resolved", root });
-		});
 	}
 
 	/**
@@ -187,7 +167,7 @@ export class OrchestratorHome {
 		});
 		this.#startingRoot = root;
 		this.#rootCache = undefined;
-		this.syncRoot();
+		this.#ports.syncOrchestrator();
 		try {
 			const workspaceId = await this.#open(root);
 			const agentId = await this.#ports.startAgent(

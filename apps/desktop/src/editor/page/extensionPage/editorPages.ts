@@ -4,7 +4,7 @@
  * ex command (`docs/extensions.md`, "One `defineEx` per extension").
  */
 
-import type { ExtensionKey } from "../../../model/page";
+import type { ExtensionKey } from "../../../model/extensionKey";
 import { lineWords } from "../../../model/commandLine";
 import { PART_START_MS } from "../../../ipc/extensionCommands";
 import { uncoded } from "../../../model/vimErrors";
@@ -40,7 +40,12 @@ export function extensionInfoText(info: ExtensionInfoWire): string {
     return part.instances.length === 0
       ? [cells("-", "未起動", "-", "")]
       : part.instances.map((one) =>
-          cells(one.place, one.state, one.workspace ?? "-", one.message ?? ""),
+          cells(
+            one.place,
+            one.state,
+            one.workspaceId ?? "-",
+            one.message ?? "",
+          ),
         );
   });
   const grants = info.grants.map(
@@ -100,7 +105,7 @@ export function extensionCommandEntries(
               if (info.page === null)
                 after.error(uncoded(`${info.name} にはページがありません`));
             },
-            { deadlineMs: DEADLINE_MS.long },
+            { deadline: { kind: "after", ms: DEADLINE_MS.long } },
           );
           return;
         }
@@ -109,7 +114,7 @@ export function extensionCommandEntries(
             surface.run(one.repository, words),
           ),
           () => undefined,
-          { deadlineMs: PART_START_MS },
+          { deadline: { kind: "after", ms: PART_START_MS } },
         );
       },
     }),

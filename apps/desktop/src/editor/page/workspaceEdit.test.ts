@@ -30,14 +30,14 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
   const load = (path: string): BufferId => {
     const added = addBuffer(session, machineFile(path));
     session = withBuffer(added.session, {
-      ...bufferOf(added.session, added.buffer),
+      ...bufferOf(added.session, added.bufferId),
       loaded: true,
     });
-    if (!buffers.has(added.buffer)) {
+    if (!buffers.has(added.bufferId)) {
       const text = files.get(path);
-      buffers.set(added.buffer, new StringBuffer(text ?? ""));
+      buffers.set(added.bufferId, new StringBuffer(text ?? ""));
     }
-    return added.buffer;
+    return added.bufferId;
   };
   for (const path of loaded) {
     const n = load(path);
@@ -142,11 +142,13 @@ describe("the edit applier", () => {
     ]);
     const failure = await p.applier.apply([
       {
+        kind: "edit",
         file: machine("/w/a.ts"),
         version: 1,
         edits: [edit(at(1, 5, 6), "x")],
       },
       {
+        kind: "edit",
         file: machine("/w/b.ts"),
         edits: [edit({ ...at(2, 1, 2) }, "x"), edit(at(1, 1, 2), "x")],
       },
@@ -176,13 +178,21 @@ describe("the edit applier", () => {
     };
     expect(
       await p.applier.apply([
-        { file: machine("/w/a.ts"), edits: [edit(whole, "ONE\nTWO\n")] },
+        {
+          kind: "edit",
+          file: machine("/w/a.ts"),
+          edits: [edit(whole, "ONE\nTWO\n")],
+        },
       ]),
     ).toBeUndefined();
     expect(p.textOf("/w/a.ts")).toBe("ONE\nTWO");
     expect(
       await p.applier.apply([
-        { file: machine("/w/a.ts"), edits: [edit(at(3, 1), "three\n")] },
+        {
+          kind: "edit",
+          file: machine("/w/a.ts"),
+          edits: [edit(at(3, 1), "three\n")],
+        },
       ]),
     ).toBeUndefined();
     expect(p.textOf("/w/a.ts")).toBe("ONE\nTWO\nthree");
@@ -194,11 +204,13 @@ describe("the edit applier", () => {
     expect(
       await p.applier.apply([
         {
+          kind: "edit",
           file: machine("/w/a.ts"),
           version: 1,
           edits: [edit(at(1, 1, 2), "x")],
         },
         {
+          kind: "edit",
           file: machine("/w/b.ts"),
           version: 4,
           edits: [edit(at(1, 1, 2), "y")],
@@ -218,7 +230,11 @@ describe("the edit applier", () => {
     p.typed("/w/b.ts", "zero\n");
     expect(
       await p.applier.apply([
-        { file: machine("/w/b.ts"), edits: [edit(at(2, 1, 4), "TWO")] },
+        {
+          kind: "edit",
+          file: machine("/w/b.ts"),
+          edits: [edit(at(2, 1, 4), "TWO")],
+        },
       ]),
     ).toMatch(/b\.ts .*保存/u);
     expect(p.textOf("/w/b.ts")).toBe("zero\none\ntwo");
@@ -228,11 +244,16 @@ describe("the edit applier", () => {
     const p = page({ "/w/a.ts": "one\ntwo", "/w/b.ts": "b" }, ["/w/a.ts"]);
     const applied = p.applier.apply([
       {
+        kind: "edit",
         file: machine("/w/a.ts"),
         version: 1,
         edits: [edit(at(2, 1, 4), "TWO")],
       },
-      { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 2), "B")] },
+      {
+        kind: "edit",
+        file: machine("/w/b.ts"),
+        edits: [edit(at(1, 1, 2), "B")],
+      },
     ]);
     p.typed("/w/a.ts", "zero\n");
     expect(await applied).toMatch(/a\.ts が変更されました/u);
@@ -243,13 +264,22 @@ describe("the edit applier", () => {
   it("goes on in the text its own earlier steps left, a file it moved included, but not in one typed in between", async () => {
     const steps: WorkspaceEdit = [
       {
+        kind: "edit",
         file: machine("/w/a.ts"),
         version: 2,
         edits: [edit(at(2, 1, 4), "ONE")],
       },
       { kind: "rename", from: machine("/w/a.ts"), to: machine("/w/b.ts") },
-      { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 5), "ZERO")] },
-      { file: machine("/w/b.ts"), edits: [edit(at(2, 1, 4), "1")] },
+      {
+        kind: "edit",
+        file: machine("/w/b.ts"),
+        edits: [edit(at(1, 1, 5), "ZERO")],
+      },
+      {
+        kind: "edit",
+        file: machine("/w/b.ts"),
+        edits: [edit(at(2, 1, 4), "1")],
+      },
     ];
     const p = page({ "/w/a.ts": "one" }, ["/w/a.ts"]);
     p.typed("/w/a.ts", "zero\n");
@@ -270,7 +300,7 @@ describe("the edit applier", () => {
   it("refuses overlapping edits, a range not in the text, a container file and a file that cannot be opened", async () => {
     const p = page({ "/w/a.ts": "abc", "/w/x.bin": "" }, ["/w/a.ts"]);
     const on = (edits: TextEdit[]): WorkspaceEdit => [
-      { file: machine("/w/a.ts"), edits },
+      { kind: "edit", file: machine("/w/a.ts"), edits },
     ];
     expect(
       await p.applier.apply(
@@ -282,7 +312,11 @@ describe("the edit applier", () => {
     );
     expect(
       await p.applier.apply([
-        { file: { on: "toolchain", path: "/usr/lib/x.ts" }, edits: [] },
+        {
+          kind: "edit",
+          file: { on: "toolchain", path: "/usr/lib/x.ts" },
+          edits: [],
+        },
       ]),
     ).toBe(
       "編集はコンテナ内の /usr/lib/x.ts を変更しますが、エディタはまだそれを編集できません",
@@ -290,7 +324,7 @@ describe("the edit applier", () => {
     expect(
       await p.applier.apply([
         ...on([edit(at(1, 1, 2), "z")]),
-        { file: machine("/w/x.bin"), edits: [] },
+        { kind: "edit", file: machine("/w/x.bin"), edits: [] },
       ]),
     ).toBe("編集のために /w/x.bin を開けません: not UTF-8");
     expect(p.textOf("/w/a.ts")).toBe("abc");
@@ -305,9 +339,17 @@ describe("the edit applier", () => {
     expect(
       await p.applier.apply([
         { kind: "create", file: machine("/w/n.ts") },
-        { file: machine("/w/n.ts"), edits: [edit(at(1, 1), "made")] },
+        {
+          kind: "edit",
+          file: machine("/w/n.ts"),
+          edits: [edit(at(1, 1), "made")],
+        },
         { kind: "rename", from: machine("/w/a.ts"), to: machine("/w/b.ts") },
-        { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 4), "new")] },
+        {
+          kind: "edit",
+          file: machine("/w/b.ts"),
+          edits: [edit(at(1, 1, 4), "new")],
+        },
         { kind: "delete", file: machine("/w/d"), recursive: true },
       ]),
     ).toBeUndefined();
@@ -394,6 +436,7 @@ describe("the edit applier", () => {
       },
     };
     const rename = (file: string, version?: number): WorkspaceEdit[number] => ({
+      kind: "edit",
       file: machine(file),
       ...(version === undefined ? {} : { version }),
       edits: [edit(at(1, 1, 2), "b")],
@@ -403,6 +446,7 @@ describe("the edit applier", () => {
       p.applier.applyHere(
         [
           {
+            kind: "edit",
             file: machine("/w/a.ts"),
             version: 1,
             edits: [edit(at(1, 3, 4), "b"), edit(at(1, 1, 2), "b")],

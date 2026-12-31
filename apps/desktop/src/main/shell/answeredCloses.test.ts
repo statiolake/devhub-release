@@ -17,6 +17,7 @@ import {
 } from "../../model/workspaces.testKit.js";
 import type { TellCaller } from "../cli/tell/caller.js";
 import {
+	type Closer,
 	answeredCloses,
 	openQuestionWords,
 	type CloseAnswers,
@@ -61,7 +62,7 @@ function answers(given: {
 			unsavedEditors: false,
 			...given.ends,
 		},
-		by: given.by ?? "devhub",
+		by: given.by ?? { kind: "devhub" },
 	};
 }
 
@@ -310,7 +311,8 @@ describe("closing a Workspace", () => {
 
 	it("is checked to be the asker's once every question is answered, and sends nothing on a no", async () => {
 		const asked: string[] = [];
-		const by = {
+		const by: Closer = {
+			kind: "asker",
 			caller: undefined,
 			permitted: () => {
 				asked.push("asked");
@@ -331,7 +333,8 @@ describe("closing a Workspace", () => {
 	it("refuses Scratch, the Orchestrator row's, one that is closing and the asker's own, and reads nothing first", async () => {
 		const { closes, model, workspace, sent, did } = world();
 		const permitted = () => Promise.resolve();
-		const own = (agent: string | undefined) => ({
+		const own = (agent: string | undefined): Closer => ({
+			kind: "asker",
 			caller: {
 				machine: "local",
 				agentId: agent,
@@ -346,11 +349,11 @@ describe("closing a Workspace", () => {
 		await expect(
 			closes.closeWorkspace(model.scratchWorkspaceId, answers({})),
 		).rejects.toThrow(/Scratch は今日のフォルダで、閉じられません/u);
-		model.setOrchestratorRoot(ROOT);
+		model.setOrchestrator({ root: ROOT });
 		await expect(
 			closes.closeWorkspace(workspace.id, answers({})),
 		).rejects.toThrow(/Orchestrator の行そのもので、閉じられません/u);
-		model.setOrchestratorRoot("/elsewhere");
+		model.setOrchestrator({ root: "/elsewhere" });
 		model.beginWorkspaceClose(workspace.id);
 		await expect(
 			closes.closeWorkspace(workspace.id, answers({})),

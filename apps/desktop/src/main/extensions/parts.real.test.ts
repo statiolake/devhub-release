@@ -7,7 +7,7 @@
  * (here the same program's core in this process), and is in its log.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { EventPort } from "../../ipc/eventPort.js";
 import { git } from "../../model/git.testKit.js";
 import { anExtension } from "../../model/ids.testKit.js";
@@ -438,7 +438,7 @@ describe.each([
 		const info = await page.peer("ui").request("ext/info", { name: "sample" });
 		const machineInfo = info.parts.find((part) => part.role === "machine");
 		expect(machineInfo?.instances).toEqual([
-			{ workspace: REAL_WORKSPACE, place: machinePlace, state: "running" },
+			{ workspaceId: REAL_WORKSPACE, place: machinePlace, state: "running" },
 		]);
 
 		// The log: every call, no secret, no text body.

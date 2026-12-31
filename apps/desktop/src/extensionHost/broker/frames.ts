@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { PlacedPart } from "../../ipc/extensionBroker.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
@@ -9,12 +9,12 @@ import type { MemberServices } from "./subscriptions.js";
 import { placedPartKey, placedPartOf } from "./placedPart.js";
 
 export interface FramesBroker extends Pick<MemberServices, "serve" | "ask"> {
-  suspended(workspace: WorkspaceId): boolean;
+  suspended(workspaceId: WorkspaceId): boolean;
 }
 
-interface Served extends Omit<PlacedPart, "workspace"> {
+interface Served extends Omit<PlacedPart, "workspaceId"> {
   readonly name: string;
-  readonly workspace: WorkspaceId;
+  readonly workspaceId: WorkspaceId;
   readonly directory: string;
   /** The part's subscription of its latest `frames.serve`. */
   subscription: string | undefined;
@@ -38,7 +38,7 @@ export class BrokerFrames {
     subscription: string | undefined,
   ): JsonValue {
     const directory = args[0];
-    if (caller.workspace === null) {
+    if (caller.workspaceId === null) {
       throw refused(
         `frames.serve is a machine or toolchain part's: a ui part has no files (a frame of its own is { page } in the extension's page/ directory)`,
       );
@@ -58,7 +58,7 @@ export class BrokerFrames {
     }
     this.#served.set(id, {
       ...part,
-      workspace: caller.workspace,
+      workspaceId: caller.workspaceId,
       name: caller.extension.manifest.name,
       directory,
       subscription,
@@ -68,7 +68,7 @@ export class BrokerFrames {
 
   async read(
     repository: ExtensionKey,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     id: string,
     path: string,
   ): Promise<string> {
@@ -76,13 +76,13 @@ export class BrokerFrames {
     if (
       served === undefined ||
       served.repository !== repository ||
-      served.workspace !== workspace
+      served.workspaceId !== workspaceId
     ) {
       throw refused(
         `${id} is not a directory served to this Workspace's pages of ${repository}`,
       );
     }
-    if (this.#broker.suspended(workspace)) {
+    if (this.#broker.suspended(workspaceId)) {
       throw refused(
         `${partOf(served.role, served.name)} that serves this frame is stopped while its Workspace is inactive`,
       );

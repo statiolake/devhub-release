@@ -2,7 +2,7 @@
 
 import { aTaskId } from "../model/ids.testKit.js";
 import { draftIn, type DraftFor } from "../model/draft.js";
-import { anAgentId } from "../model/ids.testKit";
+import { aNumberedAgentId } from "../model/ids.testKit";
 import {
   act,
   cleanup,
@@ -216,8 +216,8 @@ describe("words not sent", () => {
   });
 
   it("are not those DevHub has as that very draft, whatever their field shows", () => {
-    const [mine, others] = ["A1", "A2"].map((agentId) =>
-      draftIn(anAgentId(agentId)),
+    const [mine, others] = [1, 2].map((number) =>
+      draftIn(aNumberedAgentId(number)),
     ) as [DraftFor, DraftFor];
     document.body.innerHTML = "<textarea data-draft></textarea>";
     document.querySelector("textarea")!.value = "途中";

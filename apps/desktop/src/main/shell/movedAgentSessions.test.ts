@@ -105,7 +105,7 @@ function moved() {
 	]);
 	expect(
 		billing.claudeLaunchEnv(
-			{ agentId: AGENT, profile: anAgentProfileId("a") },
+			{ agentId: AGENT, profileId: anAgentProfileId("a") },
 			SESSION,
 		),
 	).toEqual({
@@ -180,7 +180,7 @@ describe("the session of an Agent moved to another account and closed", () => {
 		const reopened = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 		expect(
 			billing.claudeLaunchEnv(
-				{ agentId: reopened, profile: anAgentProfileId("a") },
+				{ agentId: reopened, profileId: anAgentProfileId("a") },
 				SESSION,
 			),
 		).toEqual({

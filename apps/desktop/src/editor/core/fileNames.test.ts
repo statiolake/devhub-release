@@ -1,3 +1,4 @@
+import { ok, refused } from "../../model/result";
 import { coded } from "../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,87 +25,84 @@ const env: NameEnv = {
 /** The path of the machine's file `arg` names, or the error. */
 const path = (arg: string, e: NameEnv = env) => {
   const file = resolveFileName(arg, e);
-  if ("error" in file) return file;
-  expect(file.on).toBe("machine");
-  return { text: file.path };
+  if (file.kind === "refused") return file;
+  expect(file.value.on).toBe("machine");
+  return ok(file.value.path);
 };
 
 /** What a typed name completes, which must be something. */
 function found(target: ReturnType<typeof completionTarget>): CompletionTarget {
-  if (target === undefined || "error" in target)
-    throw new Error(target?.error.words ?? "nothing is completed");
-  return target;
+  if (target.kind === "refused") throw new Error(target.refusal.words);
+  return target.value;
 }
 
 describe("file names", () => {
   it("are relative to the Workspace's folder", () => {
-    expect(path("README.md")).toEqual({ text: "/ws/README.md" });
-    expect(path("./src/../b.ts")).toEqual({ text: "/ws/b.ts" });
-    expect(path("../other/c.ts")).toEqual({ text: "/other/c.ts" });
-    expect(path("src/a.ts")).toEqual({ text: "/ws/src/a.ts" });
-    expect(path("")).toEqual({ error: coded("E32", "ファイル名がありません") });
+    expect(path("README.md")).toEqual(ok("/ws/README.md"));
+    expect(path("./src/../b.ts")).toEqual(ok("/ws/b.ts"));
+    expect(path("../other/c.ts")).toEqual(ok("/other/c.ts"));
+    expect(path("src/a.ts")).toEqual(ok("/ws/src/a.ts"));
+    expect(path("")).toEqual(refused(coded("E32", "ファイル名がありません")));
   });
 
   it("/ is absolute and ~ the machine's home", () => {
-    expect(path("/etc/hosts")).toEqual({ text: "/etc/hosts" });
-    expect(path("~/.zshrc")).toEqual({ text: "/Users/me/.zshrc" });
-    expect(path("~")).toEqual({ text: "/Users/me" });
-    expect(path("~x/y")).toEqual({ text: "/ws/~x/y" });
-    expect(path("a~b")).toEqual({ text: "/ws/a~b" });
+    expect(path("/etc/hosts")).toEqual(ok("/etc/hosts"));
+    expect(path("~/.zshrc")).toEqual(ok("/Users/me/.zshrc"));
+    expect(path("~")).toEqual(ok("/Users/me"));
+    expect(path("~x/y")).toEqual(ok("/ws/~x/y"));
+    expect(path("a~b")).toEqual(ok("/ws/a~b"));
     expect(path("~/x", { root: "/ws" })).toMatchObject({
-      error: { code: "E474" },
+      refusal: { code: "E474" },
     });
   });
 
   it("% is the current file, with :p :h :t :r :e", () => {
-    expect(path("%")).toEqual({ text: "/ws/src/vim/main.ts" });
-    expect(path("%:p")).toEqual({ text: "/ws/src/vim/main.ts" });
-    expect(path("%:h/keys.ts")).toEqual({ text: "/ws/src/vim/keys.ts" });
-    expect(path("%:h:h")).toEqual({ text: "/ws/src" });
-    expect(path("%:r.test.ts")).toEqual({ text: "/ws/src/vim/main.test.ts" });
-    expect(path("%:t")).toEqual({ text: "/ws/main.ts" });
-    expect(path("x.%:e")).toEqual({ text: "/ws/x.ts" });
-    expect(expandFileName("%:p", env)).toEqual({ text: "/ws/src/vim/main.ts" });
-    expect(expandFileName("%:.", env)).toEqual({ text: "src/vim/main.ts" });
-    expect(expandFileName("%:p:~", env)).toEqual({
-      text: "/ws/src/vim/main.ts",
-    });
-    expect(expandFileName("%:p:~", { ...env, home: "/ws/src" })).toEqual({
-      text: "~/vim/main.ts",
-    });
-    expect(expandFileName("%:h", { ...env, current: "/ws/a.ts" })).toEqual({
-      text: ".",
-    });
+    expect(path("%")).toEqual(ok("/ws/src/vim/main.ts"));
+    expect(path("%:p")).toEqual(ok("/ws/src/vim/main.ts"));
+    expect(path("%:h/keys.ts")).toEqual(ok("/ws/src/vim/keys.ts"));
+    expect(path("%:h:h")).toEqual(ok("/ws/src"));
+    expect(path("%:r.test.ts")).toEqual(ok("/ws/src/vim/main.test.ts"));
+    expect(path("%:t")).toEqual(ok("/ws/main.ts"));
+    expect(path("x.%:e")).toEqual(ok("/ws/x.ts"));
+    expect(expandFileName("%:p", env)).toEqual(ok("/ws/src/vim/main.ts"));
+    expect(expandFileName("%:.", env)).toEqual(ok("src/vim/main.ts"));
+    expect(expandFileName("%:p:~", env)).toEqual(ok("/ws/src/vim/main.ts"));
+    expect(expandFileName("%:p:~", { ...env, home: "/ws/src" })).toEqual(
+      ok("~/vim/main.ts"),
+    );
+    expect(expandFileName("%:h", { ...env, current: "/ws/a.ts" })).toEqual(
+      ok("."),
+    );
   });
 
   it("# is the alternate file, #N buffer N", () => {
-    expect(path("#")).toEqual({ text: "/ws/README.md" });
-    expect(path("#3:r.bak")).toEqual({ text: "/ws/three.bak" });
+    expect(path("#")).toEqual(ok("/ws/README.md"));
+    expect(path("#3:r.bak")).toEqual(ok("/ws/three.bak"));
     expect(path("#9")).toMatchObject({
-      error: { code: "E194" },
+      refusal: { code: "E194" },
     });
     expect(path("#", { root: "/ws" })).toMatchObject({
-      error: { code: "E194" },
+      refusal: { code: "E194" },
     });
   });
 
   it("no current file is E499", () => {
     expect(path("%:h/x", { root: "/ws" })).toMatchObject({
-      error: { code: "E499" },
+      refusal: { code: "E499" },
     });
   });
 
   it("\\% \\# and \\<blank> are themselves", () => {
-    expect(path("100\\%.txt")).toEqual({ text: "/ws/100%.txt" });
-    expect(path("a\\#b")).toEqual({ text: "/ws/a#b" });
-    expect(path("my\\ notes.md")).toEqual({ text: "/ws/my notes.md" });
-    expect(path("my notes.md")).toEqual({ text: "/ws/my notes.md" });
-    expect(path("a*b")).toEqual({ text: "/ws/a*b" });
+    expect(path("100\\%.txt")).toEqual(ok("/ws/100%.txt"));
+    expect(path("a\\#b")).toEqual(ok("/ws/a#b"));
+    expect(path("my\\ notes.md")).toEqual(ok("/ws/my notes.md"));
+    expect(path("my notes.md")).toEqual(ok("/ws/my notes.md"));
+    expect(path("a*b")).toEqual(ok("/ws/a*b"));
   });
 
   it("a name completed is the file it was made of, whatever is in it", () => {
     for (const name of ["a b", "100%", "#1", "a\\b", "a\\ b", "a\tb"])
-      expect(path(escapeName(name))).toEqual({ text: `/ws/${name}` });
+      expect(path(escapeName(name))).toEqual(ok(`/ws/${name}`));
   });
 
   it("names typed one after another are parted by the blanks not escaped", () => {
@@ -186,16 +184,20 @@ describe("completing the typed directory", () => {
 
   it("lists the typed directory and matches the typed name", () => {
     const target = completionTarget("src/ma", env);
-    expect(target).toEqual({
-      directory: "/ws/src",
-      typedDirectory: "src/",
-      prefix: "ma",
-    });
+    expect(target).toEqual(
+      ok({
+        directory: "/ws/src",
+        typedDirectory: "src/",
+        prefix: "ma",
+      }),
+    );
     expect(completeNames(found(target), entries)).toEqual(["src/main.ts"]);
     expect(completionTarget("~/", env)).toMatchObject({
-      directory: "/Users/me",
+      value: { directory: "/Users/me" },
     });
-    expect(completionTarget("", env)).toMatchObject({ directory: "/ws" });
+    expect(completionTarget("", env)).toMatchObject({
+      value: { directory: "/ws" },
+    });
   });
 
   it("puts / after directories, hides dotfiles unless asked, escapes blanks", () => {

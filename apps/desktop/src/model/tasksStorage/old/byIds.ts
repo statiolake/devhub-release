@@ -5,6 +5,7 @@
 
 import { type GateId, mintId, type TaskId } from "../../ids.js";
 import { isNumbered } from "../../orchestrationNumbers.js";
+import { jsonIn } from "../../jsonValue.js";
 import { isRecord } from "../../record.js";
 import type { Stored } from "./values.js";
 
@@ -47,6 +48,17 @@ export const within =
   (turn: (one: Stored) => Stored) =>
   (value: unknown): unknown =>
     isRecord(value) ? turn(value) : value;
+
+/** The archive's lines turned by `turn`. One that does not read stays as it was written. */
+export function eachLine(text: string, turn: (one: Stored) => Stored): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const one = line.trim() === "" ? undefined : jsonIn(line);
+      return isRecord(one) ? JSON.stringify(turn(one)) : line;
+    })
+    .join("\n");
+}
 
 const allOf =
   (turn: (value: unknown) => unknown) =>

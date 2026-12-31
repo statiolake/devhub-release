@@ -89,7 +89,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 	it("agent new --task says what the agent is for, as it is made: its task (the sim's F5: members started together had none)", async () => {
 		const { ports, service, task } = liveWorld();
 		await carriedOut(ports, service, newOnTask(task), coordinator);
-		expect(ports.contexts).toEqual([{ role: "worker", task: task.id }]);
+		expect(ports.contexts).toEqual([{ role: "worker", taskId: task.id }]);
 	});
 
 	it("closes again the agent whose task was closed, or got its member, while it started", async () => {

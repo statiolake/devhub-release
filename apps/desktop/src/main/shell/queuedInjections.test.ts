@@ -98,7 +98,7 @@ function start(
 		accounted,
 		model: () => model,
 		notices: noticesInto(said),
-		agentCalled: (agent) => (agent === GUI ? "Reviewer" : "Shell"),
+		agentCalled: (agentId) => (agentId === GUI ? "Reviewer" : "Shell"),
 	});
 	const onDisk = AgentRecords.load(heldPath, HELD_RECORDS, accounted).records;
 	return { said, onDisk, gone: !existsSync(path) };

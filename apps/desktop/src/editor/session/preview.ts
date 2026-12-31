@@ -30,10 +30,10 @@ export function previewOf(
 
 export function previewWindow(
   session: Session,
-  window: PageId,
+  windowId: PageId,
 ): PageId | undefined {
   for (const entry of session.buffers.values()) {
-    if (entry.kind !== "preview" || entry.previewOf !== window) continue;
+    if (entry.kind !== "preview" || entry.previewOf !== windowId) continue;
     const shown = windowShowing(session, entry.number);
     if (shown !== undefined) return shown;
   }
@@ -44,7 +44,7 @@ export function togglePreview(session: Session): SessionStep {
   const win = currentWindowIfAny(session);
   if (win === undefined) return ok(session);
   const shown =
-    bufferOf(session, win.buffer).kind === "preview"
+    bufferOf(session, win.bufferId).kind === "preview"
       ? win.id
       : previewWindow(session, win.id);
   if (shown !== undefined)
@@ -54,22 +54,22 @@ export function togglePreview(session: Session): SessionStep {
     (entry) => entry.kind === "preview" && !isShown(session, entry.number),
   );
   let s = session;
-  let buffer: BufferId;
+  let bufferId: BufferId;
   if (spare === undefined) {
     const added = addEntry(s, {
       kind: "preview",
       previewOf: win.id,
     });
     s = added.session;
-    buffer = added.buffer;
+    bufferId = added.bufferId;
   } else {
     s = withBuffer(s, { ...spare, previewOf: win.id });
-    buffer = spare.number;
+    bufferId = spare.number;
   }
   return splitWindow(s, {
     side: "right",
-    window: win.id,
-    buffer,
+    windowId: win.id,
+    on: { kind: "buffer", bufferId },
     focus: false,
     bound: true,
   });

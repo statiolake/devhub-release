@@ -384,7 +384,7 @@ export class AgentHosts {
 		plain: AgentSessionCommand,
 	): Promise<ClaudeOn> {
 		if (!billedByDevhub(profile.kind)) return {};
-		const agent = { ...at, profile: profile.id };
+		const agent = { ...at, profileId: profile.id };
 		this.#options.startsOnApi?.(agent);
 		return {
 			env: accountsHere(profile.kind, at.machine)
@@ -401,7 +401,7 @@ export class AgentHosts {
 		const start = {
 			profile,
 			account: accountsHere(profile.kind, at.machine)
-				? this.#options.claudeAccount?.({ ...at, profile: profile.id })
+				? this.#options.claudeAccount?.({ ...at, profileId: profile.id })
 				: undefined,
 		};
 		this.#composedAs.set(at.agentId, start);
@@ -464,17 +464,17 @@ export class AgentHosts {
 	async forked(
 		at: AgentPlace,
 		profile: AgentProfile,
-		session: SessionId,
+		sessionId: SessionId,
 		args: NonNullable<HostedStart["args"]>,
 	): Promise<ComposedFork> {
 		let beside: BesideAgent | undefined;
 		const cli = await this.#composed(at, profile, {
-			session: forkArgs(session),
+			session: forkArgs(sessionId),
 			slot: undefined,
 			args,
 			on: async () => {
 				beside = billedByDevhub(profile.kind)
-					? await this.#options.claudeBeside?.({ ...at, profile: profile.id })
+					? await this.#options.claudeBeside?.({ ...at, profileId: profile.id })
 					: undefined;
 				return beside ?? {};
 			},
@@ -495,7 +495,7 @@ export class AgentHosts {
 		const runtime = () => this.#options.machineRuntime(machine);
 		const started = await profileProcess(profile, runtime);
 		const account = accountsHere(profile.kind, machine)
-			? this.#options.claudeAccountEnv?.({ agentId, profile: profile.id })
+			? this.#options.claudeAccountEnv?.({ agentId, profileId: profile.id })
 			: undefined;
 		return {
 			...started,

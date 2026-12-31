@@ -54,7 +54,7 @@ const said = (
 ): TranscriptEntry =>
   aUserEntry({
     id: entryId(id),
-    parent: parent === null ? null : entryId(parent),
+    parentId: parent === null ? null : entryId(parent),
     origin,
     text: "go",
     rewindable: true,
@@ -103,7 +103,7 @@ const held = (more: Partial<PendingMessage>): readonly PendingMessage[] => [
 ];
 const WAITS = held({});
 const OPEN = held({
-  state: { kind: "open", by: "window", from: { kind: "waiting" } },
+  state: { kind: "open", by: { kind: "window" }, from: { kind: "waiting" } },
 });
 const GOES = held({
   state: { kind: "going", writing: false, from: { kind: "waiting" } },

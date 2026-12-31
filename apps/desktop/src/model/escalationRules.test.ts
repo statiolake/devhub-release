@@ -105,7 +105,7 @@ function released(file: TasksFile): TasksFile {
   return releaseScreened(
     file,
     idIn(file, 1),
-    "leader",
+    { kind: "leader" },
     "マスターにしか決められない",
     20,
   ).file;
@@ -461,7 +461,7 @@ describe("what raising a withdrawn one anew takes (reattachWords)", () => {
       fileWith(1),
       leaderAsk(aTaskId(1), {
         kind: "suppress_event",
-        suppress: { event: "no_progress", subject: PULL },
+        suppress: { event: "no_progress", pull: PULL },
         agentId: anAgentId("w"),
         raisedBy: anAgentId("lead"),
         screening: {},

@@ -224,7 +224,8 @@ export function ConversationPane({
     const bridge = shellBridge().conversation;
     return {
       list: (scope) => bridge.listSessions(agentId, scope),
-      preview: (session, cwd) => bridge.previewSession(agentId, session, cwd),
+      preview: (sessionId, cwd) =>
+        bridge.previewSession(agentId, sessionId, cwd),
     };
   }, [agentId]);
   // The same element while none of its props changed, so React does not
@@ -442,14 +443,14 @@ export function ConversationPane({
           cli={cli}
           source={sessions}
           current={transcript.session.sessionId}
-          onChoose={(session) => {
+          onChoose={(sessionId) => {
             void shellBridge()
-              .conversation.resumeSession(agentId, session)
+              .conversation.resumeSession(agentId, sessionId)
               .then(({ words, pictures }) => {
                 setResuming(false);
                 if (!saysNothing(words, pictures))
                   setCameBack({
-                    id: `resumed ${session}`,
+                    id: `resumed ${sessionId}`,
                     text: words,
                     images: [],
                     pictures,

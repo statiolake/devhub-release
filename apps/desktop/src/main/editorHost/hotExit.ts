@@ -338,13 +338,20 @@ function parseBackup(raw: string): {
 	const [checked] = hotExitBuffers([
 		{
 			...h,
-			file: fileOfStored(h),
+			file: fileKept(h),
 			...(h.version === 4 ? {} : { encoding: "utf-8" }),
 			text,
 		},
 	]);
 	const { text: _text, ...record } = checked;
 	return { key: h.key, record, text };
+}
+
+/** Throws where what it says is no file. */
+function fileKept(stored: Parameters<typeof fileOfStored>[0]) {
+	const named = fileOfStored(stored);
+	if (named.kind === "refused") throw new Error(named.refusal);
+	return named.value;
 }
 
 interface FirstFormat {
@@ -374,7 +381,7 @@ function parseFirstFormat(raw: string): FirstFormat {
 		buffers: hotExitBuffers(
 			v.buffers.map((one: unknown) =>
 				isRecord(one)
-					? { ...one, file: fileOfStored(one), encoding: "utf-8" }
+					? { ...one, file: fileKept(one), encoding: "utf-8" }
 					: one,
 			),
 		),

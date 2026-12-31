@@ -606,7 +606,7 @@ the buffer's text joined, once per version.
   Neovim's `.` goes to the first line given), and the last character typed. A
   deleted line takes its marks with it. Uppercase marks are file marks across
   buffers, as in Vim: a motion may answer a position in another buffer
-  (`MotionResult.buffer`), and the executor records the jump and has the
+  (`MotionResult.bufferId`), and the executor records the jump and has the
   window show that buffer through the session (`jumpToBuffer`), only for a
   plain jump (after an operator or in visual mode `` `A `` is E20, as Vim's
   `getmark(changefile)`). `'A` into another buffer lands on column 1 of the

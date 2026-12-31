@@ -177,11 +177,15 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 									machine = runtimeTranscriptMachine(runtime);
 									machines.set(id, machine);
 								}
-								return { root: { machine: id, cli, root }, machine };
+								return {
+									kind: "read",
+									root: { machine: id, cli, root },
+									machine,
+								};
 							} catch (error: unknown) {
 								// A host that cannot say its home now is read at a later reading.
 								return isThisMachine(id)
-									? { cli, lost: failureText(error) }
+									? { kind: "lost", cli, lost: failureText(error) }
 									: undefined;
 							}
 						},
@@ -191,7 +195,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			const seen = new Set<string>();
 			return found.filter((one): one is TokenSource | LostSource => {
 				if (one === undefined) return false;
-				if ("lost" in one) return true;
+				if (one.kind === "lost") return true;
 				const key = sourceKey(one.root);
 				if (seen.has(key)) return false;
 				seen.add(key);
@@ -207,17 +211,19 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 		const running = await Promise.all(
 			agents.map(async (agent) => {
 				const known = sessions.get(agent.id);
-				let session = known?.session;
+				let sessionId = known?.session;
 				if (known === undefined || now - known.at >= SESSION_EVERY_MS) {
-					session = await ports.sessionOf(agent.id).catch(() => known?.session);
+					sessionId = await ports
+						.sessionOf(agent.id)
+						.catch(() => known?.session);
 					sessions.set(agent.id, {
-						...(session === undefined ? {} : { session }),
+						...(sessionId === undefined ? {} : { session: sessionId }),
 						at: now,
 					});
 				}
-				return session === undefined
+				return sessionId === undefined
 					? undefined
-					: { cli: agent.cli, session, owner: agent.owner };
+					: { cli: agent.cli, session: sessionId, owner: agent.owner };
 			}),
 		);
 		for (const id of sessions.keys())

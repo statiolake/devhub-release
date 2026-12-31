@@ -5,6 +5,7 @@
  * assign` names them all at once: the steps are these, whichever asked.
  */
 
+import { chosenOver, type RunsOn, runsOnOf } from "../../model/agentModel.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { standing } from "../standing.js";
 import type { TellCommand } from "../cli/tell/command.js";
@@ -107,9 +108,10 @@ type IssueAssignCommand = Extract<
 
 export interface IssueAssignRequest
 	extends Pick<
-		IssueAssignCommand,
-		"worktreeName" | "place" | "editorOnly" | "name" | "model"
-	> {
+			IssueAssignCommand,
+			"worktreeName" | "place" | "editorOnly" | "name"
+		>,
+		RunsOn {
 	readonly item: GitHubItem;
 	/**
 	 * The code repository: `--repo`, else the task's Workspace's, else the Issue's
@@ -133,11 +135,10 @@ export interface IssueAssignRequest
  * How the Issue flow's first message goes out, where the caller decides it
  * rather than the action.
  */
-interface IssuePromptHow {
+interface IssuePromptHow extends RunsOn {
 	readonly review?: boolean;
 	readonly focus?: IntentFocus;
 	readonly managed?: true;
-	readonly model?: string;
 	readonly context?: SessionContext;
 	readonly held?: AgentStart["held"];
 }
@@ -312,6 +313,7 @@ export class IssueAssignments {
 			throw new Refusal(noIssueAction(request.action));
 		const assigned = await this.assign(
 			{
+				kind: "agent",
 				item: request.item,
 				place: folder,
 				profileId: profile.id,
@@ -322,7 +324,7 @@ export class IssueAssignments {
 				review: false,
 				focus: "none",
 				...(request.managed === undefined ? {} : { managed: request.managed }),
-				...(request.model === undefined ? {} : { model: request.model }),
+				...runsOnOf(request),
 				...(context === undefined ? {} : { context }),
 				...(held === undefined ? {} : { held }),
 			},
@@ -409,7 +411,7 @@ export class IssueAssignments {
 	): Promise<AssignedTo> {
 		const { item } = request;
 		const opening = requestedLocation(request.place);
-		if (request.editorOnly === true) {
+		if (request.kind === "editor") {
 			const asked = await this.#ports.openFolder({
 				location: opening,
 				to: "workspace",
@@ -457,9 +459,7 @@ export class IssueAssignments {
 				profileId: request.profileId,
 				...(request.resume === undefined ? {} : { resume: request.resume }),
 				...(quiet ? { focus: "none" as const } : {}),
-				...(how.model === undefined
-					? {}
-					: { model: { name: how.model, chosen: true } }),
+				...chosenOver(how),
 				...(name === undefined || name.length === 0 ? {} : { name }),
 			},
 			how.context,

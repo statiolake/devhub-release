@@ -1,5 +1,6 @@
 /** The tree shown again (`tree.ts`, "What it shows, kept"): revealed to the open file, else as it was left. */
 
+import { lineTyped, rowPicked } from "../../../ipc/quickPick";
 import { anExtension } from "../../../model/ids.testKit";
 import { aWindow, nextWindow } from "../../core/tree.testKit";
 import { nextMoment } from "../../../model/waiting.testKit";
@@ -46,7 +47,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
   const editorWindow = aWindow(1);
   session = addWindow(session, {
     id: editorWindow,
-    buffer: text.buffer,
+    bufferId: text.bufferId,
     cursorsByBuffer: new Map(),
   });
   session = { ...session, current: editorWindow };
@@ -126,7 +127,10 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     },
     ask: (request) => {
       asked.push(request);
-      return Promise.resolve(names.shift() ?? 0);
+      const name = names.shift();
+      return Promise.resolve(
+        name === undefined ? rowPicked(0) : lineTyped(name),
+      );
     },
     remote: undefined,
   };
@@ -176,7 +180,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
       const added = addBuffer(session, machineFile(path));
       set(
         withBuffer(added.session, {
-          ...bufferOf(added.session, added.buffer),
+          ...bufferOf(added.session, added.bufferId),
           loaded: true,
           text: { empty: false, modified: true } as BufferEntry["text"],
         }),
@@ -196,7 +200,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
       const shown = nextWindow(session);
       const added = addWindow(files.session, {
         id: shown,
-        buffer: files.buffer,
+        bufferId: files.bufferId,
         cursorsByBuffer: new Map(),
       });
       treeWindow = shown;
@@ -386,7 +390,7 @@ describe("the file operations", () => {
     place: "files" as const,
     command,
     args: [],
-    source: "default" as const,
+    source: { kind: "default" as const },
   });
   personHas([], {
     files: [

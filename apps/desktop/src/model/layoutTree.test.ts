@@ -239,8 +239,8 @@ describe("the layout tree", () => {
       beside("a", "left"),
       beside("a", "down"),
     ] as const)
-      for (const pane of [aPaneId("c"), aPaneId("b")]) {
-        const tab = move(layout, pane, to).tabs[0]!;
+      for (const paneId of [aPaneId("c"), aPaneId("b")]) {
+        const tab = move(layout, paneId, to).tabs[0]!;
         expect(tab.focusedId).toBe("c");
         expect(tab.previousId).toBe("b");
       }

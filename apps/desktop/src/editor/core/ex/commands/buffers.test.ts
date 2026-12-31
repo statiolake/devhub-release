@@ -20,7 +20,7 @@ function three() {
   return { s: store, v };
 }
 
-const here = (s: SessionStore) => currentWindow(s.state).buffer;
+const here = (s: SessionStore) => currentWindow(s.state).bufferId;
 const text = (v: ReturnType<typeof three>["v"]) =>
   JSON.stringify(v.engine.message);
 
@@ -177,14 +177,14 @@ describe(":bd :bw", () => {
     const { s, v } = three();
     v.keys(":bw 3<CR>");
     expect(s.state.buffers.has(3)).toBe(false);
-    expect(s.effects).toContainEqual({ type: "wipeBuffer", buffer: 3 });
+    expect(s.effects).toContainEqual({ type: "wipeBuffer", bufferId: 3 });
     v.keys(":bw 3<CR>");
     expect(v.engine.lastFailed).toBe(true);
   });
 
   it(":marks and :jumps say that a mark's or a jump's buffer is gone", () => {
     const { v } = three();
-    const place = { buffer: 3, pos: { lineNumber: 1, column: 1 } };
+    const place = { bufferId: 3, pos: { lineNumber: 1, column: 1 } };
     v.services?.state.set(fileMarks, 1, new Map([["C", place]]));
     v.services?.state.set(jumpList, 1, { entries: [place], idx: 1 });
     v.keys(":bw 3<CR>");

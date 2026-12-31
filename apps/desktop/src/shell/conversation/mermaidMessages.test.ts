@@ -18,28 +18,28 @@ describe("what the window hears from the diagrams frame", () => {
     ).toBe(data);
     expect(
       fromTheFrame(
-        { source: frame, origin: DIAGRAMS_ORIGIN, data: { ready: true } },
+        { source: frame, origin: DIAGRAMS_ORIGIN, data: { kind: "ready" } },
         frame,
       ),
-    ).toEqual({ ready: true });
+    ).toEqual({ kind: "ready" });
   });
 
   it("is deaf to another window, even at the frame's origin, and before the frame is there", () => {
     expect(
       fromTheFrame(
-        { source: other, origin: DIAGRAMS_ORIGIN, data: { ready: true } },
+        { source: other, origin: DIAGRAMS_ORIGIN, data: { kind: "ready" } },
         frame,
       ),
     ).toBeUndefined();
     expect(
       fromTheFrame(
-        { source: null, origin: SHELL_ORIGIN, data: { ready: true } },
+        { source: null, origin: SHELL_ORIGIN, data: { kind: "ready" } },
         frame,
       ),
     ).toBeUndefined();
     expect(
       fromTheFrame(
-        { source: frame, origin: DIAGRAMS_ORIGIN, data: { ready: true } },
+        { source: frame, origin: DIAGRAMS_ORIGIN, data: { kind: "ready" } },
         null,
       ),
     ).toBeUndefined();
@@ -48,7 +48,7 @@ describe("what the window hears from the diagrams frame", () => {
   it("is a fault when the frame speaks from another origin", () => {
     for (const origin of ["https://example.com", SHELL_ORIGIN, "null"])
       expect(() =>
-        fromTheFrame({ source: frame, origin, data: { ready: true } }, frame),
+        fromTheFrame({ source: frame, origin, data: { kind: "ready" } }, frame),
       ).toThrow(`the diagrams frame spoke from ${origin}`);
   });
 });

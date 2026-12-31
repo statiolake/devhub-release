@@ -174,9 +174,9 @@ export function planGraph(board: PlannedBoard): PlanGraph {
     item.kind === "node" ? item.number + groupOf(item) * 1e9 : 2e9;
   const order = board.plan.run?.order ?? [];
   const rankOf = (ref: Item): number => {
-    const task = taskOf(ref);
-    if (task !== undefined) {
-      const at = order.indexOf(task);
+    const taskId = taskOf(ref);
+    if (taskId !== undefined) {
+      const at = order.indexOf(taskId);
       return at < 0 ? order.length : at;
     }
     return Math.min(order.length, ...(down.get(ref) ?? []).map(rankOf));

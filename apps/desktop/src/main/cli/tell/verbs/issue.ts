@@ -3,6 +3,7 @@
  * can be started with.
  */
 
+import { runsOnOf } from "../../../../model/agentModel.js";
 import { ROOT_BRANCH } from "../../../../model/verbCards.js";
 import { TASK_ISSUE, taskForIssue } from "../../../../model/tasks.js";
 import { issueLinksIn, checkGivenMeta } from "../words/agent.js";
@@ -62,7 +63,7 @@ import {
 	requiredProfile,
 	startableProfile,
 	requiredManaged,
-	modelFits,
+	runsOnFits,
 	requiredFollowed,
 } from "../startProfile.js";
 import { NO_ACTION } from "../../../../model/agentActions.js";
@@ -174,7 +175,7 @@ async function assignIssue(
 			...givenFlags(command, ["profile", "action", "meta", "prompt", "name"]),
 			// One field of two flags.
 			...(command.managed === undefined ? [] : ["--managed/--unmanaged"]),
-			...givenFlags(command, ["model"]),
+			...givenFlags(command, ["model", "effort"]),
 		];
 		if (extra.length > 0)
 			missing.push(
@@ -191,7 +192,7 @@ async function assignIssue(
 			missing,
 			true,
 		);
-		modelFits(profile, command.model, missing);
+		runsOnFits(ports, profile, command, missing);
 		const actions = ports.issueActions();
 		const choices = issueActionChoices(actions);
 		if (command.action === undefined)
@@ -283,7 +284,7 @@ async function assignIssue(
 		...(command.name === undefined ? {} : { name: command.name.trim() }),
 		offline: command.offline === true,
 		...(managed ? { managed: true as const } : {}),
-		...(command.model === undefined ? {} : { model: command.model }),
+		...runsOnOf(command),
 	};
 	const prepared =
 		call.prepared !== undefined && "place" in call.prepared

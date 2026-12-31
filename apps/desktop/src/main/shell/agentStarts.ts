@@ -285,11 +285,11 @@ export class AgentStarts {
 	 * new one, two CLIs on one conversation. One the model has is an Agent of
 	 * its own. One that cannot be ended refuses it.
 	 */
-	async endEarlier(at: AgentOnMachine, session: SessionId): Promise<void> {
+	async endEarlier(at: AgentOnMachine, sessionId: SessionId): Promise<void> {
 		const open = openAgentIds(this.#options.model());
 		const earlier = new Set(
 			this.#options
-				.earlierRuns?.(at.agentId, session)
+				.earlierRuns?.(at.agentId, sessionId)
 				.filter((id) => !open.has(id)),
 		);
 		if (earlier.size === 0) return;
@@ -299,13 +299,13 @@ export class AgentStarts {
 				await this.#sessions.terminate({ machine: at.machine, agentId: left });
 			} catch (failure: unknown) {
 				throw new Refusal(
-					`Agent ${at.agentId} did not go on with session ${session}: it still runs under the Agent's earlier id ${left} on ${at.machine}, and that could not be ended: ${failureText(failure)}. Ask for it again; DevHub also ends it when it next starts.`,
+					`Agent ${at.agentId} did not go on with session ${sessionId}: it still runs under the Agent's earlier id ${left} on ${at.machine}, and that could not be ended: ${failureText(failure)}. Ask for it again; DevHub also ends it when it next starts.`,
 					"この会話は前のセッションでまだ動いていて、終了できなかったため、再開しませんでした。もう一度試してください。残っているセッションは、DevHub を次に起動したときにも終了します。",
 					{ cause: failure },
 				);
 			}
 			console.log(
-				`[devhub] agent ${at.agentId}: ended its earlier session ${left} on ${at.machine}, still running, before it goes on with ${session}`,
+				`[devhub] agent ${at.agentId}: ended its earlier session ${left} on ${at.machine}, still running, before it goes on with ${sessionId}`,
 			);
 		}
 	}

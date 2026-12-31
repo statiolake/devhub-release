@@ -757,6 +757,7 @@ export function workspaceEditOf(
     const file = fileOfUri(uri, paths);
     const version = typeof named === "number" ? named : had(file);
     return {
+      kind: "edit",
       file,
       ...(version === undefined ? {} : { version }),
       edits: textEditsOf(edits),

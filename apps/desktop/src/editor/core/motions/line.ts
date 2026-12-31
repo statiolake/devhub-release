@@ -50,7 +50,9 @@ export const lineStart = defineMotion({
   id: "lineStart",
   keys: ["0", "<Home>"],
   type: "exclusive",
-  run: (_ctx, cursor) => ({ lineNumber: cursor.head.lineNumber, column: 1 }),
+  run: (_ctx, cursor) => ({
+    pos: { lineNumber: cursor.head.lineNumber, column: 1 },
+  }),
 });
 
 export const firstNonBlank = defineMotion({
@@ -58,7 +60,7 @@ export const firstNonBlank = defineMotion({
   keys: ["^"],
   type: "exclusive",
   run(ctx, cursor) {
-    return firstNonBlankOf(ctx.buffer, cursor.head.lineNumber);
+    return { pos: firstNonBlankOf(ctx.buffer, cursor.head.lineNumber) };
   },
 });
 
@@ -69,7 +71,9 @@ export const lineEnd = defineMotion({
   wantX: "eol",
   run(ctx, cursor, count) {
     const lineNumber = lineOfCount(ctx, cursor, count);
-    return lineNumber === undefined ? undefined : endOfLine(ctx, lineNumber);
+    return lineNumber === undefined
+      ? undefined
+      : { pos: endOfLine(ctx, lineNumber) };
   },
 });
 
@@ -84,8 +88,10 @@ export const lastNonBlank = defineMotion({
     const end = withoutTrailingBlanks(text).length;
     // A line of blanks: its first character.
     return {
-      lineNumber,
-      column: graphemeStart(text, Math.max(end - 1, 0)) + 1,
+      pos: {
+        lineNumber,
+        column: graphemeStart(text, Math.max(end - 1, 0)) + 1,
+      },
     };
   },
 });
@@ -114,6 +120,6 @@ export const lineMiddle = defineMotion({
       percent !== undefined && percent >= 1 && percent <= 100
         ? Math.floor((width * percent) / 100)
         : Math.floor(width / 2);
-    return atVcol(ctx, lineNumber, vcol);
+    return { pos: atVcol(ctx, lineNumber, vcol) };
   },
 });

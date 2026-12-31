@@ -26,14 +26,14 @@ it("shows the newest disk text, whichever read answers last", async () => {
   };
   const disk = () => {
     const nodes =
-      diskDiff.over({ window: win.id, buffer: win.buffer })?.state.regions ??
-      [];
+      diskDiff.over({ windowId: win.id, bufferId: win.bufferId })?.state
+        .regions ?? [];
     return nodes.flatMap((one) =>
       one.type === "diffView" ? [one.old.text] : [],
     );
   };
 
-  const shown = diskDiff.show(win.buffer);
+  const shown = diskDiff.show(win.bufferId);
   await answer("1", "first\n");
   await shown;
   expect(disk()).toEqual(["first\n"]);

@@ -68,7 +68,7 @@ function snapshotWith(
             profile: {
               id: anAgentProfileId("codex"),
               kind: "codex",
-              chosenModel: undefined,
+              chosen: {},
             },
             presentation,
             drawn: { status: "error", unread: undefined },

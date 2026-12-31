@@ -65,7 +65,7 @@ export async function openSignInTerminal(
  */
 export async function openCliTerminal(
 	place: AgentCliPlace,
-	session: SessionId | undefined,
+	sessionId: SessionId | undefined,
 	terminals: CliTerminals,
 ): Promise<Wording> {
 	const { profile } = place.agent;
@@ -77,16 +77,19 @@ export async function openCliTerminal(
 	await typedInTerminal(place, terminals, {
 		title: `${profile.displayName} の CLI`,
 		args:
-			session === undefined
+			sessionId === undefined
 				? profile.args
-				: withSession({ kind, args: profile.args }, resumeArgs(kind, session)),
+				: withSession(
+						{ kind, args: profile.args },
+						resumeArgs(kind, sessionId),
+					),
 	});
 	const secrets = [...profile.secretEnv.keys()];
 	return {
 		summary: `${profile.displayName} の CLI のコマンドをターミナルに入力しました。Return を押すと始まります。`,
 		detail: [
 			"エージェントの CLI が動いている間に始めると、同じ会話に 2 つの CLI が書き込みます。先にエージェントを閉じてください。",
-			...(session === undefined
+			...(sessionId === undefined
 				? [
 						"この会話のセッションがまだ分からないため、コマンドは CLI だけです。続きの会話は CLI の一覧（/resume など）から選んでください。",
 					]

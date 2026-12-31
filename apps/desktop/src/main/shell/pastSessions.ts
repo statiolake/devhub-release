@@ -50,13 +50,13 @@ export class PastSessions {
 	async kept(
 		{ machine, root }: MachineFolder,
 		profileId: AgentProfileId,
-		session: SessionId,
+		sessionId: SessionId,
 	): Promise<boolean> {
 		const on = await this.#ports.profiles.forSessions(
 			requestedOnMachine(machine, root),
 			profileId,
 		);
-		return sessionPresent(on, root, session);
+		return sessionPresent(on, root, sessionId);
 	}
 
 	/**
@@ -87,10 +87,10 @@ export class PastSessions {
 		const found = listings
 			.flatMap((one) => one.sessions.map((session) => ({ ...one, session })))
 			.sort((a, b) => newestFirst(a.session, b.session));
-		const rowOf = (agent: AgentId) => {
-			const its = found.filter((each) => each.session.liveAgentId === agent);
-			const profile = this.#ports.model().agent(agent)?.profile.id;
-			return its.find((each) => each.profile.id === profile) ?? its[0];
+		const rowOf = (agentId: AgentId) => {
+			const its = found.filter((each) => each.session.liveAgentId === agentId);
+			const profileId = this.#ports.model().agent(agentId)?.profile.id;
+			return its.find((each) => each.profile.id === profileId) ?? its[0];
 		};
 		return {
 			sessions: sessionsOfProfiles(
@@ -104,7 +104,7 @@ export class PastSessions {
 					}),
 				})),
 			).map(({ profile, session }) => ({
-				profile: profile.id,
+				profileId: profile.id,
 				title: sessionListed(session),
 				detail: [
 					// Its row leads with its Agent's name: what the CLI calls it is
@@ -117,7 +117,7 @@ export class PastSessions {
 					place,
 					profileId: profile.id,
 					cli: profile.displayName,
-					session: session.id,
+					sessionId: session.id,
 					...(session.cwd === undefined ? {} : { cwd: session.cwd }),
 					...(session.updatedAt === undefined
 						? {}
@@ -156,10 +156,10 @@ export class PastSessions {
 	async preview(
 		place: RequestedLocation,
 		profileId: AgentProfileId,
-		session: SessionId,
+		sessionId: SessionId,
 		cwd: string,
 	): Promise<readonly PreviewLine[]> {
 		const on = await this.#ports.profiles.forSessions(place, profileId);
-		return previewPastSession(on, session, cwd);
+		return previewPastSession(on, sessionId, cwd);
 	}
 }

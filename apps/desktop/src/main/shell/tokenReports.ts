@@ -60,8 +60,12 @@ export class TokenReports {
 			},
 			userDataPath: this.#ports.userDataPath,
 			stateFolder: this.#ports.stateFolder(),
-			billed: (machine, session, at) =>
-				this.#ports.services.billing.apiFallback.billedAt(machine, session, at),
+			billed: (machine, sessionId, at) =>
+				this.#ports.services.billing.apiFallback.billedAt(
+					machine,
+					sessionId,
+					at,
+				),
 			profiles: () => this.#ports.config().agent_profiles,
 			machines: () =>
 				openMachines(this.#ports.model()).map((runtime) => ({
@@ -128,20 +132,20 @@ export class TokenReports {
 				`[devhub] a side question's tokens beside Agent ${agentId} are not counted: ${why}`,
 			);
 		};
-		const session = await this.#ports
+		const sessionId = await this.#ports
 			.sessionNow(agentId)
 			.catch((error: unknown) => {
 				uncounted(failureText(error));
 				return null;
 			});
-		if (session === undefined) uncounted("its session is not known");
-		if (session === undefined || session === null) return;
+		if (sessionId === undefined) uncounted("its session is not known");
+		if (sessionId === undefined || sessionId === null) return;
 		const { cli, owner } = agent;
 		const request = {
 			...used,
 			key: `aside:${randomUUID()}`,
 			at: Date.now(),
-			session,
+			sessionId,
 		};
 		this.#keep([{ cli, owner, request, api }]);
 	}
@@ -161,7 +165,8 @@ export class TokenReports {
 	#context(): TokenReportContext {
 		// DevHub keeps no other than the open ones.
 		const tasks = this.#ports.services.tasks.tasks();
-		const orchestrator = this.#ports.services.orchestrator.orchestratorAgentId;
+		const orchestratorId =
+			this.#ports.services.orchestrator.orchestratorAgentId;
 		const model = this.#ports.model();
 		const claude = this.#ports.usage.limits.of("claude");
 		// A plan without a five-hour limit (Ultra) has no reset for it.
@@ -196,7 +201,11 @@ export class TokenReports {
 			},
 			ownerOf: (key) =>
 				recordedOwner(
-					{ tasks, recordOf: this.#ports.recordOf, orchestrator },
+					{
+						tasks,
+						recordOf: this.#ports.recordOf,
+						orchestrator: orchestratorId,
+					},
 					key,
 				),
 		};

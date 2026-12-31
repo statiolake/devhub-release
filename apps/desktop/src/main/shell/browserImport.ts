@@ -3,6 +3,7 @@
  * read of the other browser and what is kept is `browser/cookieImport.ts`'s.
  */
 
+import { CANCELLED } from "../../ipc/quickPick.js";
 import { type ImportChoice, importOffer } from "../../model/cookieSites.js";
 import { IMPORT_HEADING } from "../../model/secretRef.js";
 import { randomUUID } from "node:crypto";
@@ -154,6 +155,6 @@ export class BrowserImport {
 		this.#cookieSheet = undefined;
 		// Answered first, so the close that follows settles nothing.
 		open.settle(choice);
-		shellWindow().modals.closeModal(open.sheet);
+		shellWindow().modals.closeModal(open.sheet, CANCELLED);
 	}
 }

@@ -20,7 +20,7 @@ export interface StartStep<Had, Made> {
 	 * What waited for it (`startGate.ts`), answered and carried out from its end
 	 * on.
 	 */
-	readonly opens?: ((had: Had & Made) => readonly Opened[]) | "everything";
+	readonly opens?: (had: Had & Made) => readonly Opened[];
 }
 
 // What it takes is there: `StartPlan.step` checks it.
@@ -59,10 +59,7 @@ export class StartPlan<Had> {
 				throw failedAt(step.name, error);
 			}
 			startupTrace(stepTrace(step.name));
-			if (step.opens !== undefined)
-				startGate.open(
-					step.opens === "everything" ? "everything" : step.opens(had),
-				);
+			if (step.opens !== undefined) startGate.open(step.opens(had));
 		}
 		return had as Had;
 	}

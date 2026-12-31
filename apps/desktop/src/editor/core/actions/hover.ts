@@ -43,7 +43,7 @@ export const hover = defineAction({
               : hoverSections([problems, answer.markdown]),
         });
       },
-      { deadlineMs: DEADLINE_MS.short },
+      { deadline: { kind: "after", ms: DEADLINE_MS.short } },
     );
   },
 });

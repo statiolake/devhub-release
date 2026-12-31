@@ -71,7 +71,7 @@ type Said = [string | null, string[]];
 const into =
 	(said: Said[]) =>
 	(scope: SaidScope, problems: readonly SettingsProblem[]): void => {
-		said.push([scope?.workspace ?? null, problems.map(settingsProblemText)]);
+		said.push([scope?.workspaceId ?? null, problems.map(settingsProblemText)]);
 	};
 
 /** The settings of trusted folders that lock nothing, but for what is `given`. */
@@ -898,8 +898,8 @@ describe("a Workspace's settings on its machine", () => {
 			place: at(folder),
 			log: (line) => log.push(line),
 		});
-		store.onDidChange((workspace, settings) =>
-			told.push([workspace, settings]),
+		store.onDidChange((workspaceId, settings) =>
+			told.push([workspaceId, settings]),
 		);
 		expect(await store.get(W1, "python.analysis.typeCheckingMode")).toBe(
 			"basic",
@@ -962,8 +962,8 @@ describe("a Workspace's settings on its machine", () => {
 			log: (line) => log.push(line),
 			said: into(said),
 		});
-		store.onDidChange((workspace, settings) =>
-			told.push([workspace, settings]),
+		store.onDidChange((workspaceId, settings) =>
+			told.push([workspaceId, settings]),
 		);
 		expect(await store.get(W1, "gopls")).toEqual({
 			usePlaceholders: false,
@@ -1177,7 +1177,7 @@ describe("a Workspace's settings on its machine", () => {
 			user: () => Promise.resolve(user),
 		});
 		store.onDidChangePerson((settings) => person.push(settings));
-		store.onDidChange((workspace) => told.push(workspace));
+		store.onDidChange((workspaceId) => told.push(workspaceId));
 		await store.personState();
 		await store.state(W1);
 		await store.state(W2);
@@ -1203,7 +1203,7 @@ describe("a Workspace's settings on its machine", () => {
 			log: (line) => logged.push(line),
 			said: into(said),
 		});
-		store.onDidChange((workspace) => told.push(workspace));
+		store.onDidChange((workspaceId) => told.push(workspaceId));
 		await store.read(W1);
 		await put(folder, DEVHUB_FILE, "a = \n");
 		const inspected = await store.inspect(W1);
@@ -1291,11 +1291,14 @@ describe("a Workspace's settings on its machine", () => {
 			trust: () => standing(trusted),
 			place: at(folder),
 			user: () => Promise.resolve('[ruff]\npath = [".venv/bin/ruff"]\n'),
-			said: (scope, problems) => said.push([scope?.workspace, problems.length]),
+			said: (scope, problems) =>
+				said.push([scope?.workspaceId, problems.length]),
 		});
 		const said: unknown[] = [];
 		const told: unknown[] = [];
-		store.onDidChangeUntrusted((workspace, one) => told.push([workspace, one]));
+		store.onDidChangeUntrusted((workspaceId, one) =>
+			told.push([workspaceId, one]),
+		);
 		await store.state(W1);
 		// Nothing there wanted to run, and it has no files.
 		expect(store.untrusted()).toEqual([]);
@@ -1352,7 +1355,8 @@ describe("a Workspace's settings on its machine", () => {
 
 	it("says each other folder a server waits for by itself, beside the Workspace's own, until it is trusted", async () => {
 		const machine = new LocalRuntime();
-		const toolchain = {
+		const container = {
+			kind: "open" as const,
 			runtime: machine,
 			folder: "/work",
 			paths: pathMapFromMounts([
@@ -1368,14 +1372,16 @@ describe("a Workspace's settings on its machine", () => {
 		const store = settingsStore({
 			trust: async (place, root) => {
 				if (root !== undefined)
-					asked.push([root, place.toolchain === undefined]);
+					asked.push([root, place.container === undefined]);
 				return standing(trusted.has(root ?? "w"));
 			},
 			place: () =>
-				Promise.resolve({ folder: "/home/user/w", machine, toolchain }),
+				Promise.resolve({ folder: "/home/user/w", machine, container }),
 		});
 		const told: unknown[] = [];
-		store.onDidChangeUntrusted((workspace, one) => told.push([workspace, one]));
+		store.onDidChangeUntrusted((workspaceId, one) =>
+			told.push([workspaceId, one]),
+		);
 		await store.state(W1);
 		const wait = async (root: string, where: "machine" | "toolchain") => {
 			const waits = await store.whyUntrusted(W1, {
@@ -1513,11 +1519,11 @@ describe("a Workspace's settings on its machine", () => {
 				Promise.resolve('[ruff]\ninterpreter = ["/usr/bin/python3"]\n'),
 			said: into(said),
 		});
-		store.onDidChange((workspace, settings) =>
-			told.push([workspace, settings]),
+		store.onDidChange((workspaceId, settings) =>
+			told.push([workspaceId, settings]),
 		);
-		store.onDidChangeUntrusted((workspace, one) =>
-			unread.push([workspace, one?.files]),
+		store.onDidChangeUntrusted((workspaceId, one) =>
+			unread.push([workspaceId, one?.files]),
 		);
 		const { settings: tree, problems } = await store.state(W1);
 		expect(tree).toEqual({ ruff: { interpreter: ["/usr/bin/python3"] } });

@@ -94,13 +94,13 @@ export async function claudeConfigDirectory(
 export async function claudeSessionProject(
 	at: ProfileOnMachine,
 	cwd: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<string> {
 	const project = claudeProjectName(cwd);
 	const held =
 		accounts === undefined || sharedAccounts(at).length === 0
 			? undefined
-			: accounts.holding(session, project);
+			: accounts.holding(sessionId, project);
 	const config =
 		held?.configDir ?? (await claudeConfigDirectory(at.runtime, at.profile));
 	return `${claudeProjects(config)}/${project}`;
@@ -110,8 +110,10 @@ export async function claudeSessionProject(
 const sharedAccounts = (at: ProfileOnMachine) =>
 	at.profile.id === undefined
 		? []
-		: (accounts?.sharedBy({ machine: at.runtime.id, profile: at.profile.id }) ??
-			[]);
+		: (accounts?.sharedBy({
+				machine: at.runtime.id,
+				profileId: at.profile.id,
+			}) ?? []);
 
 /**
  * The newest session files in `$1` — down to depth `$2`: 1 for one project's
@@ -208,7 +210,8 @@ export async function listClaudeSessions(
 					runtime,
 					configDir,
 					asked,
-					(session, project) => accounts?.holding(session, project)?.id === id,
+					(sessionId, project) =>
+						accounts?.holding(sessionId, project)?.id === id,
 				)
 			).map((session) => ({ ...session, account: id })),
 		),
@@ -220,7 +223,7 @@ async function listedIn(
 	runtime: Runtime,
 	configDir: string,
 	{ cwd, scope, repository }: SessionsAsked,
-	holds?: (session: SessionId, project: string) => boolean,
+	holds?: (sessionId: SessionId, project: string) => boolean,
 ): Promise<readonly PastSession[]> {
 	const here = `${claudeProjects(configDir)}/${claudeProjectName(cwd)}`;
 	const across = repositoryAsked({ scope, repository });
@@ -268,7 +271,7 @@ export function parseClaudeListing(
 	output: string,
 	project: string,
 	cwd: string,
-	holds?: (session: SessionId, project: string) => boolean,
+	holds?: (sessionId: SessionId, project: string) => boolean,
 ): readonly PastSession[] {
 	const sessions: PastSession[] = [];
 	for (const chunk of output.split("\u001e").slice(1)) {
@@ -380,7 +383,7 @@ function recordText(
 export async function claudeSessionPresent(
 	at: ProfileOnMachine,
 	root: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<boolean> {
 	const { runtime } = at;
 	// A folder that is gone has no real path: Claude kept the session under
@@ -389,8 +392,10 @@ export async function claudeSessionPresent(
 		(await runtime.stat(root)) === "absent"
 			? root
 			: await runtime.realpath(root);
-	const directory = await claudeSessionProject(at, real, session);
-	return (await runtime.stat(claudeSessionFile(directory, session))) === "file";
+	const directory = await claudeSessionProject(at, real, sessionId);
+	return (
+		(await runtime.stat(claudeSessionFile(directory, sessionId))) === "file"
+	);
 }
 
 const CARRIED = "$3";
@@ -436,18 +441,23 @@ export async function carryClaudeSession(
 	at: ProfileOnMachine,
 	from: string,
 	to: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<void> {
 	const { runtime } = at;
-	const source = await claudeSessionProject(at, from, session);
+	const source = await claudeSessionProject(at, from, sessionId);
 	const target = `${parentPath(source)}/${claudeProjectName(await runtime.realpath(to))}`;
 	if (source === target) return;
-	const what = `DevHub は Claude のセッション ${session} を ${to} に移せませんでした`;
+	const what = `DevHub は Claude のセッション ${sessionId} を ${to} に移せませんでした`;
 	const answer = await askMachine(
 		runtime,
 		what,
 	)({
-		argv: machineScript(CARRY_SCRIPT, [source, target, session, randomUUID()]),
+		argv: machineScript(CARRY_SCRIPT, [
+			source,
+			target,
+			sessionId,
+			randomUUID(),
+		]),
 		...briefly(30_000),
 	});
 	if (!succeeded(answer)) {

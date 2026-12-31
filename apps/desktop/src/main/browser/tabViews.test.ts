@@ -193,8 +193,8 @@ function setUp() {
 }
 
 const RECT = { x: 300, y: 80, width: 600, height: 500 };
-const WHOLE = { state: "shown", boxes: "whole" } as const;
-const KEPT = { state: "kept", boxes: "whole" } as const;
+const WHOLE = { state: "shown", boxes: { kind: "whole" } } as const;
+const KEPT = { state: "kept", boxes: { kind: "whole" } } as const;
 
 function place(
 	page: Electron.WebContents,
@@ -286,7 +286,15 @@ describe("a view's corners (rule g)", () => {
 		const { views } = setUp();
 		const page = views.make("persist:devhub-browser");
 		const mark = { x: 310, y: 90, width: 20, height: 20 };
-		views.lay([place(page, { state: "shown", boxes: [mark] })], () => false);
+		views.lay(
+			[
+				place(page, {
+					state: "shown",
+					boxes: { kind: "marks", rects: [mark] },
+				}),
+			],
+			() => false,
+		);
 		expect(viewOf(views.overlayOf(page)[0])?.radius).toBe(0);
 	});
 });
@@ -418,9 +426,9 @@ describe("a page's overlay over a page no Agent operates", () => {
 		{ x: 700, y: 400, width: 24, height: 25 },
 	];
 	const marks = (
-		boxes: readonly (typeof RECT)[],
+		rects: readonly (typeof RECT)[],
 		state: "shown" | "kept" = "shown",
-	) => ({ state, boxes }) as const;
+	) => ({ state, boxes: { kind: "marks", rects } }) as const;
 
 	it("is a box at each pin's mark, never the whole place, and takes no press beside them", () => {
 		const { views } = setUp();

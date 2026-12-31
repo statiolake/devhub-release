@@ -173,7 +173,7 @@ started can still be running.
 A tmux server that dies under a running DevHub is heard once (`server_lost`), and
 its programs are gone: every Workspace on the machine loses its terminals' panes
 (`TreeLayout.serverLost`), and the page of one left with none says so with the
-reason (`Workspace.terminalEnded`). Nothing starts a shell in their place.
+reason (`AppModel.layoutEnded`). Nothing starts a shell in their place.
 
 A terminal whose PTY went while DevHub was not running, as after a restart of the
 machine, keeps its pane and gets a new shell there, in the folder its program was

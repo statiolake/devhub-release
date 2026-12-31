@@ -27,7 +27,7 @@ export interface PaneScene {
   /** The tree's rectangle: when it changes, the window or a column did. */
   readonly body: LayoutRect;
   /** The tab on screen, and how many there are. */
-  readonly tab: TabId;
+  readonly tabId: TabId;
   readonly tabs: number;
   readonly zoomed: PaneId | undefined;
   /** Every pane drawn, by id. */
@@ -45,7 +45,15 @@ const STEP_CELLS = RESIZE_STEP_CELLS + 1;
 const STEP_REPEAT_MS = 250;
 
 /** What `changeBetween` finds: a planner's change, or why there is none to draw. */
-type SceneChange = LayoutChange | "same" | "at once";
+type SceneChange =
+  | LayoutChange
+  /** No pane moved: a motion still running goes on to where it was going. */
+  | { readonly kind: "same" }
+  /**
+   * The tree's own rectangle changed (the window, the Sidebar), another tab
+   * came on screen (its panes are drawn at once), or there was nothing before.
+   */
+  | { readonly kind: "at_once" };
 
 /**
  * Whether `change`, `sinceStep` milliseconds after a step, is the key still
@@ -60,7 +68,12 @@ export function goesOnStepping(
   after: PaneScene,
   sinceStep: number,
 ): boolean {
-  if (sinceStep >= STEP_REPEAT_MS || typeof change === "string") return false;
+  if (
+    sinceStep >= STEP_REPEAT_MS ||
+    change.kind === "same" ||
+    change.kind === "at_once"
+  )
+    return false;
   return (
     change.kind !== "zoom" &&
     samePanes(before, after) &&
@@ -95,24 +108,18 @@ function samePanes(before: PaneScene, after: PaneScene): boolean {
 
 /** Whether two pictures of a tree are of one tab: as many tabs, the same one on screen. */
 export const sameTab = (
-  before: Pick<PaneScene, "tab" | "tabs">,
-  after: Pick<PaneScene, "tab" | "tabs">,
-): boolean => before.tab === after.tab && before.tabs === after.tabs;
+  before: Pick<PaneScene, "tabId" | "tabs">,
+  after: Pick<PaneScene, "tabId" | "tabs">,
+): boolean => before.tabId === after.tabId && before.tabs === after.tabs;
 
-/**
- * How `before` turns into `after`: a planner's change; `"same"` when no
- * pane moved (a motion still running goes on to where it was going); or
- * `"at once"` — the tree's own rectangle changed (the window, the Sidebar),
- * another tab came on screen (its panes are drawn at once), or there was
- * nothing before.
- */
+/** How `before` turns into `after`. */
 export function changeBetween(
   before: PaneScene | undefined,
   after: PaneScene,
 ): SceneChange {
-  if (before === undefined) return "at once";
-  if (!sameRect(before.body, after.body)) return "at once";
-  if (!sameTab(before, after)) return "at once";
+  if (before === undefined) return { kind: "at_once" };
+  if (!sameRect(before.body, after.body)) return { kind: "at_once" };
+  if (!sameTab(before, after)) return { kind: "at_once" };
   if (before.zoomed !== after.zoomed)
     return { kind: "zoom", zoomIn: after.zoomed !== undefined };
   if (!samePanes(before, after)) return { kind: "structural" };
@@ -132,7 +139,7 @@ export function changeBetween(
       Math.abs(was.y + was.height - now.y - now.height),
     );
   }
-  if (across === 0 && down === 0) return "same";
+  if (across === 0 && down === 0) return { kind: "same" };
   const steps =
     across <= STEP_CELLS * after.cell.width &&
     down <= STEP_CELLS * after.cell.height;
@@ -270,8 +277,8 @@ export function glancesArrived(
   after: PaneDepths,
 ): readonly PaneId[] {
   return [...after]
-    .filter(([pane, depth]) => depth > (before.get(pane) ?? depth))
-    .map(([pane]) => pane);
+    .filter(([paneId, depth]) => depth > (before.get(paneId) ?? depth))
+    .map(([paneId]) => paneId);
 }
 
 /** Whether a glance left between two pictures of one tab: what it covered is shown again. */

@@ -140,8 +140,8 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 				await uiRunner.run(await uiPartStart(extension), port);
 			},
 			service: (params, place) => extensionServices.call(params, place),
-			files: (workspace, role, files, to) =>
-				extensionServices.files(workspace, role, files, to),
+			files: (workspaceId, role, files, to) =>
+				extensionServices.files(workspaceId, role, files, to),
 			uiHostGone: (reason) => uiRunner.endAll(reason),
 		},
 		places: (workspaceId) => extensionWorkspaces.places(workspaceId),
@@ -179,10 +179,10 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 		log: (line) => console.warn(`[extension hosts] ${line}`),
 		failed: (_workspace, message) =>
 			notices.sayFailure("拡張機能の処理")(new Error(message)),
-		settingsUnread: (workspace, unread) => {
-			notices.stands(`settings-unread:${workspace ?? ""}`, unread?.line, {
+		settingsUnread: (workspaceId, unread) => {
+			notices.stands(`settings-unread:${workspaceId ?? ""}`, unread?.line, {
 				kind: "settings-unread",
-				summary: `${workspace === undefined ? "" : "ワークスペースの"}設定を読み取れなかったため、言語サーバーは${serversRunOn(unread?.standsOnLast === true)}動いています。`,
+				summary: `${workspaceId === undefined ? "" : "ワークスペースの"}設定を読み取れなかったため、言語サーバーは${serversRunOn(unread?.standsOnLast === true)}動いています。`,
 				detail: "設定ファイルを直すと、読み直します。",
 			});
 		},

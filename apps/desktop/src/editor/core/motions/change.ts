@@ -21,7 +21,7 @@ function relative(id: string, key: string, direction: 1 | -1) {
         count,
         (a, b) => a - b,
       );
-      return { lineNumber: at, column: 1 };
+      return { pos: { lineNumber: at, column: 1 } };
     },
   });
 }

@@ -432,13 +432,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					this.controlRequest({
 						subtype: "background_tasks",
 						tool_use_id:
-							command.call === undefined
+							command.callId === undefined
 								? undefined
-								: this.toolUseIdOf(command.call),
+								: this.toolUseIdOf(command.callId),
 					}),
 				];
 			case "answer":
-				return [this.answerLine(command.request, command.answer)];
+				return [this.answerLine(command.requestId, command.answer)];
 			case "mcp":
 				return [this.controlRequest(this.mcpRequest(command.request))];
 			case "goal":
@@ -451,9 +451,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 	}
 
-	private toolUseIdOf(call: EntryId): string {
-		const id = this.toolUses.get(call);
-		if (id === undefined) throw new Error(`${call} is not a call's entry`);
+	private toolUseIdOf(callId: EntryId): string {
+		const id = this.toolUses.get(callId);
+		if (id === undefined) throw new Error(`${callId} is not a call's entry`);
 		return id;
 	}
 
@@ -531,13 +531,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		};
 	}
 
-	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
+	resumeSession(sessionId: SessionId, history: readonly string[]): RewindPlan {
 		this.writer.refuseIfSpent();
 		this.writer.refuseUnlessIdle("go on with another session");
 		return {
 			kind: "restart",
-			session: resumeArgs("claude", session),
-			mark: [resumeMark(session), ...history],
+			session: resumeArgs("claude", sessionId),
+			mark: [resumeMark(sessionId), ...history],
 		};
 	}
 
@@ -665,13 +665,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		return JSON.stringify({ type: "control_request", request_id: id, request });
 	}
 
-	private answerLine(request: RequestId, answer: RequestAnswer): string {
+	private answerLine(requestId: RequestId, answer: RequestAnswer): string {
 		return JSON.stringify({
 			type: "control_response",
 			response: {
 				subtype: "success",
-				request_id: request,
-				response: this.cli.open.answer(request, answer).reply,
+				request_id: requestId,
+				response: this.cli.open.answer(requestId, answer).reply,
 			},
 		});
 	}
@@ -687,7 +687,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		);
 		const entry = toolEntry({
 			id,
-			parent: null,
+			parentId: null,
 			tool: UNKNOWN_CALL,
 			title: { target: UNKNOWN_CALL },
 			input: {},
@@ -712,7 +712,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				kind: "entry",
 				entry: toolEntry({
 					id,
-					parent: null,
+					parentId: null,
 					tool: AGENT_TOOL,
 					title: claudeToolTitle(AGENT_TOOL, { description: EARLIER_SUBAGENT }),
 					input: {},
@@ -891,9 +891,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		);
 	}
 
-	private takeResume(session: SessionId): void {
+	private takeResume(sessionId: SessionId): void {
 		this.writer.programReplaced("resume", () => this.newCli());
-		this.writer.sessionSwitched(session);
+		this.writer.sessionSwitched(sessionId);
 		// The CLI started on the other session takes that session's model,
 		// read from its history below (`takeAssistant`) until it names it,
 		// and resolves its effort afresh: neither is the session it left.
@@ -921,8 +921,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/** Where a resume would now cut the session: after this top-level message. */
-	private placed(uuid: string | undefined, parent: EntryId | null): void {
-		if (parent === null && uuid !== undefined) this.lastUuid = uuid;
+	private placed(uuid: string | undefined, parentId: EntryId | null): void {
+		if (parentId === null && uuid !== undefined) this.lastUuid = uuid;
 	}
 
 	/**
@@ -978,7 +978,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				return this.cli.open.asked(
 					{
 						id: requestId(line.controlId),
-						entry: undefined,
+						entryId: undefined,
 						subject: elicitationSubject(line.elicitation),
 						choices: elicitationChoices(line.elicitation),
 					},
@@ -1107,7 +1107,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					entry: {
 						kind: "compaction",
 						id: entryId(`compaction:${this.compactions}`),
-						parent: null,
+						parentId: null,
 						trigger: line.trigger,
 						preTokens: line.preTokens,
 						postTokens: line.postTokens,
@@ -1274,14 +1274,14 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	): void {
 		const about =
 			line.toolUseId === undefined ? undefined : toolEntryId(line.toolUseId);
-		const entry =
+		const entryId =
 			about !== undefined && this.writer.tool(about) !== undefined
 				? about
 				: undefined;
 		this.cli.open.asked(
 			{
 				id: requestId(line.controlId),
-				entry,
+				entryId,
 				subject:
 					line.questions !== undefined
 						? { kind: "question", questions: line.questions }
@@ -1289,18 +1289,19 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				choices: permissionChoices(line),
 			},
 			permissionReply(line),
-			entry,
+			entryId,
 		);
 	}
 
 	private takeStream(line: Extract<ClaudeLine, { type: "stream" }>): void {
 		this.writer.used(this.requests.streamed(line.parent, line.event));
-		const parent = this.parentOf(line.parent);
+		const parentId = this.parentOf(line.parent);
 		// The model is answering at the top level, so a turn is under way — one
 		// the CLI can start by itself, with no message of DevHub's to echo,
 		// when a background subagent finishes.
-		if (line.event.kind === "message_start" && parent === null) this.liveTurn();
-		this.drawn.stream(parent, line.event);
+		if (line.event.kind === "message_start" && parentId === null)
+			this.liveTurn();
+		this.drawn.stream(parentId, line.event);
 	}
 
 	private takeAssistant(
@@ -1318,11 +1319,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				),
 			);
 		if (this.drawn.isMessageRetracted(line.messageId)) return;
-		const parent = this.parentOf(line.parent);
-		this.placed(line.uuid, parent);
+		const parentId = this.parentOf(line.parent);
+		this.placed(line.uuid, parentId);
 		// What the CLI writes itself is no model's.
 		const model = line.model === SYNTHETIC_MODEL ? undefined : line.model;
-		if (ofLiveTurn(parent, when)) {
+		if (ofLiveTurn(parentId, when)) {
 			this.liveTurn();
 			// The model answered: what the turn was refused for before, it got
 			// past (Extra usage took over from a window that is full).
@@ -1333,24 +1334,24 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			// no notice of the switch came first.
 			if (model !== undefined && !this.modelPicked) this.showModel(model);
 		}
-		if (parent === null && when === "history" && model !== undefined) {
+		if (parentId === null && when === "history" && model !== undefined) {
 			// Until the CLI names it on its first turn, a resumed session's model is its
 			// last top-level message's.
 			this.setSession(
 				this.settingsOf(line.model, this.writer.current.session.effort.current),
 			);
 		}
-		if (parent === null) this.usage.answered(line);
+		if (parentId === null) this.usage.answered(line);
 		for (const block of line.content) {
 			if (block.kind !== "tool_use") continue;
-			const call = toolEntryId(block.id);
-			this.toolUses.set(call, block.id);
+			const callId = toolEntryId(block.id);
+			this.toolUses.set(callId, block.id);
 			if (line.timestamp !== undefined)
-				this.writer.callMade(call, line.timestamp);
+				this.writer.callMade(callId, line.timestamp);
 		}
-		this.drawn.complete(line, parent, when);
+		this.drawn.complete(line, parentId, when);
 		// A subagent refused is its call's failure: the turn goes on.
-		const ofTurn = ofLiveTurn(parent, when);
+		const ofTurn = ofLiveTurn(parentId, when);
 		const refusal =
 			line.error === undefined
 				? ""
@@ -1386,7 +1387,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "user" }>,
 		when: ReadWhen,
 	): void {
-		const parent = this.parentOf(line.parent);
+		const parentId = this.parentOf(line.parent);
 		// The same message printed again live (one uuid twice): it is in the
 		// conversation already, and takes nothing more — refused before any
 		// bookkeeping moves, so the line is skipped whole (`oddity`).
@@ -1401,7 +1402,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const texts: string[] = [];
 		const images: ImageRef[] = [];
 		let taken: UnansweredMessage | undefined;
-		if (ofLiveTurn(parent, when)) {
+		if (ofLiveTurn(parentId, when)) {
 			taken = this.sends.echoed(line);
 			// Nobody typed them here, so they are not drawn as anybody's; the line
 			// itself is in the log alone.
@@ -1421,7 +1422,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			taken !== undefined ||
 			line.content.some((block) => block.kind !== "task_notification")
 		)
-			this.placed(line.uuid, parent);
+			this.placed(line.uuid, parentId);
 		line.content.forEach((block, position) => {
 			switch (block.kind) {
 				case "text":
@@ -1435,12 +1436,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						line.uuid,
 						block.line,
 						when,
-						parent,
+						parentId,
 						block.ran === true,
 						taken,
 					);
 				case "command_output":
-					return this.takeCommandOutput(line.uuid, block, parent);
+					return this.takeCommandOutput(line.uuid, block, parentId);
 				case "teammate_message":
 					return this.background.teammateSaid(block);
 				case "task_notification":
@@ -1461,7 +1462,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// A subagent's first user message is the prompt it was given, which the
 		// Task call that started it already carries (`spawns.prompt`).
 		if (
-			parent !== null ||
+			parentId !== null ||
 			taken?.taken ||
 			(texts.length === 0 && images.length === 0 && taken === undefined)
 		)
@@ -1483,7 +1484,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "user",
 				id,
-				parent: null,
+				parentId: null,
 				text: taken?.message.text ?? texts.join("\n"),
 				images:
 					images.length === 0 ? (taken?.message.images ?? images) : images,
@@ -1520,11 +1521,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		uuid: string | undefined,
 		line: string,
 		when: ReadWhen,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		ran: boolean,
 		identified: UnansweredMessage | undefined,
 	): void {
-		if (parent !== null) return;
+		if (parentId !== null) return;
 		let took: UnansweredMessage | undefined;
 		let mismatch: string | undefined;
 		// Drawn, and taken by none until its result names it as written
@@ -1543,7 +1544,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "command",
 				id,
-				parent: null,
+				parentId: null,
 				line,
 				output: undefined,
 				failed: false,
@@ -1566,9 +1567,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private takeCommandOutput(
 		uuid: string | undefined,
 		block: Extract<UserBlock, { kind: "command_output" }>,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 	): void {
-		if (parent !== null) return;
+		if (parentId !== null) return;
 		const last = this.writer.current.entries.at(-1);
 		if (last?.kind === "command" && last.output === undefined) {
 			return this.writer.emit({
@@ -1581,7 +1582,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "command",
 				id: this.commandEntry(uuid),
-				parent: null,
+				parentId: null,
 				line: undefined,
 				output: block.output,
 				failed: block.failed,
@@ -1672,7 +1673,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				entry: {
 					kind: "answer",
 					id: entryId(`answer:${block.toolUseId}`),
-					parent: tool.parent,
+					parentId: tool.parentId,
 					answers: asked.map((each) => each.answer),
 				},
 			});
@@ -1848,7 +1849,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				: NOTICE_WORDS.toolDenied(line.toolName, line.reason ?? ""),
 			`${denial.summary}${denial.detail === undefined ? "" : `: ${denial.detail}`}`,
 			line.raw,
-			{ parent: this.background.callOf(line.subagentId) },
+			{ parentId: this.background.callOf(line.subagentId) },
 		);
 	}
 }
@@ -1869,6 +1870,6 @@ function retrySentence(
 }
 
 /** Whether what the CLI printed is the turn's own, as it runs: no subagent's, and not read back from its file. */
-function ofLiveTurn(parent: EntryId | null, when: ReadWhen): boolean {
-	return parent === null && when === "live";
+function ofLiveTurn(parentId: EntryId | null, when: ReadWhen): boolean {
+	return parentId === null && when === "live";
 }

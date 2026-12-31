@@ -200,10 +200,10 @@ export class BufferTexts {
    * `batches` to `buffer` (`outsideEdit`), every window's cursors on it carried
    * through.
    */
-  edit(buffer: BufferId, batches: readonly (readonly TextEdit[])[]): void {
-    const loaded = this.loaded.get(buffer);
+  edit(bufferId: BufferId, batches: readonly (readonly TextEdit[])[]): void {
+    const loaded = this.loaded.get(bufferId);
     if (!loaded)
-      throw new Error(`editor page: buffer ${String(buffer)} is not loaded`);
+      throw new Error(`editor page: buffer ${String(bufferId)} is not loaded`);
     const before = this.changeText(loaded, (lines, undoTo) => {
       outsideEdit(lines, undoTo, batches);
     });
@@ -222,9 +222,9 @@ export class BufferTexts {
    * and not modified; each window's cursors stay on their lines, as far as
    * the text reaches.
    */
-  replaceListText(buffer: BufferId): void {
-    const text = this.editor.session.buffers.get(buffer)?.list?.text;
-    const loaded = this.loaded.get(buffer);
+  replaceListText(bufferId: BufferId): void {
+    const text = this.editor.session.buffers.get(bufferId)?.list?.text;
+    const loaded = this.loaded.get(bufferId);
     if (text === undefined || !loaded) return;
     const model = loaded.model;
     if (model.getValue() === text) return;
@@ -236,7 +236,7 @@ export class BufferTexts {
       const at = clampPos(model, primaryOf(was).head, "insert");
       // After the effects are carried out: not a command inside another.
       queueMicrotask(() => {
-        if (this.editor.mounted.get(m.window) !== m) return;
+        if (this.editor.mounted.get(m.windowId) !== m) return;
         this.editor.run(m, () => {
           m.engine.handleViewCursors(oneCaret(at));
         });
@@ -249,8 +249,8 @@ export class BufferTexts {
    * (`listBuffer.append`): into its model with no undo step and not modified.
    * What follows the end: `docs/extensions.md`, "The Editor API".
    */
-  appendToList(buffer: BufferId, text: string, follow: boolean): void {
-    const loaded = this.loaded.get(buffer);
+  appendToList(bufferId: BufferId, text: string, follow: boolean): void {
+    const loaded = this.loaded.get(bufferId);
     if (!loaded || text === "") return;
     const model = loaded.model;
     const last = model.getLineCount();

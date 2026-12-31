@@ -141,7 +141,7 @@ describe("the Orchestrator board", () => {
               number: aTroubleNumber(3),
               origin: "member",
               title: "devhub が読めない",
-              revised: [{ at: NOW - 30_000, by: "leader" }],
+              revised: [{ at: NOW - 30_000, by: { kind: "leader" } }],
             },
           ],
         }),
@@ -214,6 +214,7 @@ describe("the Orchestrator board", () => {
       title: "GitHub を読めないので、タスクが止まっている",
       markdown: "本文",
       together: [aTaskNumber(7), aTaskNumber(8)],
+      taskIds: [aTaskId(7), aTaskId(8)],
       seen: { at: NOW - 30_000 },
       at: NOW - 60_000,
     };
@@ -476,9 +477,9 @@ describe("the Orchestrator board", () => {
         ),
       };
     };
-    const popover = (task: TaskId) => {
+    const popover = (taskId: TaskId) => {
       fireEvent.click(
-        document.querySelector<HTMLElement>(`[data-task-id="${task}"]`)!,
+        document.querySelector<HTMLElement>(`[data-task-id="${taskId}"]`)!,
       );
       const shown = openPopover()!;
       const drawn = skeleton(shown);
@@ -492,9 +493,9 @@ describe("the Orchestrator board", () => {
       const drawn = popover(aTaskId(task));
       expect(drawn).toEqual(done);
     }
-    const page = (task: TaskId) => {
+    const page = (taskId: TaskId) => {
       act(() => {
-        moveTo(task);
+        moveTo(taskId);
       });
       const reading = document.querySelector(".orchestrator-reading")!;
       const card = reading.querySelector(".orchestrator-report")!;

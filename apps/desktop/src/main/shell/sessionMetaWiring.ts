@@ -23,8 +23,8 @@ export function wireSessionMeta(parts: SessionMetaParts): SessionMetaKeeper {
 	const { file } = parts;
 	const keeper = new SessionMetaKeeper(file.index, {
 		agents: () => parts.model().agents,
-		runs: (agentId, session) => {
-			parts.model().setAgentSession(agentId, session);
+		runs: (agentId, sessionId) => {
+			parts.model().setAgentSession(agentId, sessionId);
 		},
 		sessionOf: (agentId) => parts.openSessions.now(agentId),
 		giveBack: (agentId, given) => {

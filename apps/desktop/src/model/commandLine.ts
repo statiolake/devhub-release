@@ -232,8 +232,6 @@ export function mayNameAnother(table: CommandTable, line: string): boolean {
 
 type Refusal = Omit<Extract<ReadResult, { kind: "refused" }>, "kind">;
 
-const isRefusal = (x: object): x is Refusal => "message" in x;
-
 /** An option, taken: its value, when it has one, is the next `value`. */
 interface Option extends TextSpan {
   readonly long: boolean;
@@ -777,20 +775,20 @@ type Accepted = {
 function resolve(
   command: CommandDeclaration,
   parts: () => Parts,
-): Accepted | Refusal {
+): Result<Accepted, Refusal> {
   const results = signaturesOf(command).map((signature) => ({
     signature,
     given: walk(signature, parts(), false).given,
   }));
   const accepted = results.filter((r) => r.given.problems.length === 0);
-  if (accepted.length === 1) return accepted[0];
+  if (accepted.length === 1) return ok(accepted[0]);
   if (accepted.length > 1)
-    return {
+    return refused({
       message: `どの形か決まりません: この行は ${command.name} の ${String(accepted.length)} 通りの形に当てはまります: ${accepted
         .map((r) => signatureText(command, r.signature))
         .join("; ")}`,
       at: 0,
-    };
+    });
   const failed = results.map(({ signature, given }) => ({
     signature,
     problem: given.problems[0],
@@ -810,21 +808,21 @@ function resolve(
   if (candidates.length > 1 && wanted.length === candidates.length) {
     const { text } = wanted[0].value;
     const names = [...new Set(wanted.map((w) => w.name))].join(" / ");
-    return {
+    return refused({
       message: `${names}: ${joined(
         ...(text === "" ? [] : [text, "は"]),
         listed(wanted.map((w) => describeSchema(w.schema))),
         "のいずれでもありません",
       )}`,
       at: first.problem.at,
-    };
+    });
   }
   const absent = candidates.flatMap(({ problem }) =>
     problem.kind === "missing" ? [problem.parameter] : [],
   );
   if (candidates.length > 1 && absent.length === candidates.length) {
     const names = [...new Set(absent.map((p) => p.name))].join(" / ");
-    return {
+    return refused({
       message: joined(
         command.name,
         "の",
@@ -832,12 +830,12 @@ function resolve(
         `（${listed(absent.map(wantedOf))}）を指定してください`,
       ),
       at: first.problem.at,
-    };
+    });
   }
-  return {
+  return refused({
     message: said(command, first.signature, first.problem),
     at: first.problem.at,
-  };
+  });
 }
 
 function byName({
@@ -995,13 +993,15 @@ function readParts(
   rest: Pick<Invocation, "range" | "text">,
 ): ReadResult {
   const resolved = resolve(command, parts);
-  if (isRefusal(resolved)) return { kind: "refused", ...resolved };
+  if (resolved.kind === "refused")
+    return { kind: "refused", ...resolved.refusal };
+  const accepted = resolved.value;
   return run({
     command,
-    signature: resolved.signature,
+    signature: accepted.signature,
     range: rest.range,
-    ...byName(resolved),
-    ...(resolved.given.stdin ? { stdin: true } : {}),
+    ...byName(accepted),
+    ...(accepted.given.stdin ? { stdin: true } : {}),
     text: rest.text,
   });
 }

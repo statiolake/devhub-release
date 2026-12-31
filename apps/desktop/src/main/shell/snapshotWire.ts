@@ -11,6 +11,7 @@
  * from home. Either way a field leaves main because it is named.
  */
 
+import type { Config } from "../../model/config.js";
 import { agentsOf } from "../../ipc/snapshotReading.js";
 import type { AgentId } from "../../model/ids.js";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../../model/drawnOrder.js";
 import { ANSI_COLOURS } from "../../model/themes/color.js";
 import { drawnAgent, type DrawnAgent } from "../../model/drawnAgent.js";
-import { claudeModel } from "../../model/agentModel.js";
+import { profileRunsOn, startedOn } from "../../model/agentModel.js";
 import {
 	abbreviateHome,
 	type WorkspaceLocation,
@@ -170,24 +171,19 @@ function validateAppearanceWire(
 
 export function agentProfilesWire(
 	profiles: readonly AgentProfile[],
+	starts: Config["agents"],
 ): AgentProfilesWire {
 	const projected: AgentProfileWire[] = profiles.map((profile) => ({
 		id: profile.id,
 		displayName: profile.displayName,
 		kind: profile.kind,
 		presentation: profile.presentation,
-		...modelWire(profile),
+		...profileRunsOn(profile, starts),
 	}));
 	return {
 		availability: "available",
 		profiles: projected,
 	};
-}
-
-/** Its `--model`, as a wire's `model`. */
-function modelWire(profile: AgentProfile): { readonly model?: string } {
-	const model = claudeModel(profile);
-	return model === undefined ? {} : { model };
 }
 
 function agentWire(
@@ -200,7 +196,7 @@ function agentWire(
 		...sent(agent, AGENT_FIELDS),
 		drawn: drawnAgent(agent, children, direct),
 		...(direct ? { direct } : {}),
-		...modelWire(agent.profile),
+		...startedOn(agent.profile),
 		...(agent.lastTurn?.stopped?.kind === "cut" ? { turnCut: true } : {}),
 	};
 }
@@ -238,7 +234,7 @@ export function snapshotWire(
 		throw new SnapshotWireError("snapshot revision is outside the safe range");
 	}
 	const children = agentsOf(snapshot).filter(
-		(agent) => agent.parent !== undefined,
+		(agent) => agent.parentId !== undefined,
 	);
 	const workspaces: WorkspaceWire[] = drawnWorkspaces(
 		snapshot,
@@ -257,7 +253,7 @@ export function snapshotWire(
 			agentWire(
 				agent,
 				directOf,
-				children.filter((child) => child.parent === agent.id),
+				children.filter((child) => child.parentId === agent.id),
 			),
 		),
 		canCreateAgent: workspace.canCreateAgent,

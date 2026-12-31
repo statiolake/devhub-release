@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../../../model/page.js";
+import type { ExtensionKey } from "../../../../model/extensionKey.js";
 import { ASKED_AT_NEXT_INSTALL } from "../../../../model/verbCards.js";
 import type { UpdateAsk } from "../../../../ipc/extensions.js";
 import type { VerbTable } from "../call.js";

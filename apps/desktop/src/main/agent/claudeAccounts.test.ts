@@ -24,12 +24,12 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 	const copies = new Map<string, Map<string, number>>();
 	const copied: string[] = [];
 	const files: SessionFiles = {
-		projects: (dir, session) =>
-			copies.get(session)?.has(dir) === true ? ["-work"] : [],
-		modified: (dir, _project, session) => copies.get(session)?.get(dir),
-		copy: (from, to, project, session) => {
-			copied.push(`${session}: ${from} -> ${to} (${project})`);
-			copies.get(session)?.set(to, now);
+		projects: (dir, sessionId) =>
+			copies.get(sessionId)?.has(dir) === true ? ["-work"] : [],
+		modified: (dir, _project, sessionId) => copies.get(sessionId)?.get(dir),
+		copy: (from, to, project, sessionId) => {
+			copied.push(`${sessionId}: ${from} -> ${to} (${project})`);
+			copies.get(sessionId)?.set(to, now);
 		},
 	};
 	const ids = options.accounts ?? ["a", "b"];
@@ -77,7 +77,7 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 		agentId: anAgentId("agent-1"),
 		name: "Fixer",
 		machine: THIS_MACHINE,
-		profile: anAgentProfileId("a"),
+		profileId: anAgentProfileId("a"),
 		...over,
 	});
 	return {
@@ -108,7 +108,7 @@ describe("ClaudeAccounts", () => {
 		const t = setup();
 		expect(
 			t.accounts.launchEnv(
-				t.start({ profile: anAgentProfileId("other") }),
+				t.start({ profileId: anAgentProfileId("other") }),
 				undefined,
 			),
 		).toBeUndefined();
@@ -128,7 +128,7 @@ describe("ClaudeAccounts", () => {
 		t.accounts.forget(anAgentId("agent-1"));
 		expect(
 			t.accounts.launchEnv(
-				t.start({ profile: anAgentProfileId("c") }),
+				t.start({ profileId: anAgentProfileId("c") }),
 				undefined,
 			),
 		).toEqual({
@@ -169,7 +169,7 @@ describe("ClaudeAccounts", () => {
 		expect(
 			t.accounts.movedTo({
 				agentId: anAgentId("agent-1"),
-				profile: anAgentProfileId("a"),
+				profileId: anAgentProfileId("a"),
 			}),
 		).toBe("Account b");
 		expect(t.notices).toHaveLength(1);

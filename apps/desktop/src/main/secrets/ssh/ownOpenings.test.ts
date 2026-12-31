@@ -1,3 +1,4 @@
+import { askerText } from "../../questions/questions.js";
 import { describe, expect, it, vi } from "vitest";
 import {
 	PASSPHRASE,
@@ -44,7 +45,9 @@ describe("a question of DevHub's own ssh", () => {
 			expect(fake.questions).toHaveLength(1);
 		});
 		expect(opening.standing()).toBe(true);
-		expect(fake.questions[0]!.who).toContain("DevHub の build への接続");
+		expect(askerText(fake.questions[0]!.who)).toContain(
+			"DevHub の build への接続",
+		);
 		fake.register.answer(fake.questions[0]!.id, { word: "1", text: TYPED });
 		await expect(asked).resolves.toBe(TYPED);
 		expect(opening.standing()).toBe(false);

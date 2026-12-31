@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * The keys Chrome and Edge encrypt cookies and saved passwords with, from where
  * each keeps them (`docs/browser.md`, "Importing cookies and passwords from
@@ -99,21 +100,18 @@ export async function cookieKeys(
 	const empty = chromiumKey("", LINUX_ITERATIONS);
 	const v10 = [chromiumKey("peanuts", LINUX_ITERATIONS), empty];
 	const found = await linuxKeyringPassword(browser, run);
-	if (found.password === undefined) {
-		return { keys: { v10, v11: [empty] }, keyringProblem: found.problem };
+	if (found.kind === "refused") {
+		return { keys: { v10, v11: [empty] }, keyringProblem: found.refusal };
 	}
 	return {
-		keys: { v10, v11: [chromiumKey(found.password, LINUX_ITERATIONS), empty] },
+		keys: { v10, v11: [chromiumKey(found.value, LINUX_ITERATIONS), empty] },
 	};
 }
 
 async function linuxKeyringPassword(
 	browser: ChromiumBrowser,
 	run: RunTool,
-): Promise<
-	| { readonly password: Buffer; readonly problem?: undefined }
-	| { readonly password?: undefined; readonly problem: string }
-> {
+): Promise<Result<Buffer>> {
 	const label = safeStorageOf(browser, "linux");
 	const said: string[] = [];
 	let secretTool = "secret-tool がインストールされていません";
@@ -131,7 +129,7 @@ async function linuxKeyringPassword(
 		if (answer.missing) break;
 		secretTool = `Secret Service に「${label}」がありません`;
 		const password = secretOfLabel(answer.stdout, label);
-		if (password !== undefined) return { password };
+		if (password !== undefined) return ok(password);
 	}
 	said.push(secretTool);
 	let kwallet = "kwallet-query がインストールされていません";
@@ -150,12 +148,12 @@ async function linuxKeyringPassword(
 			text.length > 0 &&
 			!text.toString("utf8").toLowerCase().startsWith("failed to read")
 		) {
-			return { password: text };
+			return ok(text);
 		}
 		kwallet = `KWallet（${wallet}）に「${label}」がありません`;
 	}
 	said.push(kwallet);
-	return { problem: `${said.join("。")}。` };
+	return refused(`${said.join("。")}。`);
 }
 
 /** KWallet's wallet for network passwords; `kdewallet` when it does not say. */

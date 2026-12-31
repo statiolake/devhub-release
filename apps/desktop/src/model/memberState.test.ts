@@ -16,11 +16,11 @@ type Said = Omit<AgentSaid, "id">;
 const idle: Said = {};
 const working: Said = { status: "working" };
 const permission: PermissionAsk = {
-  request: requestId("p"),
+  requestId: requestId("p"),
   what: "Bash",
   choices: [],
 };
-const question: QuestionAsk = { request: requestId("q"), questions: [] };
+const question: QuestionAsk = { requestId: requestId("q"), questions: [] };
 const stop: AgentStop = { kind: "failed", reason: bothRead("failed") };
 const agent = (said: Said) => agentAs({ ...said, id: anAgentId("a") });
 type World = Partial<Parameters<typeof memberStateOf>[1]> & {

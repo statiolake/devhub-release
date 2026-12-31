@@ -52,28 +52,19 @@ export function sameRunningTasks(
       task.id === was.id &&
       task.kind === was.kind &&
       task.title === was.title &&
-      task.call === was.call &&
+      task.callId === was.callId &&
       task.startedAt === was.startedAt &&
       task.ended === was.ended &&
-      sameStoppable(task.stoppable, was.stoppable),
+      task.unstoppable === was.unstoppable,
   );
-}
-
-function sameStoppable(
-  one: RunningTask["stoppable"],
-  other: RunningTask["stoppable"],
-): boolean {
-  return one === true || other === true
-    ? one === other
-    : one.reason === other.reason;
 }
 
 /** The entries directly under `parent` (`null` for the top level), in display order. */
 export function childrenOf(
   transcript: Transcript,
-  parent: EntryId | null,
+  parentId: EntryId | null,
 ): readonly TranscriptEntry[] {
-  return transcript.entries.filter((entry) => entryParent(entry) === parent);
+  return transcript.entries.filter((entry) => entryParent(entry) === parentId);
 }
 
 /**
@@ -279,7 +270,7 @@ export function goesOnFrom(transcript: Transcript): EntryId | undefined {
  * shows it (`docs/orchestrator.md`, "The kinds").
  */
 export interface PermissionAsk {
-  readonly request: RequestId;
+  readonly requestId: RequestId;
   readonly what: string;
   readonly choices: readonly RequestChoice[];
 }
@@ -302,7 +293,7 @@ export function fenced(text: string, lang = ""): string {
  * AskUserQuestion, Codex's requestUserInput).
  */
 export interface QuestionAsk {
-  readonly request: RequestId;
+  readonly requestId: RequestId;
   readonly questions: readonly Question[];
 }
 
@@ -324,7 +315,7 @@ export function questionAsk(
 ): QuestionAsk | undefined {
   for (const one of transcript.requests)
     if (one.subject.kind === "question")
-      return { request: one.id, questions: one.subject.questions };
+      return { requestId: one.id, questions: one.subject.questions };
   return undefined;
 }
 
@@ -424,7 +415,7 @@ export function permissionAsk(
     ...(subject.reason === undefined ? [] : [`理由: ${subject.reason}`]),
   ];
   return {
-    request: request.id,
+    requestId: request.id,
     what: lines.join("\n\n"),
     choices: request.choices,
   };
@@ -569,9 +560,9 @@ export function modelContext(transcript: Transcript): ModelContext {
     turnOf(state) === "running" &&
     isMaintenanceTurn(transcript) &&
     ![...ofThisTurn(transcript)].some(isOwnCompaction);
-  const session = transcript.session.sessionId;
+  const sessionId = transcript.session.sessionId;
   return {
-    ...(session === undefined ? {} : { session }),
+    ...(sessionId === undefined ? {} : { session: sessionId }),
     compactions: compactions + (compacting ? 1 : 0),
   };
 }
@@ -611,18 +602,18 @@ export function conversationActivity(
 export function latestPlan(
   transcript: Transcript,
 ):
-  | { readonly entry: EntryId; readonly steps: readonly PlanStep[] }
+  | { readonly entryId: EntryId; readonly steps: readonly PlanStep[] }
   | undefined {
   const { entries } = transcript;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (entry.kind === "tool" && entry.plan !== undefined)
-      return { entry: entry.id, steps: entry.plan };
+      return { entryId: entry.id, steps: entry.plan };
     if (entry.kind !== "assistant") continue;
     for (let block = entry.blocks.length - 1; block >= 0; block -= 1) {
       const candidate = entry.blocks[block]!;
       if (candidate.kind === "plan")
-        return { entry: entry.id, steps: candidate.steps };
+        return { entryId: entry.id, steps: candidate.steps };
     }
   }
   return undefined;
@@ -650,8 +641,8 @@ export function turnAnswers(
       entry.kind === "assistant" &&
       entry.blocks.some((block) => block.kind === "text")
     ) {
-      const pieces = open.get(entry.parent);
-      if (pieces === undefined) open.set(entry.parent, [entry]);
+      const pieces = open.get(entry.parentId);
+      if (pieces === undefined) open.set(entry.parentId, [entry]);
       else pieces.push(entry);
     }
   }

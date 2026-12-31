@@ -132,7 +132,7 @@ export class TaskStates {
 			taken: agentsByTask(this.ports.store.tasks(), agents),
 			sessionsRead: host.sessionsRead(),
 			plan: this.ports.tasks.plan(),
-			leader: this.ports.leader(),
+			leaderId: this.ports.leader(),
 			leaderStarting: telling.leaderReach() === "starting",
 			off: this.ports.mode.mode === "off",
 			away: network.away,

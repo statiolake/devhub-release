@@ -4,7 +4,8 @@ import {
 	aPicture,
 	PNG_START,
 } from "../../../model/conversation.testKit.js";
-import { pendingId } from "../../../model/conversation.js";
+import { type HeldEditor, pendingId } from "../../../model/conversation.js";
+import { aWebSessionId } from "../../../model/ids.testKit.js";
 import { describe, it, expect } from "vitest";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import {
@@ -26,6 +27,8 @@ import {
 } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import { MAYBE_SENT } from "./heldMessages.js";
+
+const PHONE: HeldEditor = { kind: "phone", sessionId: aWebSessionId("S1") };
 
 const pending = (conversation: AgentConversation) =>
 	wordsWaiting(conversation.reading().transcript);
@@ -501,7 +504,7 @@ describe("the person's messages, held", () => {
 		await settle();
 		await conversation.submit("third", []);
 		const [third] = conversation.reading().transcript.pending;
-		await conversation.startEditingPending(third!.id, "window");
+		await conversation.startEditingPending(third!.id, { kind: "window" });
 		expect(conversation.reading().transcript.pending[0]).toMatchObject({
 			state: { kind: "open" },
 		});
@@ -534,20 +537,20 @@ describe("the person's messages, held", () => {
 		await conversation.submit("third", []);
 		await conversation.submit("fourth", []);
 		const [third, fourth] = conversation.reading().transcript.pending;
-		await conversation.startEditingPending(third!.id, "window");
-		await conversation.startEditingPending(fourth!.id, "window");
+		await conversation.startEditingPending(third!.id, { kind: "window" });
+		await conversation.startEditingPending(fourth!.id, { kind: "window" });
 		endTurn(host);
 		await settle();
 		expect(pending(conversation)).toEqual(["third", "fourth"]);
 
-		await conversation.stopEditingPending(third!.id, "window");
+		await conversation.stopEditingPending(third!.id, { kind: "window" });
 		await settle();
 		expect(said(conversation)).toEqual(["first", "second", "third"]);
 		endTurn(host);
 		await settle();
 		expect(pending(conversation)).toEqual(["fourth"]);
 
-		conversation.stopEditingAll("window");
+		conversation.stopEditingAll({ kind: "window" });
 		await settle();
 		expect(said(conversation)).toEqual(["first", "second", "third", "fourth"]);
 		await conversation.stop();
@@ -560,18 +563,18 @@ describe("the person's messages, held", () => {
 		await settle();
 		await conversation.submit("third", []);
 		const [third] = conversation.reading().transcript.pending;
-		await conversation.startEditingPending(third!.id, "phone:S1");
+		await conversation.startEditingPending(third!.id, PHONE);
 		endTurn(host);
 		await settle();
 
-		conversation.stopEditingAll("window");
-		await conversation.stopEditingPending(third!.id, "window");
+		conversation.stopEditingAll({ kind: "window" });
+		await conversation.stopEditingPending(third!.id, { kind: "window" });
 		await settle();
 		expect(conversation.reading().transcript.pending).toMatchObject([
-			{ text: "third", state: { kind: "open", by: "phone:S1" } },
+			{ text: "third", state: { kind: "open", by: PHONE } },
 		]);
 
-		conversation.stopEditingAll("phone:S1");
+		conversation.stopEditingAll(PHONE);
 		await settle();
 		expect(said(conversation)).toEqual(["first", "second", "third"]);
 		await conversation.stop();

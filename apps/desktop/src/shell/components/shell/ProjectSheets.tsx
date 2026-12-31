@@ -94,7 +94,7 @@ export function NewProjectSheet({
 
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       key={`${start ?? ""}:${String(attempt)}`}
       title={NEW_PROJECT}
       question={undefined}
@@ -186,7 +186,7 @@ export function CloneProjectSheet({
   if (asking === "repository") {
     return (
       <Picker
-        preview="none"
+        preview={{ kind: "none" }}
         key={`repository:${String(attempt)}`}
         title={CLONE_A_PROJECT}
         question={undefined}
@@ -229,7 +229,7 @@ export function CloneProjectSheet({
 
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       key={`where:${String(attempt)}`}
       title={cloneTitle(name)}
       question={CHOOSE_THE_PARENT}

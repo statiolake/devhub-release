@@ -260,7 +260,7 @@ async function send(
 		? ports.orchestrator.memberWords.instructAgent(agent.id, text)
 		: undefined;
 	if (instructed !== undefined) {
-		const { task, reach } = instructed;
+		const { taskId: task, reach } = instructed;
 		const kept = `${ports.orchestrator.marks.taskMark(task)} への指示として取っておきました (まだ何も送っていません)。`;
 		return {
 			message:

@@ -18,7 +18,7 @@ import type {
   paletteEntry,
   taskEntry,
 } from "./manifestShape.js";
-import type { ExtensionKey } from "../page.js";
+import type { ExtensionKey } from "../extensionKey.js";
 import type { ShapeOf } from "./shape.js";
 import { goesUp, joinPath, tidyPath } from "../pathNames.js";
 

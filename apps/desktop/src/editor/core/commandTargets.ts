@@ -33,16 +33,12 @@ import { Run } from "./run";
 import { headOfAmount } from "./amount";
 import { linesSelected } from "./lineSpans";
 
-export function normaliseResult(result: Pos | MotionResult): MotionResult {
-  return "pos" in result ? result : { pos: result };
-}
-
 export function hasJumped(entry: MotionEntry, run: Run): boolean {
   return entry.jump === true || run.jumped !== false;
 }
 
 export function leavesBuffer(result: MotionResult, core: EngineCore): boolean {
-  return result.buffer !== undefined && result.buffer !== core.buffer.id;
+  return result.bufferId !== undefined && result.bufferId !== core.buffer.id;
 }
 
 export function isAbsolute(
@@ -141,9 +137,8 @@ export function targetsOf(
       });
       for (const i of cursorsMoved(entry, command.count, set)) {
         const cursor = set.cursors[i];
-        const raw = entry.run(motionRun, cursor, count);
-        if (raw === undefined) continue;
-        const result = normaliseResult(raw);
+        const result = entry.run(motionRun, cursor, count);
+        if (result === undefined) continue;
         if (result.defer !== undefined) {
           result.defer.cancel();
           throw new Error(

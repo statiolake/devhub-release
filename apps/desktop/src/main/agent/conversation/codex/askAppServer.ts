@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../../../model/result.js";
 /** A short-lived `codex app-server`, started for its answers to a few requests. */
 
 import { machineScript } from "../../../runtime/machineScript.js";
@@ -45,13 +46,11 @@ trap 'rm -rf "$d"' EXIT
 
 const GREETING = 1;
 
-export type AppServerAnswer =
-	| { readonly result: unknown }
-	| { readonly refusal: Error };
+export type AppServerAnswer = Result<unknown, Error>;
 
 export function granted(answer: AppServerAnswer): unknown {
-	if ("refusal" in answer) throw answer.refusal;
-	return answer.result;
+	if (answer.kind === "refused") throw answer.refusal;
+	return answer.value;
 }
 
 /**
@@ -122,11 +121,12 @@ export async function askAppServer(
 		if (line.trim() === "") continue;
 		const message = decodeLine(new Reader(undefined), line);
 		if (message.kind === "response")
-			answers.set(message.id, { result: message.result });
+			answers.set(message.id, ok(message.result));
 		else if (message.kind === "error")
-			answers.set(message.id, {
-				refusal: new asked.failure(`${asked.what}: ${refusalWords(message)}`),
-			});
+			answers.set(
+				message.id,
+				refused(new asked.failure(`${asked.what}: ${refusalWords(message)}`)),
+			);
 	}
 	const greeted = answers.get(GREETING);
 	if (greeted !== undefined) granted(greeted);

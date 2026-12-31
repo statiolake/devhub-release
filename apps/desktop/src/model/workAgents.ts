@@ -49,12 +49,12 @@ export function isWorkAgent(
 export function adoption(
   agents: readonly Agent[],
   records: readonly WorkRecord[],
-  orchestrator: AgentId | undefined,
+  orchestratorId: AgentId | undefined,
 ): Agent[] {
   const adopt: Agent[] = [];
   const open = new Set(agents.map((one) => one.id));
   for (const agent of agents) {
-    if (agent.managed || agent.id === orchestrator) continue;
+    if (agent.managed || agent.id === orchestratorId) continue;
     const tie = workTie(agent, records, open);
     if (tie !== undefined && turnReadable(agent)) adopt.push(agent);
   }

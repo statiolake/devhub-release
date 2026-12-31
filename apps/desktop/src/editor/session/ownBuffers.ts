@@ -26,7 +26,7 @@ export function ownBuffer(
 
 export function withOwnBuffer(session: Session, kind: OwnKind): WithBuffer {
   const buffer = ownBuffer(session, kind);
-  if (buffer !== undefined) return { session, buffer };
+  if (buffer !== undefined) return { session, bufferId: buffer };
   return addEntry(session, { kind });
 }
 

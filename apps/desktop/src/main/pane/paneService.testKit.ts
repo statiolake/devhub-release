@@ -26,7 +26,7 @@ import {
 } from "../../model/ids.testKit.js";
 import type { PageId, PaneId, PtyId, SplitId, TabId } from "../../model/ids.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
-import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
+import type { PickAnswer, QuickPickRequestWire } from "../../ipc/quickPick.js";
 import { GrantStore } from "../../model/grantStore.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import {
@@ -171,11 +171,11 @@ const plainStart = (kind: PageKind): NewPageStart => {
 };
 
 /** The page a new pane's `start` makes. */
-function madeOf(pane: PaneId, start: NewPageStart): Page {
-	const id = pageIn(pane);
+function madeOf(paneId: PaneId, start: NewPageStart): Page {
+	const id = pageIn(paneId);
 	switch (start.kind) {
 		case "terminal":
-			return { id, content: { kind: "terminal", ptyId: ptyIn(pane) } };
+			return { id, content: { kind: "terminal", ptyId: ptyIn(paneId) } };
 		case "agent":
 			return { id, content: { kind: "agent", agentId: anAgentId("new") } };
 		case "editor":
@@ -316,7 +316,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	/** The tree as the layout says it; absent: one that holds `panes`. */
 	tree: WorkspacePages | undefined;
 	/** What was recorded of a new pane by the time its program starts. */
-	atStart: ((pane: PaneId) => void) | undefined;
+	atStart: ((paneId: PaneId) => void) | undefined;
 	private add(what: PaneWhat, tabPlace: number, laid?: LaidOut): PaneId {
 		const name = `%${String(this.next)}`;
 		this.next += 1;
@@ -353,7 +353,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 			case "agent":
 				return `new agent ${JSON.stringify(start.agent)}`;
 			case "editor":
-				return `new editor${start.editor.file === undefined ? "" : ` ${start.editor.file.path}`}`;
+				return `new editor${start.editor.on?.kind === "file" ? ` ${start.editor.on.path}` : ""}`;
 			case "browser":
 				return "new browser";
 		}
@@ -379,16 +379,16 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 	private placeOf(tabId: TabId): string {
 		return tabId.replace("tab-", "");
 	}
-	selectTab(_w: string, tab: TabId) {
-		this.acts.push(`select-tab ${this.placeOf(tab)}`);
+	selectTab(_w: string, tabId: TabId) {
+		this.acts.push(`select-tab ${this.placeOf(tabId)}`);
 		return Promise.resolve();
 	}
 	moveTab(_w: string, to: TabPlace) {
 		this.acts.push(`move-tab ${JSON.stringify(to)}`);
 		return Promise.resolve();
 	}
-	joinTab(_w: string, tab: TabId, to: IntoTab) {
-		this.acts.push(`join-tab ${this.placeOf(tab)} ${JSON.stringify(to)}`);
+	joinTab(_w: string, tabId: TabId, to: IntoTab) {
+		this.acts.push(`join-tab ${this.placeOf(tabId)} ${JSON.stringify(to)}`);
 		return Promise.resolve();
 	}
 	renameTab(_w: string, name: string) {
@@ -428,9 +428,9 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		return Promise.resolve();
 	}
 	broadcasting = false;
-	broadcast(_w: string, tab: TabId, to: SwitchWord) {
+	broadcast(_w: string, tabId: TabId, to: SwitchWord) {
 		this.broadcasting = switched(to, this.broadcasting);
-		this.acts.push(`broadcast ${this.placeOf(tab)} ${to}`);
+		this.acts.push(`broadcast ${this.placeOf(tabId)} ${to}`);
 		return Promise.resolve(this.broadcasting);
 	}
 	zoom(_w: string, p: PaneId) {
@@ -539,7 +539,7 @@ function paneClock(): Clock & { timeOut(): void } {
 }
 
 export function setup(
-	answer?: (question: QuickPickRequestWire) => Promise<number | string>,
+	answer?: (question: QuickPickRequestWire) => Promise<PickAnswer>,
 ) {
 	const panes = new FakePanes();
 	const clock = paneClock();

@@ -80,7 +80,7 @@ export interface RecentlyClosedPorts {
 	readonly homeOf: HomeOf;
 	readonly leaving: OpenSessions["leaving"];
 	/** What else is written down of an Agent that closes, on the session it was in. */
-	readonly closing: (agent: Agent, session: SessionId | undefined) => void;
+	readonly closing: (agent: Agent, sessionId: SessionId | undefined) => void;
 	/**
 	 * `Drafts.conversationGone`, written out: a link that `--tell` follows reads
 	 * this class's types, and nothing it reaches may name the keeper of what is
@@ -154,7 +154,11 @@ export class RecentlyClosed {
 		const agent = openAgent(this.#ports.model(), agentId);
 		// What its row says as it is closed: it may be gone after the wait.
 		const name = agent.name;
-		const { session, carries, unread } = await this.#ports.leaving(agentId);
+		const {
+			sessionId: session,
+			carries,
+			unread,
+		} = await this.#ports.leaving(agentId);
 		if (session !== undefined)
 			this.#reopened.delete(sessionKey({ cli: agent.profile.kind, session }));
 		this.#ports.closing(agent, session);
@@ -320,7 +324,7 @@ export class RecentlyClosed {
 				detail: closedEntryDetail(entry, now, this.#homeOf(entry.place)),
 			})),
 		});
-		const entry = entries[chosen];
+		const entry = chosen === undefined ? undefined : entries[chosen];
 		if (entry === undefined) return;
 		await this.reopenEntry(entry);
 	}
@@ -604,11 +608,11 @@ export class RecentlyClosed {
 		if (workspace !== undefined && isFollowedKind(agent.profile_kind)) {
 			const on = await this.#ports.sessionsProfile(place, agent.profile_id);
 			if (
-				!(await sessionPresent(on, workspace.root, resumable.value.session))
+				!(await sessionPresent(on, workspace.root, resumable.value.sessionId))
 			) {
 				this.#ports.conversationGone({
 					cli: agent.profile_kind,
-					session: resumable.value.session,
+					session: resumable.value.sessionId,
 				});
 				throw notStartedAgain(agent, {
 					kind: "session_gone",
@@ -620,7 +624,7 @@ export class RecentlyClosed {
 		const created = await this.#startAgain(
 			workspaceId,
 			agent,
-			resumable.value.session,
+			resumable.value.sessionId,
 			at,
 		);
 		if (agent.agent_id !== undefined)
@@ -631,7 +635,7 @@ export class RecentlyClosed {
 	async #startAgain(
 		workspaceId: WorkspaceId,
 		agent: ClosedAgentRecord,
-		session: SessionId,
+		sessionId: SessionId,
 		at: AgentSpot | undefined,
 	): Promise<AgentId> {
 		// A task's member reopened goes on as that task's: its entry takes
@@ -643,20 +647,20 @@ export class RecentlyClosed {
 					(entry) =>
 						recordTakes(
 							entry,
-							{ id: agent.agent_id, session },
+							{ id: agent.agent_id, session: sessionId },
 							(id) => this.#ports.model().agent(id) !== undefined,
 						) !== undefined,
 				),
 			);
 		this.#reopened.set(
-			sessionKey({ cli: agent.profile_kind, session }),
+			sessionKey({ cli: agent.profile_kind, session: sessionId }),
 			agent.carries ?? [],
 		);
 		const created = await this.#ports.askForAgent(
 			{
 				workspaceId,
 				profileId: agent.profile_id,
-				resume: session,
+				resume: sessionId,
 				...(agent.named === true ? { name: agent.display_name } : {}),
 				...(at === undefined ? {} : { at }),
 			},

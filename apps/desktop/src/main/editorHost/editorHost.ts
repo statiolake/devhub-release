@@ -3,7 +3,7 @@
  * its Editor (`regionInstances.ts`) and is answered for that one's Workspace.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { refused } from "../../model/result.js";
 import { commandTitle } from "../../model/commands.js";
 import type { PageId, WorkspaceId } from "../../model/ids.js";
@@ -19,7 +19,7 @@ import { Listeners } from "../../model/listeners.js";
 import { EDITOR_GIT_CALLS } from "../../ipc/editorGit.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { fileManager } from "../../model/machineName.js";
-import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
+import type { PickAnswer, QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { FileRef } from "../../model/workspaceFile.js";
 import {
 	EDITOR_FILE_CALLS,
@@ -132,7 +132,7 @@ export interface EditorHostPorts {
 	setRunSetting(...setting: SettingGiven): number;
 	readonly persistSetting: EditorSettings["persist"];
 	extensionCommands(): readonly EditorCommandWire[];
-	ask(request: QuickPickRequestWire): Promise<number | string>;
+	ask(request: QuickPickRequestWire): Promise<PickAnswer>;
 	/** The page is to live until it has answered (`asking`). */
 	pageWanted(workspaceId: WorkspaceId): void;
 	readonly windowsChanged: Panes["editorWindowsChanged"];
@@ -430,7 +430,7 @@ export class EditorHost {
 		const kept = this.views.get(key);
 		this.views.delete(key);
 		return {
-			workspace: page.workspaceId,
+			workspaceId: page.workspaceId,
 			root: workspace.root,
 			home,
 			...(host === undefined ? {} : { remote: host }),
@@ -611,17 +611,17 @@ export class EditorHost {
 
 	async openWindow(
 		workspaceId: WorkspaceId,
-		window: PageId,
+		windowId: PageId,
 		request: NewEditorWindow,
 	): Promise<void> {
-		await this.asked(workspaceId, { kind: "open", window, ...request });
+		await this.asked(workspaceId, { kind: "open", windowId, ...request });
 	}
 
 	saveWindows(
 		workspaceId: WorkspaceId,
-		windows: readonly PageId[],
+		windowIds: readonly PageId[],
 	): Promise<void> {
-		return this.save(workspaceId, { windows });
+		return this.save(workspaceId, { windowIds });
 	}
 
 	saveUnsaved(workspaceId: WorkspaceId): Promise<void> {
@@ -630,17 +630,17 @@ export class EditorHost {
 
 	private async save(
 		workspaceId: WorkspaceId,
-		what: { readonly windows?: readonly PageId[] },
+		what: { readonly windowIds?: readonly PageId[] },
 	): Promise<void> {
 		await this.asked(workspaceId, { kind: "save", ...what });
 	}
 
 	async closeWindows(
 		workspaceId: WorkspaceId,
-		windows: readonly PageId[],
+		windowIds: readonly PageId[],
 		force: boolean,
 	): Promise<void> {
-		await this.asked(workspaceId, { kind: "close", windows, force });
+		await this.asked(workspaceId, { kind: "close", windowIds, force });
 	}
 
 	showExtension(

@@ -6,7 +6,7 @@
  * beside the service (`main/cli/tell/`).
  */
 
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import { SSH_ORIGIN, SSH_IS_SET_UP, PASSWORD_NOT_KEPT } from "./sshWords.js";
 import { GOAL_PAUSES } from "./goal.js";
 import { NO_VISUAL_FLAG, pictureReference } from "./escalationVisuals.js";
@@ -33,7 +33,6 @@ import {
   ITS_OWN_WINS,
 } from "./grants.js";
 import { BROWSER_VERB_CARDS, type BrowserTaken } from "./browserVerbCards.js";
-import { MODEL_ALIASES, ONLY_CLAUDES } from "./agentModel.js";
 import {
   ORCHESTRATOR_MODES,
   SAVING_FORK_CAP,
@@ -101,6 +100,7 @@ import {
   memoryLine,
   metaPairs,
   typedAgentName,
+  typedEffort,
   typedModelName,
   typedNodes,
   oneOf,
@@ -337,7 +337,11 @@ const TEXT_MISSING = (synopsis: string): string =>
 
 const MODES = ORCHESTRATOR_MODES.map(({ mode }) => mode);
 
-const ANY_MODEL = `${MODEL_ALIASES.join("|")}|<id>`;
+/** What a new Agent runs on, over its profile's own. */
+const RUNS_ON_FLAGS = [
+  flag("model", { shown: "<m>", reads: typedModelName }),
+  flag("effort", { shown: "<e>", reads: typedEffort }),
+] as const;
 
 /** In the place of a goal. */
 export const GOAL_ACTIONS = [...GOAL_PAUSES, "clear"] as const;
@@ -380,7 +384,7 @@ export const EXEC_EXAMPLE =
   "例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/";
 
 export const switchedTo = (p: string): string =>
-  `CLI は ${p} の環境変数・シークレット・アカウントで起動し直し、モデルは ${p} のもの (${p} の --model、なければ既定) で、前に --model で選んだモデルは引き継がない`;
+  `CLI は ${p} の環境変数・シークレット・アカウントで起動し直し、モデルと effort は ${p} のもの (${p} の引数、なければ既定) で、前に --model と --effort で選んだものは引き継がない`;
 
 /** Checked here so a bad one is a usage error. */
 const storedRefUri = (text: string): string => storedRef(text).uri;
@@ -422,7 +426,7 @@ const NEW_AGENT = [
   toggle("managed"),
   toggle("unmanaged"),
   flag("task", { shown: "<t>", reads: typedTask }),
-  flag("model", { shown: ANY_MODEL, reads: typedModelName }),
+  ...RUNS_ON_FLAGS,
   flag("branch", { shown: "<b>" }),
   flag("worktree-name", { shown: "<folder>" }),
 ] as const;
@@ -469,7 +473,7 @@ export const ROOT_BRANCH = "--branch もあればそれに切り替え、なけ�
 
 export const CHILD_IS_USED = "CLI のサブエージェントと同じに使う";
 export const CHILD_ON_ANOTHER =
-  "別のモデルや別の CLI に頼むときだけ --profile か --model を付ける";
+  "別のモデルや別の CLI に頼むときだけ --profile を付け、そのプロファイルの値を変えるなら --model、--effort も付ける";
 
 /** An edge's two ends, whichever is first. */
 const EDGES = {
@@ -709,10 +713,11 @@ export const VERB_CARDS = {
           arg("task"),
           turn(10),
           arg("model"),
+          arg("effort"),
           turn(10),
           maybe(arg("branch"), arg("worktree-name")),
         ],
-        text: `エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。${MANAGED_OR_NOT}。--unmanaged はマスター自身のターミナルからだけ: ${LEADERS_SIDE} からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (${TUI_BY_KIND})。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。${ONE_AGENT_PER_TASK}: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、${PROFILE_CHOSEN_BY} (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。${ISSUES_TASK_BY_ASSIGN} (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。${FOLDER_NOT_OPEN}: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして${NOT_TAKEN_TO}開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (${ONLY_CLAUDES}。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る`,
+        text: `エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。${MANAGED_OR_NOT}。--unmanaged はマスター自身のターミナルからだけ: ${LEADERS_SIDE} からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (${TUI_BY_KIND})。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。${ONE_AGENT_PER_TASK}: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、${PROFILE_CHOSEN_BY} (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。${ISSUES_TASK_BY_ASSIGN} (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。${FOLDER_NOT_OPEN}: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして${NOT_TAKEN_TO}開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。モデルと effort は --profile のもの (profile list に出る) で始まり、--model と --effort を付けるとそれぞれ置き換わる (Claude と Codex のプロファイル。--model は Claude なら haiku・sonnet・opus・fable か完全な id、Codex なら完全なモデル名)。再起動・再開をまたいで残り、agent list に出る`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -735,10 +740,11 @@ export const VERB_CARDS = {
           arg("name"),
           arg("profile"),
           arg("model"),
+          arg("effort"),
           arg("resume"),
           arg("background"),
         ],
-        text: `子エージェントを始めて、自分の作業の一部を頼む (${CHILD_IS_USED})。要るのは --text だけ: フォルダ・プロファイル・モデルは自分と同じになり、${CHILD_ON_ANOTHER}。子は自分の会話の中に出て、番を終えてバックグラウンドの作業もなくなると閉じる。その最後の返答がこのコマンドの出力になる。${timeLength(MAX_AGENT_WAIT_SECONDS * 1000)}たっても終わらないか、待つのをやめたら、答えは終わりしだいメッセージで届く (--background は初めからそうする)。--resume は閉じた子の続き (答えの末尾に出る <session>)。子は会話の途中を知らないので、要ることは --text に書く。何体でも同時に頼めるが、同じファイルを同時に編集させない。子は子を始められない`,
+        text: `子エージェントを始めて、自分の作業の一部を頼む (${CHILD_IS_USED})。要るのは --text だけ: フォルダ・プロファイル・モデル・effort は自分と同じになり、${CHILD_ON_ANOTHER}。子は自分の会話の中に出て、番を終えてバックグラウンドの作業もなくなると閉じる。その最後の返答がこのコマンドの出力になる。${timeLength(MAX_AGENT_WAIT_SECONDS * 1000)}たっても終わらないか、待つのをやめたら、答えは終わりしだいメッセージで届く (--background は初めからそうする)。--resume は閉じた子の続き (答えの末尾に出る <session>)。子は会話の途中を知らないので、要ることは --text に書く。何体でも同時に頼めるが、同じファイルを同時に編集させない。子は子を始められない`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -758,7 +764,7 @@ export const VERB_CARDS = {
         }),
         flag("name", { shown: "<n>", reads: typedAgentName }),
         flag("profile", { shown: "<p>" }),
-        flag("model", { shown: ANY_MODEL, reads: typedModelName }),
+        ...RUNS_ON_FLAGS,
         flag("resume", { shown: "<session>" }),
         toggle("background"),
       ],
@@ -1164,7 +1170,7 @@ export const VERB_CARDS = {
     spelled: "agent restart",
     help: [
       {
-        text: `行のメニューと同じにセッションを再起動する (エージェントは自分を閉じたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は${SAME_CLI_ONLY} (profile list): 同じセッションを <p> で続け、エージェントとペーンは残る。${switchedTo("<p>")}。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルを言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)`,
+        text: `行のメニューと同じにセッションを再起動する (エージェントは自分を閉じたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は${SAME_CLI_ONLY} (profile list): 同じセッションを <p> で続け、エージェントとペーンは残る。${switchedTo("<p>")}。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルと effort を言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1249,16 +1255,18 @@ export const VERB_CARDS = {
           arg("name"),
           arg("prompt"),
           arg("model"),
+          arg("effort"),
           next(
             as("session", "%<t>|<agent>"),
             arg("profile"),
             arg("prompt"),
             arg("model"),
+            arg("effort"),
             turn(13),
             as("workspace", "<clone>"),
           ),
         ],
-        text: `タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデル (その --model、なければ既定) で続ける。セッションが動いていたモデルは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは${NOT_TAKEN_TO}ワークスペースとして開く。--workspace は探す場所: ワークスペースか、${UNOPENED} (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)`,
+        text: `タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデルと effort (その引数、なければ既定) で続ける (--model、--effort で置き換えられる)。セッションが動いていたものは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは${NOT_TAKEN_TO}ワークスペースとして開く。--workspace は探す場所: ワークスペースか、${UNOPENED} (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1280,7 +1288,7 @@ export const VERB_CARDS = {
         flag("profile", { shown: "<p>" }),
         flag("name", { shown: "<n>", reads: typedAgentName }),
         flag("prompt", { shown: "<text>", stdin: true }),
-        flag("model", { shown: "<m>", reads: typedModelName }),
+        ...RUNS_ON_FLAGS,
       ],
     },
   },
@@ -1351,7 +1359,8 @@ export const VERB_CARDS = {
           turn(13),
           arg("task"),
           arg("offline"),
-          as("model", "<m>"),
+          arg("model"),
+          arg("effort"),
           turn(13),
           words("([] 以外は必須)"),
           next(
@@ -1364,7 +1373,7 @@ export const VERB_CARDS = {
             arg("offline"),
           ),
         ],
-        text: `Issue か pull request を新しいエージェントに渡す (${defaultKeysSaid("open_issue_picker")}): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (${ROOT_BRANCH})。コードのリポジトリは --repo (${REPOSITORY_URL_FORM})、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (${DEFAULT_ACTION_ID}: Issue を読んで実装する) で、${ACTION_SENT} (レビューのシートなし)。${NO_ACTION} は何も伝えない。--managed / --unmanaged、--model は agent new と同じ。--worktree-name は worktree を${BESIDE_THE_CLONE}く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う`,
+        text: `Issue か pull request を新しいエージェントに渡す (${defaultKeysSaid("open_issue_picker")}): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (${ROOT_BRANCH})。コードのリポジトリは --repo (${REPOSITORY_URL_FORM})、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (${DEFAULT_ACTION_ID}: Issue を読んで実装する) で、${ACTION_SENT} (レビューのシートなし)。${NO_ACTION} は何も伝えない。--managed / --unmanaged、--model、--effort は agent new と同じ。--worktree-name は worktree を${BESIDE_THE_CLONE}く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う`,
       },
     ],
     for: ["leader", "member", "anyone"],

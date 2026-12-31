@@ -253,7 +253,9 @@ async function raise(
 			: {
 					suppress: {
 						event: command.suppress.event,
-						subject: command.suppress.pr ?? "",
+						...(command.suppress.pr === undefined
+							? {}
+							: { pull: command.suppress.pr }),
 					},
 				}),
 		origin,
@@ -335,7 +337,7 @@ async function screenEscalation(
 	const done = ports.orchestrator.escalations.screen(
 		call.escalation(command.id).id,
 		{
-			by: agentId,
+			agentId,
 			reason: command.reason,
 		},
 	);

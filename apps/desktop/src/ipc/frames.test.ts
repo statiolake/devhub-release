@@ -10,11 +10,15 @@ import {
 } from "./frames.js";
 
 const FRAMES: readonly LinkFrame[] = [
-	{ port: 0, message: { jsonrpc: "2.0", id: 1, method: "initialize" } },
-	{ port: 7, message: "héllo — 世界" },
-	{ port: 7, end: true },
-	{ port: 4_294_967_295, message: null },
-	{ port: 2, message: [1, 2.5, false] },
+	{
+		kind: "message",
+		port: 0,
+		message: { jsonrpc: "2.0", id: 1, method: "initialize" },
+	},
+	{ kind: "message", port: 7, message: "héllo — 世界" },
+	{ kind: "end", port: 7 },
+	{ kind: "message", port: 4_294_967_295, message: null },
+	{ kind: "message", port: 2, message: [1, 2.5, false] },
 ];
 
 const joined = (frames: readonly LinkFrame[]): Uint8Array =>
@@ -36,15 +40,15 @@ function framed(body: string): Uint8Array {
 
 describe("link frames", () => {
 	it("are a big-endian length, then the JSON", () => {
-		const bytes = encodeLinkFrame({ port: 3, message: "a" });
-		const body = '{"port":3,"message":"a"}';
+		const bytes = encodeLinkFrame({ kind: "message", port: 3, message: "a" });
+		const body = '{"kind":"message","port":3,"message":"a"}';
 		expect([...bytes.subarray(0, 4)]).toEqual([0, 0, 0, body.length]);
 		expect(new TextDecoder().decode(bytes.subarray(4))).toBe(body);
 		expect(
 			new TextDecoder().decode(
-				encodeLinkFrame({ port: 3, end: true }).subarray(4),
+				encodeLinkFrame({ kind: "end", port: 3 }).subarray(4),
 			),
-		).toBe('{"port":3,"end":true}');
+		).toBe('{"kind":"end","port":3}');
 	});
 
 	it("are read back whole when the bytes are split at every boundary", () => {
@@ -72,32 +76,33 @@ describe("link frames", () => {
 
 	it("count a frame not yet whole as pending", () => {
 		const reader = new LinkFrameReader();
-		const bytes = encodeLinkFrame({ port: 1, message: "x" });
+		const bytes = encodeLinkFrame({ kind: "message", port: 1, message: "x" });
 		expect(reader.push(bytes.subarray(0, 6))).toEqual([]);
 		expect(reader.pendingBytes).toBe(6);
 	});
 
 	it("refuse what JSON cannot carry, and a port that is not a whole number", () => {
-		expect(() => encodeLinkFrame({ port: 1, message: undefined })).toThrow(
-			LinkFrameError,
-		);
-		expect(() => encodeLinkFrame({ port: -1, message: 1 })).toThrow(
-			LinkFrameError,
-		);
-		expect(() => encodeLinkFrame({ port: 1.5, message: 1 })).toThrow(
-			LinkFrameError,
-		);
+		expect(() =>
+			encodeLinkFrame({ kind: "message", port: 1, message: undefined }),
+		).toThrow(LinkFrameError);
+		expect(() =>
+			encodeLinkFrame({ kind: "message", port: -1, message: 1 }),
+		).toThrow(LinkFrameError);
+		expect(() =>
+			encodeLinkFrame({ kind: "message", port: 1.5, message: 1 }),
+		).toThrow(LinkFrameError);
 	});
 
 	it.each([
 		["not JSON", "{port"],
 		["not an object", "[1]"],
-		["a port that is no number", '{"port":"1","message":1}'],
-		["a negative port", '{"port":-1,"message":1}'],
-		["neither message nor end", '{"port":1}'],
-		["both message and end", '{"port":1,"message":1,"end":true}'],
-		["an end that is not true", '{"port":1,"end":false}'],
-		["a key of its own", '{"port":1,"message":1,"extra":2}'],
+		["a port that is no number", '{"kind":"message","port":"1","message":1}'],
+		["a negative port", '{"kind":"message","port":-1,"message":1}'],
+		["no kind", '{"port":1,"message":1}'],
+		["a message without one", '{"kind":"message","port":1}'],
+		["an end with a message", '{"kind":"end","port":1,"message":1}'],
+		["a kind there is not", '{"kind":"over","port":1}'],
+		["a key of its own", '{"kind":"message","port":1,"message":1,"extra":2}'],
 	])("refuse a body that is %s", (_name, body) => {
 		expect(() => new LinkFrameReader().push(framed(body))).toThrow(
 			LinkFrameError,
@@ -115,8 +120,8 @@ describe("link frames", () => {
 			LinkFrameError,
 		);
 		// And nothing after a broken frame is read as a frame.
-		expect(() => reader.push(encodeLinkFrame({ port: 1, message: 1 }))).toThrow(
-			LinkFrameError,
-		);
+		expect(() =>
+			reader.push(encodeLinkFrame({ kind: "message", port: 1, message: 1 })),
+		).toThrow(LinkFrameError);
 	});
 });

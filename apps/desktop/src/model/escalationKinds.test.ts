@@ -87,7 +87,7 @@ describe("an escalation's answers, by role", () => {
 
 describe("a mute of one card", () => {
   const PR = linkId("https://github.com/acme/app/pull/1");
-  const mute = (event: RowKind) => ({ event, subject: PR });
+  const mute = (event: RowKind) => ({ event, cardId: PR });
 
   it("holds each event about that card, whatever its marks add, and no other card's", () => {
     const under = (card: string): Condition<"pr_under_closed_issue"> =>

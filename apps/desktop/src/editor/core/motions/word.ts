@@ -159,7 +159,7 @@ function result(
   ok: boolean,
   type: Charwise,
   operatorGoesOn: boolean,
-): Pos | MotionResult | undefined {
+): MotionResult | undefined {
   let pos = w.pos;
   const moved = !posEquals(pos, from);
   const goesOn = ctx.operator !== undefined && operatorGoesOn;

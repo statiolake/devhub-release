@@ -122,7 +122,7 @@ export class ChildThreads {
 
 	/** The first thread the call `spawn` started, the one its entry is drawn for. */
 	startedBy(spawn: EntryId): string | undefined {
-		return [...this.parents].find(([, parent]) => parent === spawn)?.[0];
+		return [...this.parents].find(([, parentId]) => parentId === spawn)?.[0];
 	}
 
 	/**
@@ -155,9 +155,9 @@ export class ChildThreads {
 		return this.parents.get(threadId);
 	}
 
-	under(threadId: string | null): { readonly parent: EntryId | null } {
+	under(threadId: string | null): { readonly parentId: EntryId | null } {
 		return {
-			parent: threadId === null ? null : (this.parentOf(threadId) ?? null),
+			parentId: threadId === null ? null : (this.parentOf(threadId) ?? null),
 		};
 	}
 
@@ -219,11 +219,10 @@ export class ChildThreads {
 							id: entry.id,
 							kind: "subagent" as const,
 							title: entry.spawns.label,
-							call: entry.id,
-							stoppable:
-								this.runningThreadsOf(entry.id).length > 0
-									? (true as const)
-									: { reason: SUBAGENT_TURN_UNKNOWN },
+							callId: entry.id,
+							...(this.runningThreadsOf(entry.id).length > 0
+								? {}
+								: { unstoppable: SUBAGENT_TURN_UNKNOWN }),
 						},
 					]
 				: [],
@@ -277,9 +276,9 @@ export class ChildThreads {
 	}
 
 	runningThreadsOf(spawn: EntryId): readonly [string, string][] {
-		return [...this.parents].flatMap(([thread, parent]) => {
+		return [...this.parents].flatMap(([thread, parentId]) => {
 			const turn = this.turns.get(thread);
-			return parent === spawn && turn !== undefined ? [[thread, turn]] : [];
+			return parentId === spawn && turn !== undefined ? [[thread, turn]] : [];
 		});
 	}
 }

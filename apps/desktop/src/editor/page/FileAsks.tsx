@@ -23,8 +23,8 @@ export function FileAsks({
         // Compared with the disk, the file's answers are the comparison's
         // own; a close typed there still asks.
         const asks = controller.files
-          .asks(m.buffer)
-          .filter((one) => !compared || one.key === unsavedKey(m.buffer));
+          .asks(m.bufferId)
+          .filter((one) => !compared || one.key === unsavedKey(m.bufferId));
         if (asks.length === 0) return null;
         return (
           <section

@@ -318,21 +318,20 @@ export class TaskTelling {
 			kind: "unread",
 			reason: failureReason(error, "reading what an agent said back"),
 		});
-		const of = (turn: LastWords): ToldWords =>
-			turn === "gone" || turn === "not_found"
-				? { kind: turn }
-				: {
-						...(turn.over
-							? {
-									kind: "said" as const,
-									text: turn.text ?? "",
-									...(turn.outcome === "interrupted"
-										? { cut: true as const }
-										: {}),
-								}
-							: { kind: "no_turn" as const }),
-						...(turn.did === undefined ? {} : { did: turn.did }),
-					};
+		const of = (last: LastWords): ToldWords => {
+			if (last.kind !== "turn") return last;
+			const { turn } = last;
+			return {
+				...(turn.over
+					? {
+							kind: "said" as const,
+							text: turn.text ?? "",
+							...(turn.outcome === "interrupted" ? { cut: true as const } : {}),
+						}
+					: { kind: "no_turn" as const }),
+				...(turn.did === undefined ? {} : { did: turn.did }),
+			};
+		};
 		const each = rungs.map(
 			(rung): ToldWords | undefined | Promise<ToldWords> => {
 				if (rung.failed === true) return undefined;
@@ -482,10 +481,10 @@ export class TaskTelling {
 	 * the question).
 	 */
 	leaderReach(): "live" | "starting" | "gone" {
-		const leader = this.ports.store.orchestratorAgentId;
-		if (leader === undefined) return "gone";
-		if (this.ports.host.agent(leader) !== undefined) return "live";
-		return this.#leaderListed === leader ? "gone" : "starting";
+		const leaderId = this.ports.store.orchestratorAgentId;
+		if (leaderId === undefined) return "gone";
+		if (this.ports.host.agent(leaderId) !== undefined) return "live";
+		return this.#leaderListed === leaderId ? "gone" : "starting";
 	}
 
 	/** In memory: after a restart, the leader is waited for until it is listed. */

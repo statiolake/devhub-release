@@ -218,21 +218,26 @@ describe("devhub --tell usage: Claude's extra usage", () => {
 describe("the Claude API key", () => {
 	const now = Date.parse("2026-11-05T14:05:00Z");
 	it("says whether it is registered, never the key", () => {
-		expect(usageText({ claudeApiKey: "missing", clis: [] }, now)).toContain(
-			"claude API key: not registered",
-		);
-		expect(usageText({ claudeApiKey: "registered", clis: [] }, now)).toBe(
-			"claude API key: registered",
-		);
 		expect(
-			usageJson({ claudeApiKey: "registered", clis: [] }, now).claudeApiKey,
+			usageText({ claudeApiKey: { kind: "missing" }, clis: [] }, now),
+		).toContain("claude API key: not registered");
+		expect(
+			usageText({ claudeApiKey: { kind: "registered" }, clis: [] }, now),
+		).toBe("claude API key: registered");
+		expect(
+			usageJson({ claudeApiKey: { kind: "registered" }, clis: [] }, now)
+				.claudeApiKey,
 		).toEqual({ registered: true });
 		expect(
-			usageJson({ claudeApiKey: "missing", clis: [] }, now).claudeApiKey,
+			usageJson({ claudeApiKey: { kind: "missing" }, clis: [] }, now)
+				.claudeApiKey,
 		).toEqual({ registered: false });
 	});
 	it("says why it cannot be told, never that it is not registered", () => {
-		const report = { claudeApiKey: { unread: "it is locked" }, clis: [] };
+		const report = {
+			claudeApiKey: { kind: "unread" as const, why: "it is locked" },
+			clis: [],
+		};
 		const text = usageText(report, now);
 		expect(text).toContain("claude API key: cannot be read: it is locked");
 		expect(text).not.toContain("not registered");

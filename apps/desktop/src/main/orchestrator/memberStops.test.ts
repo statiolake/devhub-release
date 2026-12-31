@@ -71,12 +71,12 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		options: Parameters<typeof world>[0] = {},
 		ports: Partial<OrchestratorServicePorts> = {},
 	) => {
-		const starts: { task: TaskId; start: StartCommand }[] = [];
+		const starts: { taskId: TaskId; start: StartCommand }[] = [];
 		const left: { members: ReadonlySet<string> } = { members: new Set() };
 		const run = world({
 			maxRunning: 1,
-			runStart: (task, start) => {
-				starts.push({ task, start });
+			runStart: (taskId, start) => {
+				starts.push({ taskId, start });
 				return Promise.resolve("started");
 			},
 			...options,
@@ -93,12 +93,12 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 	/** Task A, its start handed over, its agent come up and stopped at once. */
 	const stoppedAtStart = async (
 		run: ReturnType<typeof world>,
-		starts: readonly { task: TaskId }[],
+		starts: readonly { taskId: TaskId }[],
 	) => {
 		const a = run.service.tasks.newTask({ title: "上限で止まる" });
 		run.service.memberWords.runBackground(a.id, newAgent(a.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id]);
 		run.service.tasks.bindTask(a.id, WORKER);
 		const resetsAt = run.clock.now() + RESET_IN;
 		stopAtLimit(run, WORKER, resetsAt);
@@ -113,7 +113,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.service.memberWords.runBackground(b.id, newAgent(b.number));
 		run.later(1_000);
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 		const raised = usageLimits(run);
 		expect(raised).toHaveLength(1);
 		expect(raised[0]).toMatchObject({
@@ -158,8 +158,8 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 	it("is never 処理中 while its member stands stopped: a run accepted for it meanwhile is no work", async () => {
 		const { run, starts } = setup({
 			// The run never comes up: it stays accepted, or handed over.
-			runStart: (task, start) => {
-				starts.push({ task, start });
+			runStart: (taskId, start) => {
+				starts.push({ taskId, start });
 				return new Promise(() => undefined);
 			},
 		});
@@ -209,7 +209,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		const b = run.service.tasks.newTask({ title: "次のタスク" });
 		run.service.memberWords.runBackground(b.id, newAgent(b.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 		run.service.tasks.bindTask(b.id, OTHER);
 		run.status(OTHER, "working");
 		closeInStore(run, b.id);
@@ -226,13 +226,13 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.service.memberWords.runBackground(c.id, newAgent(c.number));
 		atWork(run, WORKER);
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 		expect(run.service.ledger.limitOf(a.id)).toBeUndefined();
 		// Its work done, the slot frees.
 		closeInStore(run, a.id);
 		run.status(WORKER, "idle");
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id, c.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id, c.id]);
 	});
 
 	it("leaves its going on to the clock once its task is closed, or is a tracking one", async () => {
@@ -335,7 +335,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		const task = run.store.task(a.id);
 		expect(run.service.ledger.limitOf(a.id)).toBeUndefined();
 		// DevHub starts nobody itself: the leader chooses the next profile.
-		expect(starts.map((one) => one.task)).toEqual([a.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id]);
 		expect(task?.agents.map((one) => one.agentId)).not.toContain(WORKER);
 		expect(task?.instruction).toEqual([
 			expect.objectContaining({
@@ -365,10 +365,13 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 	});
 
 	/** Under another id. */
-	const resumedAs = (run: ReturnType<typeof world>, task: TaskId): AgentId => {
+	const resumedAs = (
+		run: ReturnType<typeof world>,
+		taskId: TaskId,
+	): AgentId => {
 		const now = anAgentId("c0ffee00-0000-4000-8000-000000000000");
 		run.agents.push(aWorldAgent(now, { name: "resumed" }));
-		run.service.tasks.succeedTaskAgent(task, WORKER, now);
+		run.service.tasks.succeedTaskAgent(taskId, WORKER, now);
 		closeIn(run, WORKER);
 		return now;
 	};
@@ -414,7 +417,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		const NEXT = anAgentId("c0ffee00-0000-4000-8000-000000000000");
 		const told: string[] = [];
 		const { run, starts } = setup({
-			worker: { status: "idle", session: sessionId("s1") },
+			worker: { status: "idle", sessionId: sessionId("s1") },
 			resumeMember: ({ agentId, text }) => {
 				told.push(text);
 				run.agents.push(aWorldAgent(NEXT, { name: "resumed" }));
@@ -424,7 +427,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		});
 		const { a } = await stoppedAtStart(run, starts);
 		observeAll(run, [
-			followed(WORKER, { name: "fix", session: sessionId("s1") }),
+			followed(WORKER, { name: "fix", sessionId: sessionId("s1") }),
 		]);
 		closeIn(run, WORKER);
 		run.pass(RESET_IN + 60_000);
@@ -632,12 +635,12 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 	const standing = (run: ReturnType<typeof world>, id = WORKER) =>
 		stops(run, id).filter(troubleOpen);
 	const setup = (ports: Partial<OrchestratorServicePorts> = {}) => {
-		const starts: { task: TaskId; start: StartCommand }[] = [];
+		const starts: { taskId: TaskId; start: StartCommand }[] = [];
 		const restarted: string[] = [];
 		const run = world({
 			maxRunning: 1,
-			runStart: (task, start) => {
-				starts.push({ task, start });
+			runStart: (taskId, start) => {
+				starts.push({ taskId, start });
 				return Promise.resolve("started");
 			},
 			ports: {
@@ -656,12 +659,12 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 	 */
 	const stoppedAtStart = async (
 		run: ReturnType<typeof world>,
-		starts: readonly { task: TaskId }[],
+		starts: readonly { taskId: TaskId }[],
 	) => {
 		const a = run.service.tasks.newTask({ title: "サインインが切れる" });
 		run.service.memberWords.runBackground(a.id, newAgent(a.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id]);
 		run.service.tasks.bindTask(a.id, WORKER);
 		signOut(run, WORKER);
 		return { a };
@@ -675,7 +678,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		run.later(1_000);
 		await nextMoment();
 		// The one slot is free: B starts while A waits on the person.
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 		const raised = standing(run);
 		expect(raised).toHaveLength(1);
 		expect(raised[0]).toMatchObject({
@@ -736,7 +739,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const b = run.service.tasks.newTask({ title: "次のタスク" });
 		run.service.memberWords.runBackground(b.id, newAgent(b.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id]);
 	});
 
 	it("「再試行」, while its CLI is being started again: nothing is sent to the member, its task holds no slot, and no second report stands", async () => {
@@ -783,7 +786,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const [stop] = standing(run);
 		const resolve = () =>
 			run.service.troubles.answerTrouble(stop!.id, {
-				by: "leader",
+				by: { kind: "leader" },
 				text: "進めてよい",
 				reason: "動いている",
 			});
@@ -842,7 +845,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const b = run.service.tasks.newTask({ title: "次のタスク" });
 		run.service.memberWords.runBackground(b.id, newAgent(b.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 	});
 
 	it("is closed by DevHub (over), telling no one, once the stop no longer reads: the CLI started again from the agent's own notice", async () => {
@@ -967,7 +970,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const b = run.service.tasks.newTask({ title: "次のタスク" });
 		run.service.memberWords.runBackground(b.id, newAgent(b.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id, b.id]);
 		// The person's words are held, never written where they would wait for ever.
 		run.to.length = 0;
 		run.service.memberWords.instruct(a.id, "README も直して");
@@ -1021,7 +1024,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const a = run.service.tasks.newTask({ title: "DevHub が読めない" });
 		run.service.memberWords.runBackground(a.id, newAgent(a.number));
 		await nextMoment();
-		expect(starts.map((one) => one.task)).toEqual([a.id]);
+		expect(starts.map((one) => one.taskId)).toEqual([a.id]);
 		run.service.tasks.bindTask(a.id, WORKER);
 		failOut(run, WORKER, "devhub", "item.content: expected an array");
 		run.later(1_000);
@@ -1056,14 +1059,19 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const revised = run.service.troubles.reviseTrouble(
 			stop!.id,
 			{ markdown: "サインインし直すまで待つ" },
-			"leader",
+			{ kind: "leader" },
 		);
 		expect(revised.markdown).toBe("サインインし直すまで待つ");
 		expect(revised.revisions).toEqual([
-			expect.objectContaining({ by: "leader", markdown: stop!.markdown }),
+			expect.objectContaining({
+				by: { kind: "leader" },
+				markdown: stop!.markdown,
+			}),
 		]);
 		expect(() =>
-			run.service.troubles.separateTrouble(stop!.id, { by: "person" }),
+			run.service.troubles.separateTrouble(stop!.id, {
+				by: { kind: "person" },
+			}),
 		).toThrow();
 	});
 });

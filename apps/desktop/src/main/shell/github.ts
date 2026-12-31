@@ -4,6 +4,7 @@
  * request's state, and this runs every minute.
  */
 
+import { ok, refused, type Result } from "../../model/result.js";
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import type { BranchKnown } from "./branchReadings.js";
 import {
@@ -497,18 +498,19 @@ async function readNodes(
 }
 
 /** One thing asked about, and what GraphQL answered of it. */
-type NodeRead = readonly [Seen, NodeAnswer | GitHubUnavailable];
+type NodeRead = readonly [Seen, Result<NodeAnswer, GitHubUnavailable>];
 
 /**
  * Whether GitHub gave up on the request `answer` came of: it answered with a
  * failure of its own, or with errors that name none of the things asked about.
  * Not a limit, nor a right the token lacks: asking for less changes neither.
  */
-function gaveUp(answer: NodeAnswer | GitHubUnavailable): boolean {
-	if (answer instanceof GitHubUnavailable) return (answer.status ?? 0) >= 500;
+function gaveUp(answer: Result<NodeAnswer, GitHubUnavailable>): boolean {
+	if (answer.kind === "refused") return (answer.refusal.status ?? 0) >= 500;
+	const { errors } = answer.value;
 	return (
-		answer.errors.some((one) => nodeNamed(one) === undefined) &&
-		!answer.errors.some((one) => saysRateLimit(one) || saysScopeMissing(one))
+		errors.some((one) => nodeNamed(one) === undefined) &&
+		!errors.some((one) => saysRateLimit(one) || saysScopeMissing(one))
 	);
 }
 
@@ -543,14 +545,14 @@ async function askNodes(
 		const errors = answer.errors ?? [];
 		return some.map((seen, index) => [
 			seen,
-			{
+			ok({
 				node: answer.data?.nodes?.[index],
 				errors: errors.filter((one) => (nodeNamed(one) ?? index) === index),
-			},
+			}),
 		]);
 	} catch (error: unknown) {
 		if (!(error instanceof GitHubUnavailable)) throw error;
-		return some.map((seen) => [seen, error] as const);
+		return some.map((seen) => [seen, refused(error)] as const);
 	}
 }
 
@@ -561,7 +563,7 @@ async function readDetails(
 	items: ItemAsker,
 	now: number,
 ): Promise<ReadonlyMap<string, GitHubUnavailable>> {
-	const refused = new Map<string, GitHubUnavailable>();
+	const refusals = new Map<string, GitHubUnavailable>();
 	const learned: ItemLearned[] = [];
 	for (const [pull, answer] of await readNodes(
 		pulls,
@@ -569,22 +571,23 @@ async function readDetails(
 		token,
 	)) {
 		try {
-			if (answer instanceof GitHubUnavailable) throw answer;
-			if (answer.errors.length > 0) throw graphQlRefusal(answer.errors);
-			if (!answer.node) throw noPullRequest(pull.where);
+			if (answer.kind === "refused") throw answer.refusal;
+			const { node, errors } = answer.value;
+			if (errors.length > 0) throw graphQlRefusal(errors);
+			if (!node) throw noPullRequest(pull.where);
 			learned.push({
 				item: pull.item,
 				at: now,
 				stamp: pull.stamp,
-				pull: pullSummaryOf(answer.node, pull.where),
+				pull: pullSummaryOf(node, pull.where),
 			});
 		} catch (error: unknown) {
 			if (!(error instanceof GitHubUnavailable)) throw error;
-			refused.set(pull.summary.nodeId, error);
+			refusals.set(pull.summary.nodeId, error);
 		}
 	}
 	items.learn(learned);
-	return refused;
+	return refusals;
 }
 
 /**
@@ -601,7 +604,7 @@ async function readLanes(
 	items: ItemAsker,
 	now: number,
 ): Promise<ReadonlyMap<string, GitHubUnavailable>> {
-	const refused = new Map<string, GitHubUnavailable>();
+	const refusals = new Map<string, GitHubUnavailable>();
 	const scopeMissing = () =>
 		projectScopeMissingAt !== undefined &&
 		now - projectScopeMissingAt < PROJECT_SCOPE_RETRY_MS;
@@ -610,14 +613,14 @@ async function readLanes(
 		: await readNodes(issues, `... on Issue{ ${BOARDS} }`, token);
 	const learned: ItemLearned[] = [];
 	for (const [issue, answer] of answers) {
-		if (answer instanceof GitHubUnavailable) {
-			refused.set(issue.summary.nodeId, answer);
+		if (answer?.kind === "refused") {
+			refusals.set(issue.summary.nodeId, answer.refusal);
 			continue;
 		}
-		const errors = answer?.errors ?? [];
+		const errors = answer?.value.errors ?? [];
 		if (errors.some(saysScopeMissing)) projectScopeMissingAt = now;
 		else if (errors.some(saysRateLimit)) {
-			refused.set(issue.summary.nodeId, graphQlRefusal(errors));
+			refusals.set(issue.summary.nodeId, graphQlRefusal(errors));
 			continue;
 		}
 		// What came beside a complaint is not known to be all of it.
@@ -625,11 +628,11 @@ async function readLanes(
 			? { boards: [], boardsUnread: "unreadable" }
 			: errors.length > 0
 				? BOARDS_UNREAD
-				: boardsOf(answer?.node);
+				: boardsOf(answer?.value.node);
 		learned.push({ item: issue.item, at: now, stamp: issue.stamp, boards });
 	}
 	items.learn(learned);
-	return refused;
+	return refusals;
 }
 
 /** What was asked for is not on GitHub, or not for this account: said of it by name. */

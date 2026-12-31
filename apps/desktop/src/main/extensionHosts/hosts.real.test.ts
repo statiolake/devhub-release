@@ -239,7 +239,9 @@ describe("the host program on its own", () => {
 
 	it("ends, with 1 and why, on a frame for a port it does not have", async () => {
 		const { child, exited } = linkHost();
-		child.stdin.write(encodeLinkFrame({ port: 9, message: null }));
+		child.stdin.write(
+			encodeLinkFrame({ kind: "message", port: 9, message: null }),
+		);
 		const { code, stderr } = await exited;
 		expect(code).toBe(1);
 		expect(stderr).toContain(

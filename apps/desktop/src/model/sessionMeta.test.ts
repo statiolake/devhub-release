@@ -20,11 +20,11 @@ import type { Mend } from "./stateReading.js";
 const DAY = 24 * 60 * 60 * 1000;
 
 function record(
-  session: SessionId,
+  sessionId: SessionId,
   at: number,
   meta: Record<string, string> = { parent: "orch" },
 ): SessionMetaRecord {
-  return { kind: "claude", session, meta, at };
+  return { kind: "claude", session: sessionId, meta, at };
 }
 
 describe("session metadata", () => {

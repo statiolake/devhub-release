@@ -367,6 +367,12 @@ export function findBreak(
   );
 }
 
+type BreakFound =
+  | { readonly kind: "none" }
+  | { readonly kind: "at"; readonly span: TextSpan }
+  /** The character typed hangs past the width: the break waits for the next. */
+  | { readonly kind: "postpone" };
+
 function breakIn(
   cells: Cells,
   startPos: number,
@@ -386,8 +392,8 @@ function breakIn(
     // A scan starting inside blanks starts at their end.
     while (startK < 0 && isBlank(cells.at(k)) && isBlank(cells.at(k + 1))) k++;
     const found = scanBack(cells, k, startK, leaderEnd, width, rules);
-    if (found === "postpone") return undefined;
-    if (found !== "none") return found;
+    if (found.kind === "postpone") return undefined;
+    if (found.kind === "at") return found.span;
     if (startK >= 0) return undefined;
     from = from * 2 + 1;
   }
@@ -404,7 +410,7 @@ function scanBack(
   leaderEnd: number,
   width: number,
   rules: BreakRules,
-): TextSpan | "none" | "postpone" {
+): BreakFound {
   const fits = (k: number) => cells.cellsBefore(k) <= width;
   let found: TextSpan | undefined;
   let skip = -1;
@@ -465,9 +471,9 @@ function scanBack(
         if (allowed) break;
         if (!allowBefore(cp(cc)) && rules.hang) {
           // One punctuation may hang past the width; typed, it waits.
-          if (k === startK) return "postpone";
+          if (k === startK) return { kind: "postpone" };
           const next = cells.at(k + 1);
-          if (next === undefined) return "postpone";
+          if (next === undefined) return { kind: "postpone" };
           if (allowBreak(cp(cc), cp(next))) {
             const at = cells.pos(k + 1);
             found = { start: at, end: at };
@@ -479,7 +485,7 @@ function scanBack(
     if (k === 0) break;
     k--;
   }
-  return found ?? "none";
+  return found === undefined ? { kind: "none" } : { kind: "at", span: found };
 }
 
 /** The blanks of `cells` screen cells from column `from`, as `editor.insert_spaces` and the tab width make them: an indent, from column 0. */

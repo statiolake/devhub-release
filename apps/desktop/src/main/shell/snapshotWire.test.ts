@@ -6,6 +6,8 @@
  * `model/closeFailureWords.test.ts`.
  */
 
+import { defaultConfig } from "../../model/config.js";
+const BUILT_IN_AGENTS = defaultConfig().agents;
 import { domainRefusal, agentRefusal } from "../../model/requestRefusals.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -212,7 +214,7 @@ describe("a field nobody listed", () => {
 			]),
 			...unlisted,
 			sidebar: { width: 248, collapsed: false, ...unlisted },
-			smartButtons: { gui: { right: 1, bottom: 2, ...unlisted } },
+			smartButtons: { gui: { kind: "free", right: 1, bottom: 2, ...unlisted } },
 			orchestratorView: {
 				view: { kind: "graph", popover: aNode("t1"), ...unlisted },
 				arrived: "open",
@@ -353,28 +355,28 @@ describe("where the Smart Buttons were dragged, across the wire", () => {
 		);
 
 	it("carries a place, and a put-back as no place", () => {
-		expect(place({ right: 20, bottom: 30 })).toEqual({
+		expect(place({ kind: "free", right: 20, bottom: 30 })).toEqual({
 			kind: "place_smart_buttons",
-			spot: { right: 20, bottom: 30 },
+			spot: { kind: "free", right: 20, bottom: 30 },
 		});
-		expect(place({ anchored: "top", along: 40 })).toEqual({
+		expect(place({ kind: "anchored", edge: "top", along: 40 })).toEqual({
 			kind: "place_smart_buttons",
-			spot: { anchored: "top", along: 40 },
+			spot: { kind: "anchored", edge: "top", along: 40 },
 		});
 		expect(place()).toEqual({ kind: "place_smart_buttons" });
 	});
 
 	it("refuses a place that is not one", () => {
-		expect(() => place({ right: -3, bottom: 0 })).toThrow(
+		expect(() => place({ kind: "free", right: -3, bottom: 0 })).toThrow(
 			/fault of DevHub's own/u,
 		);
-		expect(() => place({ anchored: "under", along: 0 })).toThrow(
+		expect(() => place({ kind: "anchored", edge: "under", along: 0 })).toThrow(
 			/fault of DevHub's own/u,
 		);
-		expect(() => place({ anchored: "top", along: -1 })).toThrow(
+		expect(() => place({ kind: "anchored", edge: "top", along: -1 })).toThrow(
 			/fault of DevHub's own/u,
 		);
-		expect(() => place({ right: "20", bottom: 0 })).toThrow(
+		expect(() => place({ kind: "free", right: "20", bottom: 0 })).toThrow(
 			/fault of DevHub's own/u,
 		);
 		expect(() => place(null)).toThrow(/fault of DevHub's own/u);
@@ -510,12 +512,16 @@ describe("how an Agent is shown, across the wire", () => {
 
 	it("offers each profile's presentation, and no other to choose", () => {
 		const custom = mine;
-		expect(agentProfilesWire([claude, custom]).profiles).toEqual([
+		expect(
+			agentProfilesWire([claude, custom], BUILT_IN_AGENTS).profiles,
+		).toEqual([
 			{
 				id: "claude",
 				displayName: "Claude",
 				kind: "claude",
 				presentation: "gui",
+				model: BUILT_IN_AGENTS.claude.model,
+				effort: BUILT_IN_AGENTS.claude.effort,
 			},
 			{
 				id: "mine",

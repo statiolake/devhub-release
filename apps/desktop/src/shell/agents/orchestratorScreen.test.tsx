@@ -402,11 +402,11 @@ describe("the board in Back and Forward", () => {
     // model, not by the pane's word.
     expect(model.said()).toEqual([
       {
-        type: "show_orchestrator_view",
+        kind: "show_orchestrator_view",
         view: { kind: "graph", popover: aNode("t1") },
         reason: "explicit",
       },
-      { type: "leave_orchestrator_view" },
+      { kind: "leave_orchestrator_view" },
     ]);
   });
 
@@ -420,7 +420,7 @@ describe("the board in Back and Forward", () => {
     fireEvent.click(screen.getByRole("button", { name: "グラフ に戻る" }));
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(model.said().at(-1)).toEqual({
-      type: "leave_orchestrator_view",
+      kind: "leave_orchestrator_view",
     });
   });
 
@@ -519,7 +519,7 @@ describe("the board in Back and Forward", () => {
     rerender(value(withQuestions(BOARD, [])));
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(dispatch).toHaveBeenCalledWith({
-      type: "show_orchestrator_view",
+      kind: "show_orchestrator_view",
       view: { kind: "graph" },
     });
   });

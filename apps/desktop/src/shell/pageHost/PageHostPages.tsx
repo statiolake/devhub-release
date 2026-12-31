@@ -16,7 +16,7 @@
  * own.
  */
 
-import type { ExtensionKey } from "../../model/page";
+import type { ExtensionKey } from "../../model/extensionKey";
 import { keyedPage } from "../window/pageAbout";
 import type { WorkspaceId } from "../../model/ids";
 import { useContext, useEffect, useReducer, useRef, useState } from "react";

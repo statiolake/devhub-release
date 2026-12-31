@@ -58,7 +58,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(board: Partial<OrchestratorBoardWire>, task?: TaskId) {
+function mount(board: Partial<OrchestratorBoardWire>, taskId?: TaskId) {
   mainHasSaid();
   const reportFailure = vi.fn();
   render(
@@ -73,9 +73,9 @@ function mount(board: Partial<OrchestratorBoardWire>, task?: TaskId) {
         snapshot={bareSnapshot({
           workspaces: [openAt("o", "/o", "orch")],
           orchestratorView:
-            task === undefined
+            taskId === undefined
               ? undefined
-              : { view: { kind: "task", id: task }, arrived: "open" },
+              : { view: { kind: "task", id: taskId }, arrived: "open" },
         })}
       />
     </AgentsValueProvider>,

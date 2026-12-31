@@ -3,6 +3,7 @@
  * (`applySnapshot`).
  */
 
+import { runsOnOf } from "./agentModel.js";
 import { pagesFromRecord, pagesToRecord } from "./workspacePagesRecord.js";
 import {
   AppModel,
@@ -54,7 +55,10 @@ function launchProfile(record: AgentStateRecord): AgentProfile {
       record.profile_command ?? record.profile_kind,
       record.profile_args ?? [],
       new Map(Object.entries(record.profile_env ?? {})),
-      record.profile_chosen_model,
+      runsOnOf({
+        model: record.profile_chosen_model,
+        effort: record.profile_chosen_effort,
+      }),
       new Map(Object.entries(record.profile_secret_env ?? {})),
       record.profile_bare === true,
     ),
@@ -166,6 +170,7 @@ export function hydrateModel(
                   extraArgs: ask.extra_args ?? [],
                   ...(ask.resume === undefined ? {} : { resume: ask.resume }),
                   ...(ask.model === undefined ? {} : { model: ask.model }),
+                  ...(ask.effort === undefined ? {} : { effort: ask.effort }),
                 },
               }),
         });
@@ -331,20 +336,31 @@ function snapshotRecord(profile: AgentProfile) {
     ...(profile.secretEnv.size === 0
       ? {}
       : { profile_secret_env: Object.fromEntries(profile.secretEnv) }),
-    ...(profile.chosenModel === undefined
+    ...(profile.chosen.model === undefined
       ? {}
-      : { profile_chosen_model: profile.chosenModel }),
+      : { profile_chosen_model: profile.chosen.model }),
+    ...(profile.chosen.effort === undefined
+      ? {}
+      : { profile_chosen_effort: profile.chosen.effort }),
     ...(profile.bare ? { profile_bare: true } : {}),
   };
 }
 
-function askRecord({ extraArgs, resume, model }: AgentAsk): AgentAskRecord {
+function askRecord({
+  extraArgs,
+  resume,
+  model,
+  effort,
+}: AgentAsk): AgentAskRecord {
   return {
     ...(extraArgs.length === 0 ? {} : { extra_args: [...extraArgs] }),
     ...(resume === undefined ? {} : { resume }),
     ...(model === undefined
       ? {}
       : { model: { name: model.name, chosen: model.chosen } }),
+    ...(effort === undefined
+      ? {}
+      : { effort: { name: effort.name, chosen: effort.chosen } }),
   };
 }
 

@@ -223,10 +223,11 @@ panes in several tabs).
     button there could not be pressed. What a page has in its top right
     corner makes room in one of two ways, each one token:
     - **a row across the page's top** (tabs inside a page, a toolbar, a
-      group's members, the header of a subagent that fills the pane) ends
+      group's members, the header of a subagent that fills the pane or is
+      first in the column) ends
       before the handle at its widest: `--handle-room` at its end, at most
       half of a narrow page;
-    - **anything else** (a column's first header, the find bar, a sheet or a
+    - **anything else** (the find bar, a sheet or a
       popover over the page, text that scrolls) starts under the handle's
       line: `--handle-line` from the page's top. It keeps its whole width.
   - **The mark's contrast**: glyph on its ground over the card 16.3:1

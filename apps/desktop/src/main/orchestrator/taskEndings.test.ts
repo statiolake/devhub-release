@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { command as git } from "../shell/gitRepository.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
@@ -411,14 +412,14 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		/** By `task done`. */
 		const report = async () =>
 			run.service.escalations.byId(
-				(
+				declaredOf(
 					await run.inTurn(() =>
 						run.service.endings.finishTask(task.id, {
 							markdown: REVIEW_BODY,
 							agentId: WORKER,
 						}),
-					)
-				).escalation!.id,
+					),
+				).id,
 			)!;
 		return { run, task, report, finished };
 	};
@@ -1314,50 +1315,50 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			branchHeads: async () => ({ HEAD: `h${String(head++)}` }),
 		});
 		for (let i = 0; i < n; i++) {
-			const agent = anAgentId(
+			const agentId = anAgentId(
 				`${String(i).padStart(8, "0")}-1111-4000-8000-000000000000`,
 			);
 			run.agents.push(
-				aWorldAgent(anAgentId(agent), {
+				aWorldAgent(anAgentId(agentId), {
 					name: `m${String(i)}`,
 					workspaceId: aWorkspaceId(`w${String(i)}`),
 				}),
 			);
 			const task = run.service.tasks.newTask({ title: `t${String(i)}` });
-			run.service.tasks.bindTask(task.id, anAgentId(agent));
-			await run.inTurn(() => undefined, anAgentId(agent));
+			run.service.tasks.bindTask(task.id, anAgentId(agentId));
+			await run.inTurn(() => undefined, anAgentId(agentId));
 			run.service.memberWords.instruct(task.id, "これも見て ![](shot.png)", [
 				shot,
 			]);
-			await run.inTurn(() => undefined, anAgentId(agent));
-			run.service.directTalk.personSent(anAgentId(agent));
-			run.status(agent, "working");
-			run.status(agent, "idle");
+			await run.inTurn(() => undefined, anAgentId(agentId));
+			run.service.directTalk.personSent(anAgentId(agentId));
+			run.status(agentId, "working");
+			run.status(agentId, "idle");
 			await nextMoment();
 			const done = await run.inTurn(
 				() =>
 					run.service.endings.finishTask(task.id, {
 						markdown: REVIEW_BODY,
-						agentId: anAgentId(agent),
+						agentId: anAgentId(agentId),
 					}),
-				anAgentId(agent),
+				anAgentId(agentId),
 			);
 			run.service.leaderTurns.leaderTurnActed({
 				tasks: [task.id],
-				escalations: [done.escalation!.id],
+				escalations: [declaredOf(done).id],
 			});
 			// The direct talk ends (the report is shown to the person once
 			// nobody works on the task: its member's turn on the words it is
 			// left with over).
-			run.service.directTalk.setDirectTalk(anAgentId(agent), false);
-			run.status(agent, "working");
-			run.status(agent, "idle");
+			run.service.directTalk.setDirectTalk(anAgentId(agentId), false);
+			run.status(agentId, "working");
+			run.status(agentId, "idle");
 			await nextMoment();
-			await run.service.answers.give(done.escalation!.id, "完了", "完了");
+			await run.service.answers.give(declaredOf(done).id, "完了", "完了");
 			await nextMoment();
 			expect(run.store.task(task.id)).toBeUndefined();
 			run.routerDone();
-			closeIn(run, agent);
+			closeIn(run, agentId);
 			run.later(1_000);
 			await nextMoment();
 		}

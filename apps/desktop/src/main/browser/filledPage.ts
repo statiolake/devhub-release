@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * What DevHub's own hands do for an Agent on a page DevHub filled a secret
  * into, until the page goes (`docs/secrets.md`, "Logins in the browser"): it is
@@ -124,9 +125,7 @@ const PLACE =
  */
 export function wholeSteps(
 	steps: readonly LocatorStep[],
-):
-	| readonly (LocatorStep & { readonly whole: true })[]
-	| { readonly refused: string } {
+): Result<readonly LocatorStep[]> {
 	for (const step of steps) {
 		const found =
 			step.kind === "css"
@@ -139,11 +138,11 @@ export function wholeSteps(
 						(one) => one === undefined || typeof one === "string",
 					);
 		if (!found)
-			return {
-				refused: `${WHY}、locator は要素を名前の全体でだけ探します: ${JSON.stringify(step.selector ?? "正規表現")} は使えません (値を少しずつ確かめられるため)。getByRole・getByLabel・getByText に文字列の名前を渡すか、CSS なら要素名・id・class と、[name="…"] のような属性の完全一致を使ってください。${UNLOCKED_BY}`,
-			};
+			return refused(
+				`${WHY}、locator は要素を名前の全体でだけ探します: ${JSON.stringify(step.selector ?? "正規表現")} は使えません (値を少しずつ確かめられるため)。getByRole・getByLabel・getByText に文字列の名前を渡すか、CSS なら要素名・id・class と、[name="…"] のような属性の完全一致を使ってください。${UNLOCKED_BY}`,
+			);
 	}
-	return steps.map((step) => ({ ...step, whole: true }));
+	return ok(steps.map((step) => ({ ...step, whole: true })));
 }
 
 export function waitedOut(description: string): string {

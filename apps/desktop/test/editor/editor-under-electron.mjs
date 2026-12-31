@@ -393,8 +393,8 @@ function startFakeHost(contents) {
       fakeHost.tokenIds += 1;
       const resultId = String(fakeHost.tokenIds);
       return at.previousResultId === last
-        ? { resultId, edits: [] }
-        : { resultId, data: fakeHost.tokens };
+        ? { kind: "delta", resultId, edits: [] }
+        : { kind: "whole", resultId, data: fakeHost.tokens };
     }
     if (feature !== "hover") throw new Error(`fake host: ${feature}`);
     return { markdown: "hover from the fake server" };
@@ -824,7 +824,7 @@ function answerTheEditorPage() {
   ipcMain.handle(EDITOR_CALLS.editorEmbedSignature.channel, () => "1");
   ipcMain.handle(EDITOR_CALLS.askEditor.channel, (_event, request) => {
     treeAsked.push(request);
-    return treeAnswers.shift() ?? -1;
+    return treeAnswers.shift() ?? { kind: "cancelled" };
   });
   setInterval(() => {
     if (directoryEvents === undefined || directoryEvents.isDestroyed()) return;
@@ -3406,7 +3406,7 @@ async function main() {
       (await tree()).rows.includes("  z.ts"),
     );
     // In src, where the cursor's file is; a `/` makes a folder on the way.
-    treeAnswers.push("lib/b.ts");
+    treeAnswers.push({ kind: "typed", text: "lib/b.ts" });
     await key("a");
     await until("b.ts made", async () =>
       (await tree()).rows.includes("    b.ts"),
@@ -3422,7 +3422,7 @@ async function main() {
     )
       await key("j");
     assert.equal((await tree()).cursor, join(root, "src", "a.ts"));
-    treeAnswers.push("main.ts");
+    treeAnswers.push({ kind: "typed", text: "main.ts" });
     await key("r");
     await until("renamed", async () =>
       (await tree()).rows.includes("  main.ts"),
@@ -3434,7 +3434,7 @@ async function main() {
     assert.ok(!paths.includes(join(root, "src", "a.ts")));
     await type("G");
     assert.equal((await tree()).cursor, join(root, "README.md"));
-    treeAnswers.push(1);
+    treeAnswers.push({ kind: "row", index: 1 });
     await key("d");
     await sleep(200);
     assert.deepEqual(
@@ -3442,7 +3442,7 @@ async function main() {
       ["ゴミ箱に入れる", "キャンセル"],
     );
     assert.equal(existsSync(join(root, "README.md")), true);
-    treeAnswers.push(0);
+    treeAnswers.push({ kind: "row", index: 0 });
     await key("d");
     await until(
       "README.md gone",
@@ -4967,7 +4967,7 @@ async function main() {
 
     const asked = join(scratch, "remote.asked");
     writeFileSync(asked, readFileSync(big, "utf8"));
-    treeAnswers.push(0);
+    treeAnswers.push({ kind: "row", index: 0 });
     await probe("tabNew()");
     await probe(`open(${JSON.stringify(asked)})`);
     await until(
@@ -4984,7 +4984,7 @@ async function main() {
       /remote\.asked はとても大きなファイルです（12 MB）/u,
     );
     await probe(`ex("bwipe!")`);
-    treeAnswers.push(1);
+    treeAnswers.push({ kind: "row", index: 1 });
     const beforeRefusal = notices.length;
     await probe(`open(${JSON.stringify(asked)})`);
     await until("the refusal", async () =>

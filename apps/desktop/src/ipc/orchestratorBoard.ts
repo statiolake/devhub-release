@@ -87,7 +87,7 @@ export const ESCALATION_FIELDS = {
 	kind: true,
 	step: true,
 	checks: true,
-	suppress: { event: true, subject: true },
+	suppress: { event: true, cardId: true },
 	createdAt: true,
 } as const satisfies SentFields<Escalation>;
 
@@ -238,7 +238,7 @@ export interface TaskAgentWire
 	readonly closing?: true;
 	readonly workspaceLabel?: string;
 	/** The CLI session it last ran. */
-	readonly session?: TaskAgent["sessions"][number];
+	readonly sessionId?: TaskAgent["sessions"][number];
 }
 
 export type TaskPullWire = NamedItem & {
@@ -416,7 +416,7 @@ export interface TroubleWire extends Sent<Trouble, typeof TROUBLE_FIELDS> {
 	 * Its words were revised (`trouble edit`): by whom and when, the latest
 	 * last; the words it had are kept on the report (`Trouble.revisions`).
 	 */
-	readonly revised?: readonly (Sent<TroubleRevision, { at: true; by: true }> & {
+	readonly revised?: readonly (Pick<TroubleRevision, "at" | "by"> & {
 		/** What the Agent `by` is called; absent: no Agent, or one that has gone. */
 		readonly name?: string;
 	})[];

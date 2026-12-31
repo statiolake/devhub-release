@@ -13,7 +13,8 @@ import {
   withoutLeftovers,
 } from "./leftovers.js";
 import { type IdOf, idsByNumber } from "./byIds.js";
-import { archiveByIds, migrateTasksV11 } from "./version11.js";
+import { archiveV11, migrateTasksV11 } from "./version11.js";
+import { archiveV12, migrateTasksV12 } from "./version12.js";
 import {
   migrateTasksV1,
   migrateTasksV2,
@@ -161,7 +162,26 @@ function convertedToCurrent(
   return { file: tasksFromJson(value), said: [] };
 }
 
-/** A tasks file of an older version, each step working on what the one before made. */
+/** Of version 13: its records were kept as today's are, but for who did what to a report. */
+export function readV12(
+  value: Readonly<Record<string, unknown>>,
+): Omit<TasksFileRead, "setAside"> {
+  const converted = migrateTasksV12(value);
+  return {
+    file: converted.file,
+    from: 12,
+    ended: [],
+    archived: archiveV12,
+    said: [
+      saidOf(
+        `who released, moved or revised a report is told by its kind, and a mute names a card only where it is of one`,
+      ),
+      ...converted.said,
+    ],
+  };
+}
+
+/** A tasks file of a version before 12, each step working on what the one before made. */
 export function readOlder(
   parsed: Readonly<Record<string, unknown>>,
   now: number,
@@ -185,7 +205,7 @@ export function readOlder(
     ...read,
     file: withLeftoversTold(precedence.file, leftovers.told, now),
     ended,
-    archived: (text) => archiveByIds(text, idOf),
+    archived: (text) => archiveV11(text, idOf),
     said: [
       ...leftovers.told.said,
       ...endings,

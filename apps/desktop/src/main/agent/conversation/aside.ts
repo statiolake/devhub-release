@@ -61,7 +61,7 @@ export const asideFailed = (cli: string, said: string): string =>
 /** What a session of DevHub's own, forked off the Agent's, is asked. */
 export interface AsideFork {
 	/** The Agent's session, as its CLI names it. */
-	readonly session: SessionId;
+	readonly sessionId: SessionId;
 	/** What the Agent's session runs on now; undefined: what its profile says. */
 	readonly model: string | undefined;
 	readonly effort: string | undefined;
@@ -92,7 +92,7 @@ export interface SessionForkPorts {
 	 * with `args` of its arguments.
 	 */
 	composed(
-		session: SessionId,
+		sessionId: SessionId,
 		args: (args: readonly string[]) => readonly string[],
 	): Promise<ComposedFork>;
 }

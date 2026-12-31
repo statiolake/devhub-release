@@ -80,7 +80,7 @@ function keyBar(
 	source: SecretRef | undefined,
 	key: KeyState | undefined,
 ): ApiBar | undefined {
-	if (key !== "registered" || source === undefined) {
+	if (key?.kind !== "registered" || source === undefined) {
 		const remedy = keyRemedy(source, key);
 		if (remedy === undefined)
 			return {

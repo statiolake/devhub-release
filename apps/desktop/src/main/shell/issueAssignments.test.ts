@@ -108,6 +108,7 @@ describe("an Issue assigned", () => {
 	it("opens its folder, starts the Agent chosen, links it and tells it", async () => {
 		const { issues, did, asked, dispatched, said } = world();
 		const done = await issues.assign({
+			kind: "agent",
 			item: itemAt(ISSUE),
 			place: PLACE,
 			profileId: anAgentProfileId("codex"),
@@ -126,6 +127,7 @@ describe("an Issue assigned", () => {
 		const { issues, did, asked, said } = world();
 		await issues.assign(
 			{
+				kind: "agent",
 				item: itemAt(ISSUE),
 				place: PLACE,
 				profileId: anAgentProfileId("codex"),
@@ -141,9 +143,9 @@ describe("an Issue assigned", () => {
 	it("with the editor only starts no Agent", async () => {
 		const { issues, did, asked } = world();
 		const done = await issues.assign({
+			kind: "editor",
 			item: itemAt(ISSUE),
 			place: PLACE,
-			editorOnly: true,
 		});
 		expect(done.agentId).toBeUndefined();
 		expect(did).toEqual(["opened: workspace", "said"]);
@@ -154,6 +156,7 @@ describe("an Issue assigned", () => {
 		const { issues, did, asked } = world();
 		await expect(
 			issues.assign({
+				kind: "agent",
 				item: itemAt(ISSUE),
 				place: PLACE,
 				profileId: anAgentProfileId("mine"),
@@ -167,6 +170,7 @@ describe("an Issue assigned", () => {
 		const opened = Promise.withResolvers<typeof WS>();
 		const { model, issues, asked } = world(undefined, opened.promise);
 		const assigning = issues.assign({
+			kind: "agent",
 			item: itemAt(ISSUE),
 			place: PLACE,
 			profileId: anAgentProfileId("codex"),
@@ -214,6 +218,7 @@ describe("the first message of an Issue's agent", () => {
 	it("with a variable that has no value is refused before anything is started, where no sheet is drawn", async () => {
 		const { issues, did, asked, said } = world("Work on {{BRANCH}}");
 		const request = {
+			kind: "agent" as const,
 			item: itemAt(ISSUE),
 			place: PLACE,
 			profileId: anAgentProfileId("codex"),

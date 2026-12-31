@@ -5,6 +5,7 @@
  * status bar.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import { SETTLED_MS } from "../../model/hand";
 import type { EditorPagePorts } from "./controller";
 import type { BufferId } from "../core/types";
@@ -39,7 +40,7 @@ interface Marked {
   model: monaco.editor.ITextModel;
   /** Which text of the index `base` is, or was asked for. */
   key?: string;
-  base?: readonly string[] | { readonly reason: string };
+  base?: Result<readonly string[]>;
   /** The version of the model `changes` is of. */
   version?: number;
   changes: readonly LineChange[];
@@ -47,10 +48,8 @@ interface Marked {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-const NOT_OF_MACHINE = {
-  reason: "このマシンのファイルではありません",
-} as const;
-const NOT_KNOWN_YET = { reason: "Git の状態を読み込み中です" } as const;
+const NOT_OF_MACHINE = refused("このマシンのファイルではありません");
+const NOT_KNOWN_YET = refused("Git の状態を読み込み中です");
 
 export class GitMarks {
   private reading: GitReading | undefined;
@@ -73,20 +72,20 @@ export class GitMarks {
     return this.reading?.kind === "unread" ? this.reading.reason : undefined;
   }
 
-  stateOf(buffer: BufferId): GitFileState | undefined {
-    const path = this.pathOf(buffer);
+  stateOf(bufferId: BufferId): GitFileState | undefined {
+    const path = this.pathOf(bufferId);
     return path === undefined ? undefined : this.states.of(path);
   }
 
-  private pathOf(buffer: BufferId): string | undefined {
-    return machinePath(this.editor.session.buffers.get(buffer));
+  private pathOf(bufferId: BufferId): string | undefined {
+    return machinePath(this.editor.session.buffers.get(bufferId));
   }
 
   sync(): void {
     const { windows, session, texts } = this.editor;
     const shown = new Set<BufferId>();
     for (const m of windows.mounted.values())
-      if (windows.drawn(m.window)) shown.add(m.buffer);
+      if (windows.drawn(m.windowId)) shown.add(m.bufferId);
     const tree = ownBuffer(session, "files");
     const follow = [...shown].some(
       (buffer) => buffer === tree || this.pathOf(buffer) !== undefined,
@@ -144,30 +143,27 @@ export class GitMarks {
   }
 
   /** What the buffer's lines are compared with, or why they can not be. */
-  private comparable({ number: buffer, model }: Loaded):
-    | {
-        readonly path: string;
-        readonly head: string | undefined;
-        readonly file: GitFileChange | undefined;
-      }
-    | { readonly reason: string } {
+  private comparable({ number: buffer, model }: Loaded): Result<{
+    readonly path: string;
+    readonly head: string | undefined;
+    readonly file: GitFileChange | undefined;
+  }> {
     const path = this.pathOf(buffer);
     if (path === undefined) return NOT_OF_MACHINE;
     const { reading } = this;
     if (reading === undefined) return NOT_KNOWN_YET;
-    if (reading.kind === "unread") return { reason: reading.reason };
+    if (reading.kind === "unread") return refused(reading.reason);
     if (reading.kind === "none")
-      return { reason: "Git のリポジトリの中のファイルではありません" };
-    if (isLargeModel(model)) return { reason: "ファイルが大きすぎます" };
+      return refused("Git のリポジトリの中のファイルではありません");
+    if (isLargeModel(model)) return refused("ファイルが大きすぎます");
     const file = this.states.file(path);
     if (file?.state === "untracked")
-      return { reason: "Git が管理していないファイルです" };
+      return refused("Git が管理していないファイルです");
     if (file?.state === "conflict")
-      return {
-        reason:
-          "マージが衝突しています。衝突を直して git add すると表示されます",
-      };
-    return { path, head: reading.head, file };
+      return refused(
+        "マージが衝突しています。衝突を直して git add すると表示されます",
+      );
+    return ok({ path, head: reading.head, file });
   }
 
   /**
@@ -175,8 +171,9 @@ export class GitMarks {
    * from none, or there is none.
    */
   private keyOf(loaded: Loaded): string | undefined {
-    const its = this.comparable(loaded);
-    if ("reason" in its) return undefined;
+    const compared = this.comparable(loaded);
+    if (compared.kind === "refused") return undefined;
+    const its = compared.value;
     // Compared once, it stays so while git says the same: an undo back to
     // the saved text is a comparison, not another question.
     if (
@@ -211,8 +208,8 @@ export class GitMarks {
         if (marked.key !== key || marked.model.isDisposed()) return;
         marked.base =
           base.kind === "text"
-            ? splitLines(base.text)
-            : { reason: base.reason };
+            ? ok(splitLines(base.text))
+            : refused(base.reason);
         delete marked.version;
         this.compare(marked);
         this.editor.changed();
@@ -223,13 +220,13 @@ export class GitMarks {
     const { model, base } = marked;
     if (base === undefined || model.isDisposed()) return;
     marked.version = model.getVersionId();
-    if ("reason" in base) {
+    if (base.kind === "refused") {
       this.draw(marked, []);
       return;
     }
     this.draw(
       marked,
-      lineChanges(base, hasNoLine(model) ? [] : model.getLinesContent()),
+      lineChanges(base.value, hasNoLine(model) ? [] : model.getLinesContent()),
     );
   }
 
@@ -263,17 +260,17 @@ export class GitMarks {
   }
 
   /** The changes are of the text as it is now. */
-  changesOf(buffer: BufferId): GitLinesNow {
-    const loaded = this.editor.texts.models.get(buffer);
+  changesOf(bufferId: BufferId): GitLinesNow {
+    const loaded = this.editor.texts.models.get(bufferId);
     if (loaded === undefined) return NOT_OF_MACHINE;
     const its = this.comparable(loaded);
-    if ("reason" in its) return its;
+    if (its.kind === "refused") return its;
     this.sync();
-    const marked = this.marked.get(buffer);
-    if (marked?.key === undefined) return [];
+    const marked = this.marked.get(bufferId);
+    if (marked?.key === undefined) return ok([]);
     if (marked.base === undefined) return NOT_KNOWN_YET;
-    if ("reason" in marked.base) return marked.base;
+    if (marked.base.kind === "refused") return marked.base;
     if (marked.version !== marked.model.getVersionId()) this.compare(marked);
-    return marked.changes;
+    return ok(marked.changes);
   }
 }

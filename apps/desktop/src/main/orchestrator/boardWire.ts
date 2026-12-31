@@ -7,7 +7,6 @@ import {
 } from "../../model/taskMoment.js";
 import {
 	type AgentId,
-	readId,
 	type TaskId,
 	type WorkspaceId,
 } from "../../model/ids.js";
@@ -341,7 +340,7 @@ export class BoardWire {
 		const runs = this.ports.memberRuns.counts();
 		const checks = this.#checkQueue();
 		const open = this.ports.store.planOrder;
-		const accepted = this.ports.memberRuns.waiting().map((one) => one.task);
+		const accepted = this.ports.memberRuns.waiting().map((one) => one.taskId);
 		return {
 			...(checks === undefined ? {} : { checks }),
 			// A task that waits on someone holds no slot: not running (`memberOf`).
@@ -400,14 +399,14 @@ export class BoardWire {
 	 */
 	status(
 		target:
-			| { readonly task: TaskId }
-			| { readonly item: string }
-			| { readonly agentId: AgentId },
+			| { readonly kind: "task"; readonly taskId: TaskId }
+			| { readonly kind: "item"; readonly item: string }
+			| { readonly kind: "agent"; readonly agentId: AgentId },
 	): SubjectStatus | undefined {
 		this.ports.observe();
 		const reading = this.ports.invariant.reading;
-		if ("task" in target) {
-			const task = this.ports.store.task(target.task);
+		if (target.kind === "task") {
+			const task = this.ports.store.task(target.taskId);
 			if (task === undefined) return undefined;
 			return {
 				subject: "task",
@@ -421,13 +420,13 @@ export class BoardWire {
 				}),
 			};
 		}
-		if ("item" in target) {
+		if (target.kind === "item") {
 			const item = findItem(reading, target.item);
 			if (item === undefined) return undefined;
 			return {
 				subject: "item",
 				item,
-				tasks: item.tasks.flatMap((id) => {
+				tasks: item.taskIds.flatMap((id) => {
 					const task = this.ports.store.task(id);
 					return task === undefined ? [] : [this.taskRef(task)];
 				}),
@@ -447,10 +446,9 @@ export class BoardWire {
 
 	troubleWire(one: Trouble): TroubleWire {
 		return troubleWire(one, this.ports.store, (by) => {
-			const agentId = readId<AgentId>(by);
-			return agentId === undefined
-				? undefined
-				: this.ports.members.agentNames().get(agentId);
+			return by.kind === "agent"
+				? this.ports.members.agentNames().get(by.agentId)
+				: undefined;
 		});
 	}
 
@@ -501,7 +499,7 @@ export class BoardWire {
 		);
 		const agents: TaskAgentWire[] = bound.map((one) => {
 			const { record: agent, open: now, workspaceId } = one;
-			const session = lastSession(agent);
+			const sessionId = lastSession(agent);
 			// The record follows the session (`observedAgent`); a terminal's
 			// session says nothing, so only the model it was started on is known.
 			const runs =
@@ -528,7 +526,7 @@ export class BoardWire {
 					? {}
 					: { stoppedAt: agent.stoppedAt }),
 				...(runs === undefined ? {} : { runs }),
-				...(session === undefined ? {} : { session }),
+				...(sessionId === undefined ? {} : { session: sessionId }),
 			};
 		});
 		const waiting = this.ports.memberWords.wordsWaiting(task);
@@ -685,7 +683,7 @@ export class BoardWire {
 			...(() => {
 				const wait = this.ports.host
 					.startsAwaitingTrust()
-					.find((one) => one.task === task.id);
+					.find((one) => one.taskId === task.id);
 				return wait === undefined ? {} : { trustWait: wait.workspace.root };
 			})(),
 		};
@@ -794,7 +792,7 @@ export class BoardWire {
 
 	#wire(moment: BoardMoment): OrchestratorBoardWire {
 		const settings = this.ports.host.settings();
-		const orchestrator = this.ports.leader();
+		const orchestratorId = this.ports.leader();
 		const startsIn = this.ports.memberRuns.startsIn();
 		// Highest priority first.
 		const place = new Map(
@@ -811,9 +809,9 @@ export class BoardWire {
 		return {
 			revision: this.#revision,
 			...(off === undefined ? {} : { off: off.shown }),
-			...(orchestrator === undefined
+			...(orchestratorId === undefined
 				? {}
-				: { orchestratorAgentId: orchestrator }),
+				: { orchestratorAgentId: orchestratorId }),
 			start: {
 				root: settings.root,
 				...(settings.model === undefined ? {} : { model: settings.model }),

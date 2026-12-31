@@ -103,7 +103,7 @@ export function fitInnerTabs(
   const shownOf = (run: FitRun) =>
     run.key !== undefined && folded.has(run.key)
       ? []
-      : run.tabs.filter((tab) => !hidden.has(tab));
+      : run.tabs.filter((tabId) => !hidden.has(tabId));
   const needed = () =>
     runs.reduce((sum, run) => {
       const chip = run.key === undefined ? 0 : run.chip + INNER_GROUP_MARGIN;
@@ -124,14 +124,16 @@ export function fitInnerTabs(
     const shown = runs.flatMap(shownOf);
     const at = shown.indexOf(current);
     const leaving = shown
-      .map((tab, index) => ({ tab, away: Math.abs(index - at) }))
-      .filter(({ tab }) => tab !== current)
+      .map((tabId, index) => ({ tab: tabId, away: Math.abs(index - at) }))
+      .filter(({ tab: tabId }) => tabId !== current)
       .sort((a, b) => b.away - a.away)[0];
     if (leaving === undefined) break;
     hidden.add(leaving.tab);
   }
   return {
     folded,
-    hidden: runs.flatMap((run) => run.tabs.filter((tab) => hidden.has(tab))),
+    hidden: runs.flatMap((run) =>
+      run.tabs.filter((tabId) => hidden.has(tabId)),
+    ),
   };
 }

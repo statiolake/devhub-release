@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * How a question is asked of the folders the person trusts, for all that runs
  * or reads what is in one (`hostServers.ts`, `workspaceSettings.ts`).
@@ -24,23 +25,23 @@ export class TrustEpoch {
 	}
 
 	/**
-	 * `ask`'s answer under a trust that held while it was asked, or (`unsettled`)
+	 * `ask`'s answer under a trust that held while it was asked, or (refused)
 	 * why there is none: trust that changes each time is no trust. `overtaken`:
 	 * after each answer that trust changed under.
 	 */
 	async settled<T>(
 		ask: () => Promise<T>,
 		overtaken?: () => void,
-	): Promise<{ readonly value: T } | { readonly unsettled: string }> {
+	): Promise<Result<T>> {
 		for (let tries = 0; tries < TRIES; tries += 1) {
 			const asked = this.#now;
 			const value = await ask();
-			if (asked === this.#now) return { value };
+			if (asked === this.#now) return ok(value);
 			overtaken?.();
 		}
-		return {
-			unsettled: `確かめるたびに、信頼するフォルダが変わりました（${String(TRIES)} 回）`,
-		};
+		return refused(
+			`確かめるたびに、信頼するフォルダが変わりました（${String(TRIES)} 回）`,
+		);
 	}
 }
 

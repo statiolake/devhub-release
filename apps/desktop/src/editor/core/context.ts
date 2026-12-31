@@ -176,7 +176,7 @@ export interface MotionResult {
    * motion in normal mode with no operator; otherwise the executor throws: a
    * motion answers E20 there itself.
    */
-  readonly buffer?: BufferId;
+  readonly bufferId?: BufferId;
   /**
    * The motion's answer comes later (`docs/language-servers.md` "Async
    * results"); the other fields are not read.
@@ -295,8 +295,15 @@ export interface OnLine {
 }
 /** Where on a line: at a curswant x of its first row, that row's end, or its first non-blank. */
 export type LineX = WantX | "nonBlank";
+/** How long an answer is waited for before the wait is said, and given up. */
+export type Deadline =
+  | { readonly kind: "after"; readonly ms: number }
+  /** It is the person who answers: nothing is said, and nothing given up. */
+  | { readonly kind: "person" }
+  /** The wait is said, and never given up. */
+  | { readonly kind: "none" };
 export interface AwaitOptions {
-  readonly deadlineMs: number | "person";
+  readonly deadline: Exclude<Deadline, { readonly kind: "none" }>;
   readonly ignoreChanges?: boolean;
 }
 export type Placement = AfterChange | ((after: AfterEdits) => AfterChange);
@@ -484,7 +491,7 @@ export interface ChangeContext extends MotionContext {
 
 export interface SessionPort {
   readonly state: Session;
-  readonly window: PageId;
+  readonly windowId: PageId;
   /**
    * Carry out an operation's step (`docs/editor.md` "Buffers, windows, tab
    * pages"). False when it failed.

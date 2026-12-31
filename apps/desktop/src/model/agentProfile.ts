@@ -1,4 +1,5 @@
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
+import type { RunsOn } from "./agentModel.js";
 import { byCodeUnit } from "./nameOrder.js";
 import type { SetAsideProfile } from "./config.js";
 import { sameList } from "./sameList.js";
@@ -266,11 +267,12 @@ export class AgentProfile {
     readonly args: readonly string[],
     readonly env: ReadonlyMap<string, string>,
     /**
-     * The model this Agent's start chose over its profile's, already in `args`
-     * (`withModel`). A fact of its own, since `args` alone cannot say whose a
-     * `--model` in it is (`docs/orchestrator.md`, "Choosing the model").
+     * The model and effort this Agent's start chose over its profile's, already
+     * in `args` (`withRunsOn`). A fact of its own, since `args` alone cannot
+     * say whose they are (`docs/orchestrator.md`, "Choosing the model and the
+     * effort").
      */
-    readonly chosenModel: string | undefined,
+    readonly chosen: RunsOn,
     /**
      * Variables whose values are secrets, each by its reference
      * (`[[agent_profiles]] secret_env`, `model/secretRef.ts`). References
@@ -289,7 +291,7 @@ export class AgentProfile {
     command: string,
     args: readonly string[] = [],
     env: ReadonlyMap<string, string> = new Map(),
-    chosenModel?: string,
+    chosen: RunsOn = {},
     secretEnv: ReadonlyMap<string, string> = new Map(),
     bare = false,
   ): AgentProfile {
@@ -321,7 +323,7 @@ export class AgentProfile {
       command,
       [...args],
       inNameOrder(env),
-      chosenModel,
+      chosen,
       inNameOrder(secretEnv),
       bare,
     );
@@ -341,7 +343,7 @@ export class AgentProfile {
       command,
       this.args,
       this.env,
-      this.chosenModel,
+      this.chosen,
       this.secretEnv,
       this.bare,
     );
@@ -356,7 +358,7 @@ export class AgentProfile {
       this.command,
       args,
       this.env,
-      this.chosenModel,
+      this.chosen,
       this.secretEnv,
       this.bare,
     );
@@ -368,7 +370,8 @@ export class AgentProfile {
       this.displayName !== other.displayName ||
       this.kind !== other.kind ||
       this.command !== other.command ||
-      this.chosenModel !== other.chosenModel ||
+      this.chosen.model !== other.chosen.model ||
+      this.chosen.effort !== other.chosen.effort ||
       this.bare !== other.bare ||
       this.env.size !== other.env.size ||
       this.secretEnv.size !== other.secretEnv.size

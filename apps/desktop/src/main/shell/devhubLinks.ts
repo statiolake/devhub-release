@@ -144,8 +144,8 @@ export class DevhubLinks {
 			},
 			openLinkedFile: (workspaceId, path, range) =>
 				this.#ports.openLinkedFile(workspaceId, path, range),
-			sessionAgent: async (session) =>
-				(await this.agentRunningSession(session)) ?? null,
+			sessionAgent: async (sessionId) =>
+				(await this.agentRunningSession(sessionId)) ?? null,
 		};
 	}
 
@@ -275,7 +275,7 @@ export class DevhubLinks {
 	followAgents(): boolean {
 		const model = this.#ports.model();
 		const open = model.agents
-			.map(({ id, session }) => `${id} ${session ?? ""}`)
+			.map(({ id, session: sessionId }) => `${id} ${sessionId ?? ""}`)
 			.join("\n");
 		const { agent_aliases: aliases } = this.#ports.state();
 		if (this.#followed?.open === open && this.#followed.aliases === aliases)
@@ -291,7 +291,9 @@ export class DevhubLinks {
 	 * The open Agent whose CLI is running `session` (named by its id,
 	 * `onlyNamed`), if one is: what a `devhub:session` link shows.
 	 */
-	async agentRunningSession(session: SessionId): Promise<AgentId | undefined> {
+	async agentRunningSession(
+		sessionId: SessionId,
+	): Promise<AgentId | undefined> {
 		const agents = this.#ports.model().agents;
 		const running = await Promise.all(
 			agents.map(async (agent) => ({
@@ -299,7 +301,7 @@ export class DevhubLinks {
 				session: await this.#ports.sessionNow(agent.id),
 			})),
 		);
-		return onlyNamed(running, session, (one) => one.session)?.id;
+		return onlyNamed(running, sessionId, (one) => one.session)?.id;
 	}
 }
 
@@ -326,8 +328,8 @@ export function answerLinkCalls(ipc: PageAnswers, parts: LinkCallParts): void {
 			parts.files.openLinkedFile(workspaceId, path, range),
 		openOrchestratorFile: (path, range) =>
 			parts.openOrchestratorFile(path, range),
-		devhubSessionAgent: async (session) =>
-			(await parts.links.agentRunningSession(session)) ?? null,
+		devhubSessionAgent: async (sessionId) =>
+			(await parts.links.agentRunningSession(sessionId)) ?? null,
 		devhubAgentNow: (agentId) => parts.links.agentNow(agentId) ?? null,
 		devhubClosed: (ref) => {
 			const one = parts.orchestrator().closedCalled(ref);

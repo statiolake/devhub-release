@@ -786,7 +786,7 @@ export function resolveChord(
 							id: workspace.id,
 							agents: model.rowsOf(workspace.id).agents.map((agent) => ({
 								id: agent.id,
-								parent: agent.parent,
+								parentId: agent.parentId,
 								managed: model.agent(agent.id)?.managed,
 								direct: ground.directOf(agent.id),
 							})),

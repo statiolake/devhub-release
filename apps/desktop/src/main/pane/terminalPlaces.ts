@@ -69,8 +69,9 @@ export class TerminalPlaces {
 	/** Those the trees hold now. */
 	keepOnly(held: ReadonlySet<PtyId>): void {
 		let changed = false;
-		for (const pane of this.#places.value.keys())
-			if (!held.has(pane)) changed = this.#places.value.delete(pane) || changed;
+		for (const paneId of this.#places.value.keys())
+			if (!held.has(paneId))
+				changed = this.#places.value.delete(paneId) || changed;
 		if (changed) this.#places.changed();
 	}
 }

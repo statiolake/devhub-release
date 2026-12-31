@@ -400,13 +400,13 @@ describe("where the box stands", () => {
   });
 
   it("stands where it was dragged, clamped to the pane as it is now", () => {
-    mount({ stored: { right: 300, bottom: 200 } });
+    mount({ stored: { kind: "free", right: 300, bottom: 200 } });
     expect(box()).toHaveAttribute("data-placed", "moved");
     expect(box().style.right).toBe("300px");
     expect(box().style.bottom).toBe("200px");
     cleanup();
     // Remembered from a larger window.
-    mount({ stored: { right: 5000, bottom: 5000 } });
+    mount({ stored: { kind: "free", right: 5000, bottom: 5000 } });
     expect(box().style.right).toBe("760px");
     expect(box().style.bottom).toBe("576px");
   });
@@ -437,7 +437,7 @@ describe("in a pane drawn larger (CSS zoom)", () => {
   });
 
   it("stays under the pointer that drags it", () => {
-    mount({ stored: { right: 300, bottom: 300 } });
+    mount({ stored: { kind: "free", right: 300, bottom: 300 } });
     pressAt(box(), 1000, 600);
     dragOver(box(), 900, 500);
     expect(box().style.right).toBe("350px");
@@ -488,8 +488,8 @@ describe("dragging the box", () => {
     // The click the drag ends in lands on the button it started on.
     fireEvent.click(handle(), { detail: 1 });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "place_smart_buttons",
-      spot: { right: 316, bottom: 228 },
+      kind: "place_smart_buttons",
+      spot: { kind: "free", right: 316, bottom: 228 },
     });
     expect(runAgentAction).not.toHaveBeenCalled();
   });
@@ -581,8 +581,8 @@ describe("dragging the box", () => {
     dragOver(handle(), -4000, -4000);
     liftAt(handle(), -4000, -4000);
     expect(dispatch).toHaveBeenCalledWith({
-      type: "place_smart_buttons",
-      spot: { right: 760, bottom: 576 },
+      kind: "place_smart_buttons",
+      spot: { kind: "free", right: 760, bottom: 576 },
     });
   });
 
@@ -606,13 +606,13 @@ describe("dragging the box", () => {
 
   it("goes back to its default spot on a double-click of its own ground, not of a button", () => {
     const { dispatch } = mount({
-      stored: { right: 300, bottom: 200 },
+      stored: { kind: "free", right: 300, bottom: 200 },
     });
     fireEvent.doubleClick(handle());
     expect(dispatch).not.toHaveBeenCalled();
     fireEvent.doubleClick(box());
     expect(dispatch).toHaveBeenCalledWith({
-      type: "place_smart_buttons",
+      kind: "place_smart_buttons",
     });
   });
 
@@ -627,8 +627,8 @@ describe("dragging the box", () => {
     expect(box().style.right).toBe("200px");
     liftAt(handle(), 716, 460);
     expect(dispatch).toHaveBeenCalledWith({
-      type: "place_smart_buttons",
-      spot: { anchored: "top", along: 100 },
+      kind: "place_smart_buttons",
+      spot: { kind: "anchored", edge: "top", along: 100 },
     });
   });
 
@@ -734,30 +734,32 @@ describe("dragging the box", () => {
 
   it("forgets a drop back on the default spot rather than storing a copy", () => {
     const { dispatch } = mount({
-      stored: { right: 300, bottom: 200 },
+      stored: { kind: "free", right: 300, bottom: 200 },
     });
     pressAt(handle(), 500, 400);
     // To right 116, bottom 125: 5px above the default.
     dragOver(handle(), 684, 475);
     liftAt(handle(), 684, 475);
     expect(dispatch).toHaveBeenCalledWith({
-      type: "place_smart_buttons",
+      kind: "place_smart_buttons",
     });
   });
 
   it("moves with ⌥ and the arrow keys from anything in it, and ⌥Home puts it back", () => {
-    const { dispatch } = mount({ stored: { right: 300, bottom: 200 } });
+    const { dispatch } = mount({
+      stored: { kind: "free", right: 300, bottom: 200 },
+    });
     const grip = screen.getByRole("button", { name: "変更をコミット" });
     fireEvent.keyDown(grip, { key: "ArrowUp" });
     expect(dispatch).not.toHaveBeenCalled();
     fireEvent.keyDown(grip, { key: "ArrowUp", altKey: true });
     expect(dispatch).toHaveBeenLastCalledWith({
-      type: "place_smart_buttons",
-      spot: { right: 300, bottom: 208 },
+      kind: "place_smart_buttons",
+      spot: { kind: "free", right: 300, bottom: 208 },
     });
     fireEvent.keyDown(grip, { key: "Home", altKey: true });
     expect(dispatch).toHaveBeenLastCalledWith({
-      type: "place_smart_buttons",
+      kind: "place_smart_buttons",
     });
   });
 });
@@ -765,7 +767,7 @@ describe("dragging the box", () => {
 describe("anchored to the composer", () => {
   it("rides on the composer as it grows", () => {
     mount({
-      stored: { anchored: "top", along: 40 },
+      stored: { kind: "anchored", edge: "top", along: 40 },
     });
     expect(box()).toHaveAttribute("data-anchored", "top");
     expect(box().style.right).toBe("140px");
@@ -775,7 +777,7 @@ describe("anchored to the composer", () => {
     RECTS["conversation-composer-box"] = rect(100, 420, 900, 580);
     try {
       mount({
-        stored: { anchored: "top", along: 40 },
+        stored: { kind: "anchored", edge: "top", along: 40 },
       });
       expect(box().style.bottom).toBe("188px");
     } finally {
@@ -786,7 +788,10 @@ describe("anchored to the composer", () => {
   it("stands on the panels over the composer, not over their words", () => {
     RECTS["conversation-standings"] = rect(100, 420, 900, 480);
     try {
-      mount({ stored: { anchored: "top", along: 40 }, standing: true });
+      mount({
+        stored: { kind: "anchored", edge: "top", along: 40 },
+        standing: true,
+      });
       expect(box().style.bottom).toBe("188px");
       expect(box().style.right).toBe("140px");
     } finally {
@@ -802,7 +807,7 @@ describe("anchored to the composer", () => {
     mount();
     expect(room()).toBe(`${String(RECTS["smart-buttons"]!.height + 8)}px`);
     cleanup();
-    mount({ stored: { right: 40, bottom: 300 } });
+    mount({ stored: { kind: "free", right: 40, bottom: 300 } });
     expect(room()).toBe("0px");
   });
 
@@ -810,7 +815,7 @@ describe("anchored to the composer", () => {
     const was = RECTS["conversation-composer-box"]!;
     RECTS["conversation-composer-box"] = rect(0, 0, 0, 0);
     try {
-      mount({ stored: { anchored: "top", along: 40 } });
+      mount({ stored: { kind: "anchored", edge: "top", along: 40 } });
       expect(document.querySelector(".smart-buttons")).not.toBeVisible();
     } finally {
       RECTS["conversation-composer-box"] = was;
@@ -821,7 +826,7 @@ describe("anchored to the composer", () => {
     // Something new under the composer moves its box up without resizing it.
     const observers = fakeResizeObserver();
     mount({
-      stored: { anchored: "top", along: 40 },
+      stored: { kind: "anchored", edge: "top", along: 40 },
     });
     expect(box().style.bottom).toBe("128px");
     const surface = document.querySelector('[data-surface-key="agent:a-1"]')!;
@@ -838,7 +843,7 @@ describe("anchored to the composer", () => {
   });
 
   it("reads a free offset stored before anchoring as the free place it was", () => {
-    mount({ stored: { right: 300, bottom: 200 } });
+    mount({ stored: { kind: "free", right: 300, bottom: 200 } });
     expect(box()).not.toHaveAttribute("data-anchored");
     expect(box().style.right).toBe("300px");
   });
@@ -881,7 +886,7 @@ describe("the box in an Agent's pane", () => {
       dragOver(handle, 900 - 20 * step, 580);
       liftAt(handle, 900 - 20 * step, 580);
       await act(async () => {
-        rerender(pane({ right: 12 + 20 * step, bottom: 12 }));
+        rerender(pane({ kind: "free", right: 12 + 20 * step, bottom: 12 }));
         await Promise.resolve();
       });
       expect(
@@ -903,7 +908,7 @@ describe("the pane of a terminal", () => {
               profile: {
                 id: anAgentProfileId("mine"),
                 kind: "custom",
-                chosenModel: undefined,
+                chosen: {},
               },
               presentation: "tui",
               close: { kind: "idle" },
@@ -1012,7 +1017,7 @@ describe("automatic actions", () => {
     ).toHaveTextContent("CI が失敗し始めたとき");
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Fix CI" }));
     expect(dispatch).toHaveBeenCalledWith({
-      type: "set_automatic_action",
+      kind: "set_automatic_action",
       agentId: "a-1",
       actionId: "fix_ci",
       automatic: true,

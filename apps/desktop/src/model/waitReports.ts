@@ -81,7 +81,7 @@ export function onCause(
   due: Due | undefined,
   gone: boolean,
 ): OnCause | undefined {
-  const { leader } = moment.now;
+  const { leaderId: leader } = moment.now;
   if (due !== undefined && isCause(causeOf(due.on, leader), cause))
     return "stands";
   if (gone) return undefined;
@@ -98,11 +98,11 @@ export function onCause(
 function waitsBehind(
   cause: Cause,
   due: Due,
-  leader: AgentId | undefined,
+  leaderId: AgentId | undefined,
 ): boolean {
   const { on, overdue } = due;
   // Held by another cause first: nothing is known of this one.
-  if (overdue || !isStep(on)) return causeOf(on, leader) !== undefined;
+  if (overdue || !isStep(on)) return causeOf(on, leaderId) !== undefined;
   return stepRule(on).behind.includes(
     cause.kind === "github" || cause.kind === "card" ? "github" : "leader",
   );

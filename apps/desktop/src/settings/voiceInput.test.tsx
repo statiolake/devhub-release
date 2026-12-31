@@ -71,9 +71,10 @@ function fakeVoice(initial: VoiceStanding): VoiceSetupApi {
       if (agreed || state.kind === "ready")
         return becomes(
           setupWire(true, { kind: "downloading", received: 0, total: 100 }),
-        ).then(() => true as const);
+        ).then(() => ({ kind: "on" as const }));
       return Promise.resolve({
-        asks: {
+        kind: "asks" as const,
+        consent: {
           id: asked.id,
           label: asked.label,
           file: asked.file,

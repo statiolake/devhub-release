@@ -18,7 +18,8 @@ import {
   paneIdsOf,
   type WorkspaceLayout,
 } from "./layoutShape.js";
-import { type ExtensionKey, type Page, PAGE_KIND } from "./page.js";
+import { type Page, PAGE_KIND } from "./page.js";
+import { type ExtensionKey } from "./extensionKey.js";
 import {
   checked,
   listOf,

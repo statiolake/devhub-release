@@ -6,7 +6,7 @@
  * does not compile.
  */
 
-import type { WebSessionId } from "./webSessions.js";
+import type { WebSessionId } from "../../model/ids.js";
 import { PHONE_CALLS } from "../../ipc/phone.js";
 import { NOT_A_PHONE_COMMAND } from "../../model/phoneCommands.js";
 import { Refusal } from "../../model/refusal.js";
@@ -44,7 +44,7 @@ export async function runWebCall(
 	handler: PhoneHandler,
 	channel: string,
 	args: readonly unknown[],
-	session: WebSessionId,
+	sessionId: WebSessionId,
 	stream: () => PhoneStream,
 ): Promise<unknown> {
 	const asked = PHONE_CALLS.get(channel);
@@ -60,7 +60,7 @@ export async function runWebCall(
 			asked.asker === "stream"
 				? stream()
 				: asked.asker === "phone"
-					? session
+					? sessionId
 					: null,
 		senderFrame: null,
 	};

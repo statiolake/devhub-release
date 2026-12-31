@@ -52,17 +52,20 @@ describe("presence: where a task's agent record stands now, off the roster alone
     ],
     [
       "another going on with its last session",
-      [gui(anAgentId("b"), { session: sessionId("s2") })],
+      [gui(anAgentId("b"), { sessionId: sessionId("s2") })],
       "open b followed",
     ],
     [
       "another on an earlier session of it",
-      [gui(anAgentId("b"), { session: sessionId("s1") })],
+      [gui(anAgentId("b"), { sessionId: sessionId("s1") })],
       "closed",
     ],
     [
       "one going on with its session while it is open: the one it names",
-      [gui(anAgentId("a")), gui(anAgentId("b"), { session: sessionId("s2") })],
+      [
+        gui(anAgentId("a")),
+        gui(anAgentId("b"), { sessionId: sessionId("s2") }),
+      ],
       "open a followed",
     ],
     [
@@ -71,13 +74,13 @@ describe("presence: where a task's agent record stands now, off the roster alone
         agentAs({
           id: anAgentId("b"),
           presentation: "tui",
-          session: sessionId("s2"),
+          sessionId: sessionId("s2"),
         }),
       ],
       "open b terminal",
     ],
-  ] as const)("%s", (_, roster, expected, orchestrator?: AgentId) => {
-    const presence = presenceOf(record, roster, orchestrator);
+  ] as const)("%s", (_, roster, expected, orchestratorId?: AgentId) => {
+    const presence = presenceOf(record, roster, orchestratorId);
     expect(
       presence.kind === "closed"
         ? "closed"
@@ -98,7 +101,7 @@ describe("presence: where a task's agent record stands now, off the roster alone
 
 describe("the holder of a task (holderOf)", () => {
   const bound = (
-    agents: { agentId: AgentId; kind?: string; sessions?: SessionId[] }[],
+    agents: { agentId: AgentId; kind?: string; sessionIds?: SessionId[] }[],
   ) =>
     ({
       ...made(),
@@ -106,7 +109,7 @@ describe("the holder of a task (holderOf)", () => {
         agentId: anAgentId(one.agentId),
         name: one.agentId,
         boundAt: 100,
-        sessions: one.sessions ?? [],
+        sessions: one.sessionIds ?? [],
         ...(one.kind === undefined ? {} : { kind: one.kind }),
       })),
       ...(agents[0] === undefined
@@ -154,7 +157,7 @@ describe("the holder of a task (holderOf)", () => {
           {
             agentId: anAgentId("a"),
             kind: "claude",
-            sessions: [sessionId("s")],
+            sessionIds: [sessionId("s")],
           },
         ]),
         [],
@@ -169,7 +172,7 @@ describe("the holder of a task (holderOf)", () => {
           {
             agentId: anAgentId("a"),
             kind: "claude",
-            sessions: [sessionId("s")],
+            sessionIds: [sessionId("s")],
           },
         ]),
         [],
@@ -180,7 +183,7 @@ describe("the holder of a task (holderOf)", () => {
 
   it("is none when what its member resumes is known to be refused", () => {
     const task = bound([
-      { agentId: anAgentId("a"), kind: "claude", sessions: [sessionId("s")] },
+      { agentId: anAgentId("a"), kind: "claude", sessionIds: [sessionId("s")] },
     ]);
     const obstacles = new Map([
       [anAgentId("a"), { kind: "no_session" as const, agent: "a" }],
@@ -193,10 +196,14 @@ describe("the holder of a task (holderOf)", () => {
   it("takes the agent going on with its member's session, under that agent's id", () => {
     const holder = holderOf(
       bound([
-        { agentId: anAgentId("a"), kind: "claude", sessions: [sessionId("s")] },
+        {
+          agentId: anAgentId("a"),
+          kind: "claude",
+          sessionIds: [sessionId("s")],
+        },
       ]),
       {
-        agents: [gui(anAgentId("b"), { session: sessionId("s") })],
+        agents: [gui(anAgentId("b"), { sessionId: sessionId("s") })],
         sessionsRead: true,
         obstacles: new Map(),
       },
@@ -220,7 +227,7 @@ describe("the open agent of a task's record (openAgentOf)", () => {
     const first = record(anAgentId("gone"), "s");
     const named = record(anAgentId("next"), "s");
     const roster = [
-      agentAs({ id: anAgentId("next"), session: sessionId("s") }),
+      agentAs({ id: anAgentId("next"), sessionId: sessionId("s") }),
     ];
     const alone = { agents: [first] };
     expect(openAgentOf(first, alone, roster, roster)?.id).toBe("next");
@@ -233,8 +240,8 @@ describe("the open agent of a task's record (openAgentOf)", () => {
 });
 
 describe("the agents a task takes", () => {
-  const gui = (id: AgentId, session?: SessionId) =>
-    agentAs({ id, ...(session === undefined ? {} : { session }) });
+  const gui = (id: AgentId, sessionId?: SessionId) =>
+    agentAs({ id, ...(sessionId === undefined ? {} : { sessionId }) });
   const task = (id: TaskId, ...agents: [string, ...string[]][]) => ({
     id,
     agents: agents.map(([agentId, ...sessions]) => ({

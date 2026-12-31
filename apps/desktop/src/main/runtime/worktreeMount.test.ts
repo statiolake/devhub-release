@@ -1,3 +1,4 @@
+import { refused } from "../../model/result.js";
 /**
  * The layouts are the ones from the field: a custom `/workspace` mount, the
  * CLI's default `/workspaces/<name>`, and an absolute link.
@@ -275,10 +276,11 @@ describe("what is left alone or only said", () => {
 				{ toplevel: "/wt/a", gitDir: '/r"/.git/worktrees/a' },
 				'/r"',
 			),
-		).toEqual({
-			unsupported:
+		).toEqual(
+			refused(
 				'/workspaces/r" has a " in it, which cannot be written in a mount.',
-		});
+			),
+		);
 		expect(
 			planWorkspace(
 				{ workspaceMount: "source=${localWorkspaceFolder},target=/w" },
@@ -286,7 +288,7 @@ describe("what is left alone or only said", () => {
 				{ toplevel: "/wt/a", gitDir: "/g" },
 				'/r",source=/etc,x="',
 			),
-		).toHaveProperty("unsupported");
+		).toHaveProperty("refusal");
 	});
 });
 
@@ -296,8 +298,8 @@ describe("a worktree goes where its main checkout would", () => {
 	const written = (
 		result: ReturnType<typeof plan>,
 	): Record<string, unknown> => {
-		if ("unsupported" in result) throw new Error(result.unsupported);
-		return JSON.parse(result.content) as Record<string, unknown>;
+		if (result.kind === "refused") throw new Error(result.refusal);
+		return JSON.parse(result.value.content) as Record<string, unknown>;
 	};
 
 	it("finds the main checkout from the common dir", () => {
@@ -308,9 +310,11 @@ describe("a worktree goes where its main checkout would", () => {
 	it("uses /workspaces/<main checkout's name> by default", () => {
 		const result = plan({ image: "x" });
 		expect(result).toMatchObject({
-			containerToplevel: "/workspaces/widget",
-			mounts: [],
-			file: `${RECORD}/${CONTAINER_OVERRIDE_FILE}`,
+			value: {
+				containerToplevel: "/workspaces/widget",
+				mounts: [],
+				file: `${RECORD}/${CONTAINER_OVERRIDE_FILE}`,
+			},
 		});
 		expect(written(result)).toEqual({
 			image: "x",
@@ -333,8 +337,10 @@ describe("a worktree goes where its main checkout would", () => {
 			workspaceFolder: "/src/${localWorkspaceFolderBasename}",
 		});
 		expect(result).toMatchObject({
-			containerToplevel: "/src/widget",
-			mounts: [],
+			value: {
+				containerToplevel: "/src/widget",
+				mounts: [],
+			},
 		});
 		expect(written(result)).toEqual({
 			workspaceMount: `source=${WORKTREE},target=/src/widget,type=bind`,
@@ -349,8 +355,10 @@ describe("a worktree goes where its main checkout would", () => {
 			workspaceFolder: "/workspace/${localWorkspaceFolderBasename}",
 		});
 		expect(result).toMatchObject({
-			containerToplevel: "/workspace/widget",
-			mounts: [`type=bind,source=${WORKTREE},target=/workspace/widget`],
+			value: {
+				containerToplevel: "/workspace/widget",
+				mounts: [`type=bind,source=${WORKTREE},target=/workspace/widget`],
+			},
 		});
 		expect(written(result)).toEqual({
 			workspaceMount: `source=${MAIN}/..,target=/workspace,type=bind`,
@@ -387,14 +395,14 @@ describe("a worktree goes where its main checkout would", () => {
 	it("leaves a volume or an unrelated source alone, and says so", () => {
 		expect(
 			plan({ workspaceMount: "source=vol,target=/w,type=volume" }),
-		).toHaveProperty("unsupported");
+		).toHaveProperty("refusal");
 		expect(
 			plan({ workspaceMount: "source=/elsewhere,target=/w,type=bind" }),
-		).toHaveProperty("unsupported");
+		).toHaveProperty("refusal");
 		const mount = planWorktreeMount(
 			RELATIVE,
 			{ kind: "single", containerToplevel: "/w" },
-			{ unsupported: "why" },
+			refused("why"),
 		);
 		expect(mount).toMatchObject({ kind: "overlay", note: "why" });
 		expect(configArguments(mount)).toEqual([]);

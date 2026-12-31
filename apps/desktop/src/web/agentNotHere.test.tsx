@@ -51,7 +51,7 @@ it("says that no Agent has it, and goes on once the resume on its way is over", 
     await Promise.resolve();
   });
   expect(screen.getByRole("status")).toHaveTextContent(
-    "DevHub には現在エージェント was がいません。",
+    "DevHub には現在、このアドレスのエージェントがいません。",
   );
   agentNow.mockResolvedValue(NOW);
   placesMove();

@@ -300,7 +300,12 @@ test(
         }),
       });
       const SURFACE = pageSurfaceKey(WORKSPACE, PANE);
-      const target = pageTarget("local", WORKSPACE, PANE, home);
+      const target = pageTarget(
+        "local",
+        WORKSPACE,
+        { id: PANE, content: { kind: "terminal", ptyId: PANE } },
+        home,
+      );
       const attach = () =>
         surfaces.attach({
           target,

@@ -94,7 +94,7 @@ function endsOf(
 
 function endsWhileThere(
 	said: Pushed<ExtensionHostStateWire>,
-	detach: (workspace: WorkspaceId, ends: PageEnds) => void,
+	detach: (workspaceId: WorkspaceId, ends: PageEnds) => void,
 ): (instance: RegionInstance) => PageEnds {
 	const held = new Map<number, PageEnds>();
 	return (instance) => {
@@ -145,8 +145,8 @@ export function installExtensionHostIpc(
 ): void {
 	const pageHost = endsWhileThere(
 		PAGE_HOST_HOST_CALLS.onExtensionHostState,
-		(workspace, ends) => {
-			hosts.detachPageHost(workspace, ends);
+		(workspaceId, ends) => {
+			hosts.detachPageHost(workspaceId, ends);
 		},
 	);
 	answerCalls(
@@ -161,8 +161,8 @@ export function installExtensionHostIpc(
 	);
 	const page = endsWhileThere(
 		EDITOR_HOST_CALLS.onExtensionHostState,
-		(workspace, ends) => {
-			hosts.detachPage(workspace, ends);
+		(workspaceId, ends) => {
+			hosts.detachPage(workspaceId, ends);
 		},
 	);
 	answerCalls(

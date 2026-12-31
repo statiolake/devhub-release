@@ -85,13 +85,15 @@ export const SAY_LISTED = [
 	LISTED_RECORD + RECORD_SEPARATOR,
 ];
 
+export type ServerSeen =
+	| { readonly kind: "ours"; readonly look: ServerLook }
+	/** Not DevHub's: nothing is read of it. */
+	| { readonly kind: "foreign" };
+
 /**
- * "wrong": a server that is not DevHub's, which nothing is read of. The marker
- * is read first in the queue, so what follows it is that server's.
+ * The marker is read first in the queue, so what follows it is that server's.
  */
-export async function lookAtServer(
-	at: ServerCalls,
-): Promise<ServerLook | "wrong"> {
+export async function lookAtServer(at: ServerCalls): Promise<ServerSeen> {
 	activityCounters.record(COUNTER.tmuxListSessions);
 	return readServerLook(
 		await at.run([
@@ -109,18 +111,18 @@ export async function lookAtServer(
 
 export function readServerLook(
 	output: Pick<TmuxOutput, "success" | "stdout" | "noServer" | "refusal">,
-): ServerLook | "wrong" {
+): ServerSeen {
 	// The marker did not answer: no server, or tmux's own refusal, which says
 	// nothing of whose the server is.
 	if (!output.success && output.stdout.byteLength === 0) {
-		if (output.noServer) return NO_SERVER;
+		if (output.noServer) return { kind: "ours", look: NO_SERVER };
 		throw output.refusal();
 	}
 	const records = splitRecords(output.stdout);
 	const marker = records[0]?.split(FIELD_SEPARATOR);
 	if (marker === undefined || marker[0] !== SERVER_LOOK_RECORD)
 		throw shapeFailure("no marker where the marker record should be");
-	if (marker[1] !== PROTOCOL_VALUE) return "wrong";
+	if (marker[1] !== PROTOCOL_VALUE) return { kind: "foreign" };
 	const serverPid = marker[2];
 	let index = 1;
 	const take = (): readonly string[] => {
@@ -138,7 +140,7 @@ export function readServerLook(
 	// session ("no current target": it looks for a current one first), and
 	// DevHub's has none before its first PTY and after its last: nothing there.
 	if (!output.success && sessions.length === 0 && index === records.length)
-		return { ...NO_SERVER, serverPid };
+		return { kind: "ours", look: { ...NO_SERVER, serverPid } };
 	const clients = take().map((record) => {
 		if (!/^\d+$/u.test(record))
 			throw shapeFailure("a client that is not a number");
@@ -147,5 +149,8 @@ export function readServerLook(
 	const { windows, older, unread } = ptyWindowsFrom(take());
 	if (index !== records.length)
 		throw shapeFailure("nothing after the listing of every PTY window");
-	return { serverPid, sessions, clients, windows, older, unread };
+	return {
+		kind: "ours",
+		look: { serverPid, sessions, clients, windows, older, unread },
+	};
 }

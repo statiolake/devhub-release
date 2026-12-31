@@ -5,7 +5,7 @@
  * Agent the caller may name, and each member what else its arguments say.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { isOneOf } from "../../model/oneOf.js";
 import { cutTo } from "../../model/cutText.js";
 import { megabytes } from "../../model/amounts.js";
@@ -127,7 +127,7 @@ export interface ExtensionServicesPorts {
 	readonly agentsOf: ExtensionWorkspaces["agentsOf"];
 	readonly workspaceOfAgent: BrowserHostPorts["workspaceOfAgent"];
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
-	sendToAgent(agent: AgentId, text: string): void;
+	sendToAgent(agentId: AgentId, text: string): void;
 	readonly openInEditor: LinkedFiles["openForExtension"];
 	readonly showPage: PagesShown["pageShown"];
 	readonly attachContainer: Containers["attachContainerRef"];
@@ -139,7 +139,7 @@ export interface ExtensionServicesPorts {
 	readonly settings: {
 		readonly get: WorkspaceSettings["get"];
 		set(
-			workspace: WorkspaceId,
+			workspaceId: WorkspaceId,
 			key: string,
 			value: JsonValue | undefined,
 		): Promise<unknown>;
@@ -152,7 +152,7 @@ export interface ExtensionServicesPorts {
 	 */
 	runPane(
 		words: readonly string[],
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 	): Promise<TellAnswer>;
 }
 
@@ -257,7 +257,7 @@ export class ExtensionServices {
 				// Its ids are its own, any JSON: the rows answer by number.
 				const word = wordOf(
 					await this.#ask(params.repository, {
-						who: title,
+						who: { kind: "named", name: title },
 						title,
 						question: text(args[0], "the question"),
 						rows: answers.map((one, index) => ({
@@ -270,7 +270,7 @@ export class ExtensionServices {
 			}
 			case "ui.input": {
 				const answer = await this.#ask(params.repository, {
-					who: title,
+					who: { kind: "named", name: title },
 					title,
 					question: text(args[0], "the prompt"),
 					rows: [],
@@ -284,7 +284,7 @@ export class ExtensionServices {
 				);
 				const word = wordOf(
 					await this.#ask(params.repository, {
-						who: title,
+						who: { kind: "named", name: title },
 						title,
 						question: "",
 						rows: rows.map((one, index) => ({
@@ -316,7 +316,7 @@ export class ExtensionServices {
 					args[0] as readonly string[],
 					// A part of a Workspace's place acts on that Workspace; a `ui`
 					// part, which serves them all, on the one on screen.
-					params.role === "ui" ? undefined : (params.workspace ?? undefined),
+					params.role === "ui" ? undefined : (params.workspaceId ?? undefined),
 				);
 				return {
 					message: answer.message,
@@ -360,7 +360,7 @@ export class ExtensionServices {
 					async (question) =>
 						wordOf(
 							await this.#ask(params.repository, {
-								who: title,
+								who: { kind: "named", name: title },
 								title: `${title}: コンテナに接続`,
 								question,
 								rows: [
@@ -451,7 +451,7 @@ export class ExtensionServices {
 				const reach = await partFiles(places, params.role);
 				// Read where it really is: the file that was looked at.
 				const found = await reach(named, "machine");
-				if ("beyond" in found) throw new Error(found.beyond);
+				if (found.kind === "beyond") throw new Error(found.why);
 				const onDisk = await textOnDisk(places.machine, found.real, named);
 				return { text: onDisk, finalLineEnd: onDisk.endsWith("\n") };
 			}
@@ -539,19 +539,19 @@ export class ExtensionServices {
 				this.#refuseOther(params, place, workspaceNamed(named));
 				return;
 			case "served": {
-				const workspace = workspaceNamed(named);
-				if (!reach.includes(workspace))
+				const workspaceId = workspaceNamed(named);
+				if (!reach.includes(workspaceId))
 					throw refused(
-						`${workspace} is not a Workspace this part serves, so ${member} cannot reach it`,
+						`${workspaceId} is not a Workspace this part serves, so ${member} cannot reach it`,
 					);
 				return;
 			}
 			case "agent": {
-				const agent = agentNamed(named);
-				const home = this.#ports.workspaceOfAgent(agent);
+				const agentId = agentNamed(named);
+				const home = this.#ports.workspaceOfAgent(agentId);
 				if (home === undefined || !reach.includes(home))
 					throw refused(
-						`${agent} is not an Agent of a Workspace this part serves`,
+						`${agentId} is not an Agent of a Workspace this part serves`,
 					);
 				return;
 			}
@@ -585,7 +585,7 @@ export class ExtensionServices {
 		const caller = {
 			extension,
 			role,
-			workspace: params.workspace,
+			workspaceId: params.workspaceId,
 			place,
 			label: partCalled(role, partPlaceLabel(place)),
 		};
@@ -601,16 +601,18 @@ export class ExtensionServices {
 	}
 
 	async files(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		role: PartRole,
 		files: readonly string[],
 		to: FilesSide,
 	): Promise<readonly PartFile[]> {
-		const reach = await partFiles(await this.#ports.places(workspace), role);
+		const reach = await partFiles(await this.#ports.places(workspaceId), role);
 		return Promise.all(
 			files.map(async (file) => {
 				const found = await reach(file, to);
-				return "beyond" in found ? found : { file: found.file };
+				return found.kind === "beyond"
+					? found
+					: { kind: "within", file: found.file };
 			}),
 		);
 	}

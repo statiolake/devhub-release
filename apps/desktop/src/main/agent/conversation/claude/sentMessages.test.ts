@@ -94,7 +94,7 @@ describe("user messages", () => {
 			{
 				kind: "notice",
 				id: "notice:1",
-				parent: null,
+				parentId: null,
 				level: "warning",
 				text: NOTICE_WORDS.unsentEcho("Claude").text,
 				detail: expect.stringContaining("unknown-uuid"),
@@ -148,7 +148,7 @@ describe("user messages", () => {
 				{
 					kind: "command",
 					id: "command:c11c11c1-0000-4000-8000-000000000001",
-					parent: null,
+					parentId: null,
 					line: undefined,
 					output: "Set model to sonnet",
 					failed: false,
@@ -497,7 +497,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u2",
-				parent: null,
+				parentId: null,
 				line: "/model sonnet",
 				output: "Set model to sonnet",
 				failed: false,
@@ -530,7 +530,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u1",
-				parent: null,
+				parentId: null,
 				line: "/nope",
 				output: "Unknown command: /nope",
 				failed: true,
@@ -538,7 +538,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u3",
-				parent: null,
+				parentId: null,
 				line: "! ls src",
 				output: "main.ts",
 				failed: false,
@@ -555,7 +555,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u1",
-				parent: null,
+				parentId: null,
 				line: undefined,
 				output: "Compacted.",
 				failed: false,
@@ -578,7 +578,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u-cmd",
-				parent: null,
+				parentId: null,
 				line: "/review 12",
 				output: undefined,
 				failed: false,
@@ -672,7 +672,7 @@ describe("a slash command and its output", () => {
 			{
 				kind: "command",
 				id: "command:u-local",
-				parent: null,
+				parentId: null,
 				line: "/mcp nope",
 				output: "Unknown subcommand.",
 				failed: true,

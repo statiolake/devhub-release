@@ -106,8 +106,10 @@ function startedOnSessions(model: AppModel): ReadonlyMap<AgentId, CliSession> {
 	return new Map(
 		model.agents.flatMap((agent): [AgentId, CliSession][] => {
 			const cli = agent.profile.kind;
-			const session = resumedSession({ kind: cli, args: agent.profile.args });
-			return session === undefined ? [] : [[agent.id, { cli, session }]];
+			const sessionId = resumedSession({ kind: cli, args: agent.profile.args });
+			return sessionId === undefined
+				? []
+				: [[agent.id, { cli, session: sessionId }]];
 		}),
 	);
 }

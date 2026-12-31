@@ -207,7 +207,7 @@ describe("the task store on disk", () => {
 		const loaded = TaskStore.load(dir);
 		expect(loaded.migrated).toEqual([
 			"an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
-			expect.stringContaining("converted to version 12"),
+			expect.stringContaining("converted to version 13"),
 			`the tasks file as it was is kept as ${path}.v11.migrated.`,
 		]);
 		expect(readFileSync(`${path}.v11.migrated`, "utf8")).toBe(before);
@@ -282,7 +282,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("version 12");
+		expect(migrated?.join(" ")).toContain("version 13");
 		expect(migrated?.join(" ")).toContain(
 			`a stored row of the ledger does not read and was left out: {"subject":"task ${idsIn(store).task(1)}","text":"鍵がない"`,
 		);
@@ -385,7 +385,7 @@ describe("the task store on disk", () => {
 					{
 						subject: "task 1",
 						kind: "question",
-						marks: "member_question agent=w1 request=q1",
+						marks: `member_question agent=${aNumberedAgentId(1)} request=q1`,
 						text: "W が質問して待っている",
 						at: 2,
 						given: 2,
@@ -406,7 +406,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("converted to version 12");
+		expect(migrated?.join(" ")).toContain("converted to version 13");
 		// Version 7: one store. The member's report keeps the task, under its
 		// number; what DevHub had on the board about the task (a notice
 		// turned to the person, a card it could not read, a CLI's permission
@@ -540,7 +540,7 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 50);
-		expect(migrated?.join(" ")).toContain("converted to version 12");
+		expect(migrated?.join(" ")).toContain("converted to version 13");
 		expect(store.file).not.toHaveProperty("gateNotices");
 		expect(store.file).not.toHaveProperty("linkNotices");
 		// Version 9: stalled is no_progress, read again (dropped); a row
@@ -740,7 +740,7 @@ describe("the task store on disk", () => {
 			expect(refused?.detail).toContain("次の起動で、もう一度書き込みます");
 			// What the conversion did is said all the same; the copy aside
 			// is said as what precedes the write, not as done.
-			expect(migrated?.join(" ")).toContain("version 12");
+			expect(migrated?.join(" ")).toContain("version 13");
 			expect(migrated?.join(" ")).toContain(
 				"before the converted one is written",
 			);
@@ -762,14 +762,14 @@ describe("the task store on disk", () => {
 			store.setPinned(idsIn(store).task(1), true);
 			store.flush();
 			expect(readFileSync(aside, "utf8")).toBe(before);
-			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
+			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(13);
 			writeFileSync(path, before);
 		}
 		rmSync(aside, { force: true });
 		const next = TaskStore.load(dir);
 		expect(next.refused).toBeUndefined();
-		expect(next.migrated?.join(" ")).toContain("version 12");
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
+		expect(next.migrated?.join(" ")).toContain("version 13");
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(13);
 		expect(readFileSync(aside, "utf8")).toBe(before);
 	});
 
@@ -845,7 +845,7 @@ describe("the task store on disk", () => {
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 10);
 		expect(migrated?.join(" ")).toMatch(
-			/converted to version 12: the plan and the ledger: no stored status, 1 gates and 2 edges/u,
+			/converted to version 13: the plan and the ledger: no stored status, 1 gates and 2 edges/u,
 		);
 		expect(existsSync(`${path}.v1.migrated`)).toBe(true);
 		// Version 9: `stalled` is dropped; what was said is its member's rung.
@@ -865,7 +865,7 @@ describe("the task store on disk", () => {
 		expect(migrated?.join(" ")).toContain(
 			"a stalled row (task 1 f) was dropped",
 		);
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(13);
 		expect(store.file.edges).toEqual([
 			{ from: nodeIn(store)("t1"), to: nodeIn(store)("t2") },
 			{ from: nodeIn(store)("g1"), to: nodeIn(store)("t2") },

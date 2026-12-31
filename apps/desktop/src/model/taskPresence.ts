@@ -53,12 +53,12 @@ export type Follow = "followed" | "terminal" | "unfollowed";
 
 export function followOf(
   agent: Agent,
-  orchestrator: AgentId | undefined,
+  orchestratorId: AgentId | undefined,
 ): Follow {
   if (!turnReadable(agent)) return "terminal";
   return agent.managed &&
     FOLLOWED_KINDS.has(agent.profile.kind) &&
-    agent.id !== orchestrator
+    agent.id !== orchestratorId
     ? "followed"
     : "unfollowed";
 }
@@ -74,14 +74,14 @@ export type Presence =
 export function presenceOf(
   record: WorkRecord,
   roster: readonly Agent[],
-  orchestrator: AgentId | undefined,
+  orchestratorId: AgentId | undefined,
 ): Presence {
   const isOpen = (id: AgentId) => roster.some((one) => one.id === id);
   let continuing: Agent | undefined;
   for (const agent of roster) {
     const takes = recordTakes(record, agent, isOpen);
     if (takes === "named")
-      return { kind: "open", agent, follow: followOf(agent, orchestrator) };
+      return { kind: "open", agent, follow: followOf(agent, orchestratorId) };
     if (takes === "continues") continuing ??= agent;
   }
   return continuing === undefined
@@ -89,7 +89,7 @@ export function presenceOf(
     : {
         kind: "open",
         agent: continuing,
-        follow: followOf(continuing, orchestrator),
+        follow: followOf(continuing, orchestratorId),
       };
 }
 
@@ -297,19 +297,19 @@ export function holderOf(
   task: Task,
   {
     agents: roster,
-    leader: orchestrator,
+    leaderId: orchestratorId,
     sessionsRead,
     obstacles,
-  }: Pick<Moment, "agents" | "leader" | "sessionsRead" | "obstacles">,
+  }: Pick<Moment, "agents" | "leaderId" | "sessionsRead" | "obstacles">,
 ): TaskHolder {
   for (const record of task.agents) {
-    const presence = presenceOf(record, roster, orchestrator);
+    const presence = presenceOf(record, roster, orchestratorId);
     if (presence.kind === "open" && presence.follow === "terminal")
       return { kind: "terminal", agent: presence.agent };
   }
   const picked = memberAgentOf(task)?.agent;
   if (picked === undefined) return { kind: "none" };
-  const presence = presenceOf(picked, roster, orchestrator);
+  const presence = presenceOf(picked, roster, orchestratorId);
   if (presence.kind === "open") {
     const record =
       presence.agent.id === picked.agentId

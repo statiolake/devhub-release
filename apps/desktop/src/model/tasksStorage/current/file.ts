@@ -40,7 +40,7 @@ import { edgeFrom, gateFrom, gateJson } from "./plan.js";
 import { taskFrom, taskJson } from "./task.js";
 import { troubleFrom } from "./trouble.js";
 
-export const TASKS_FILE_VERSION = 12;
+export const TASKS_FILE_VERSION = 13;
 
 export function tasksJson(file: TasksFile): Record<string, unknown> {
   const {
@@ -128,8 +128,11 @@ export function tasksFromJson(value: unknown): TasksFile {
     });
   })();
   idsOnce("troubles", troubles);
-  const orchestrator = readId<AgentId>(value["orchestratorAgentId"]);
-  if (value["orchestratorAgentId"] !== undefined && orchestrator === undefined)
+  const orchestratorId = readId<AgentId>(value["orchestratorAgentId"]);
+  if (
+    value["orchestratorAgentId"] !== undefined &&
+    orchestratorId === undefined
+  )
     refuse("the tasks file's orchestrator is not an agent id.");
   const reviewedAt = finiteNumber(value["reviewedAt"]);
   const devhubVersion = value["devhubVersion"];
@@ -169,9 +172,9 @@ export function tasksFromJson(value: unknown): TasksFile {
       trouble: nextNumber(next?.["trouble"], troubles.map(numberOf)),
       gate: nextNumber(next?.["gate"], gates.map(numberOf)),
     },
-    ...(orchestrator === undefined
+    ...(orchestratorId === undefined
       ? {}
-      : { orchestratorAgentId: orchestrator }),
+      : { orchestratorAgentId: orchestratorId }),
     ...(typeof devhubVersion === "string" ? { devhubVersion } : {}),
     // A time that is not one is left out: the next review is due.
     ...(reviewedAt === undefined ? {} : { reviewedAt }),

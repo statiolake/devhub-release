@@ -18,7 +18,7 @@ describe("the confirm before a task is deleted", () => {
 		const confirm = deletionConfirm({
 			task,
 			agents: ["W1"],
-			worktrees: { stay: ["/src/app_12"] },
+			worktrees: { kind: "stay", roots: ["/src/app_12"] },
 			kept: [],
 		});
 		expect(confirm.message).toBe("%12「ログイン修正」を削除しますか？");
@@ -38,6 +38,7 @@ describe("the confirm before a task is deleted", () => {
 			task,
 			agents: [],
 			worktrees: {
+				kind: "removed",
 				removed: [
 					left({
 						root: "/src/app_12",
@@ -68,6 +69,7 @@ describe("the confirm before a task is deleted", () => {
 			task,
 			agents: ["W1"],
 			worktrees: {
+				kind: "removed",
 				removed: [
 					left({
 						root: "/src/app_12",
@@ -104,6 +106,7 @@ describe("the confirm before a task is deleted", () => {
 			task,
 			agents: [],
 			worktrees: {
+				kind: "removed",
 				removed: [
 					left({ root: "/src/app_12", changed: 0, ahead: 0, loose: 2 }),
 					left({ root: "/src/app_12b", changed: 0, ahead: 0, loose: 1 }),

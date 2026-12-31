@@ -52,7 +52,7 @@ export function editorPages(ports: {
 			kind: "new",
 			start: {
 				kind: "editor",
-				editor: tab ? { buffer: "new" } : { fromId: page.id },
+				editor: tab ? { on: { kind: "new" } } : { fromId: page.id },
 			},
 		}),
 		// Where the window's file lives: a terminal opened from it starts there.
@@ -79,22 +79,25 @@ export function editorPages(ports: {
 		variants: async (workspaceId) => {
 			const shown = new Map<BufferId, string>();
 			for (const one of ports.windows(workspaceId))
-				if (one.files !== true && !shown.has(one.buffer))
-					shown.set(one.buffer, one.label);
+				if (one.files !== true && !shown.has(one.bufferId))
+					shown.set(one.bufferId, one.label);
 			return [
-				{ start: { kind: "editor", editor: { buffer: "new" } } },
+				{ start: { kind: "editor", editor: { on: { kind: "new" } } } },
 				{
 					glyph: "fileTree",
 					word: "files",
 					label: FILES_NAME,
 					english: "File Tree",
-					start: { kind: "editor", editor: { buffer: "files" } },
+					start: { kind: "editor", editor: { on: { kind: "files" } } },
 				},
-				...[...shown].map(([buffer, label]) => ({
-					word: `buffer-${String(buffer)}`,
+				...[...shown].map(([bufferId, label]) => ({
+					word: `buffer-${String(bufferId)}`,
 					label: `新しいエディタ: ${label}`,
 					english: `New Editor Window: ${label}`,
-					start: { kind: "editor" as const, editor: { buffer } },
+					start: {
+						kind: "editor" as const,
+						editor: { on: { kind: "buffer" as const, bufferId } },
+					},
 				})),
 			];
 		},

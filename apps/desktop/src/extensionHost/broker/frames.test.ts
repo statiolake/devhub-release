@@ -11,8 +11,8 @@ import { aCaller } from "../../ipc/extensionBroker.testKit.js";
 const W1 = aNumberedWorkspaceId(1);
 const W2 = aNumberedWorkspaceId(2);
 
-const caller = (role: Caller["role"], workspace: WorkspaceId | null) =>
-  aCaller(role, workspace, "vis");
+const caller = (role: Caller["role"], workspaceId: WorkspaceId | null) =>
+  aCaller(role, workspaceId, "vis");
 
 function frames() {
   let serve: Service | undefined;
@@ -31,7 +31,7 @@ function frames() {
       asked.push({ args, subscription: one.id });
       return Promise.resolve("Ynl0ZXM=");
     },
-    suspended: (workspace) => suspended.has(workspace),
+    suspended: (workspaceId) => suspended.has(workspaceId),
   });
   const callServe = (who: Caller, directory: string, id: string) => {
     subscriptions.push({
@@ -39,7 +39,7 @@ function frames() {
       role: who.role,
       id,
       args: [directory],
-      workspace: who.workspace,
+      workspaceId: who.workspaceId,
     });
     return (serve as Service)(who, [directory], id);
   };

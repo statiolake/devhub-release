@@ -94,7 +94,7 @@ try {
     ok(await told(["pane", "split", "right", ...WS]), "pane split right"),
   );
   const mine = split.pane;
-  assert.match(mine, /^r[a-z0-9]{8}$/, `a page id: ${JSON.stringify(split)}`);
+  assert.match(mine, /^[0-9a-f-]{36}$/, `a pane id: ${JSON.stringify(split)}`);
   ok(await outside("term", "type", mine, "echo pane-$((40+2))"), "term type");
   // Return runs what was typed: asked, even in its own pane.
   await allowed(
@@ -121,7 +121,7 @@ try {
   );
 
   const theirs = ok(await outside("pane", "list"), "pane list").match(
-    /\b(r[a-z0-9]{8})\b/g,
+    /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g,
   );
   const persons = theirs.find((id) => id !== mine);
   assert.ok(persons !== undefined, `the person's pane among ${theirs}`);

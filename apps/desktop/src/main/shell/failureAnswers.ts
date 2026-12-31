@@ -68,7 +68,7 @@ export class FailureAnswers {
 				if (path !== undefined)
 					this.#ports.dispatchOwn({
 						kind: "locate_workspace",
-						workspaceId: workspaceId,
+						workspaceId,
 						path: requestedPath(path),
 					});
 			});
@@ -206,8 +206,8 @@ export class FailureAnswers {
 		const place = this.#cliPlace(id);
 		// A conversation that cannot be read, which this is for, leaves the
 		// session DevHub has on record.
-		const session = await this.#ports.session(id);
-		const said = await openCliTerminal(place, session, this.#ports.terminals);
+		const sessionId = await this.#ports.session(id);
+		const said = await openCliTerminal(place, sessionId, this.#ports.terminals);
 		this.#ports.notices.report({ level: "info", ...said });
 	}
 
@@ -222,7 +222,7 @@ export class FailureAnswers {
 		const account = this.#ports.services.billing.claudeAccounts.currentEnv({
 			agentId: id,
 			machine,
-			profile: agent.profile.id,
+			profileId: agent.profile.id,
 		});
 		return {
 			agent,

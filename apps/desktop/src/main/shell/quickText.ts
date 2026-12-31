@@ -203,9 +203,9 @@ export class QuickText {
 				timeoutMs: QUICK_ASK_TIMEOUT_MS,
 			});
 			const reply = oneShotReply(cli, exit);
-			if (reply.session !== undefined) this.#keep(cli, reply.session, step);
+			if (reply.sessionId !== undefined) this.#keep(cli, reply.sessionId, step);
 			console.log(
-				`[devhub] ${name}: answered in ${took()}${reply.session === undefined ? "" : ` (session ${reply.session})`}`,
+				`[devhub] ${name}: answered in ${took()}${reply.sessionId === undefined ? "" : ` (session ${reply.sessionId})`}`,
 			);
 			return reply.text;
 		} catch (error: unknown) {
@@ -226,15 +226,17 @@ export class QuickText {
 		);
 	}
 
-	#keep(kind: OneShotKind, session: SessionId, step: QuickStep): void {
-		if (!isSessionId(session)) {
+	#keep(kind: OneShotKind, sessionId: SessionId, step: QuickStep): void {
+		if (!isSessionId(sessionId)) {
 			console.warn(
-				`[devhub] ${step}: its ${kind} session ${JSON.stringify(session)} is not a session id: not kept`,
+				`[devhub] ${step}: its ${kind} session ${JSON.stringify(sessionId)} is not a session id: not kept`,
 			);
 			return;
 		}
 		const meta = this.#meta(step);
-		this.#ports.sessions().remember({ kind, session, meta, name: step });
+		this.#ports
+			.sessions()
+			.remember({ kind, session: sessionId, meta, name: step });
 	}
 
 	/**

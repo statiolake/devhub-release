@@ -3,6 +3,7 @@
  * (`main/shell/childAgents.ts`), and the child's answer is the command's.
  */
 
+import { carriedOver, chosenOver } from "../../../../model/agentModel.js";
 import { standing } from "../../../standing.js";
 import { sendLine } from "../words/agent.js";
 import { isSessionId } from "../../../../model/ids.js";
@@ -22,7 +23,7 @@ import type { TellCall, VerbTable } from "../call.js";
 import type { TellCommand } from "../command.js";
 import type { TellAnswer, TellClock, TellPorts } from "../ports.js";
 import {
-	modelFits,
+	runsOnFits,
 	requiredFollowed,
 	requiredProfile,
 	startableProfile,
@@ -33,7 +34,7 @@ type Ports = Pick<
 	| "workspaces"
 	| "children"
 	| "knownSession"
-	| "modelOf"
+	| "runsOver"
 	| "profiles"
 	| "sessionPresent"
 >;
@@ -69,7 +70,7 @@ async function child(
 	);
 	startableProfile(ports, clock, call, profile, undefined, wrong);
 	requiredFollowed(profile, "--text", wrong);
-	modelFits(profile, command.model, wrong);
+	runsOnFits(ports, profile, command, wrong);
 	if (wrong.length > 0) throw new Refusal(wrong.join("\n"));
 	const workspace = call.workspaceOf(parent);
 	const profileId = profile!.id;
@@ -95,20 +96,17 @@ async function child(
 	}
 	// The parent's own, carried on, where the child runs on its profile.
 	const own =
-		profileId === parent.profile.id ? ports.modelOf(parent) : undefined;
-	const model =
-		command.model !== undefined
-			? { name: command.model, chosen: true }
-			: own !== undefined
-				? { name: own, chosen: false }
-				: undefined;
+		profileId === parent.profile.id
+			? carriedOver(parent.profile.kind, ports.runsOver(parent))
+			: {};
 	const started = await ports.children.start({
 		parent,
 		workspaceId: workspace.id,
 		profileId,
 		text: command.text,
 		...(command.name === undefined ? {} : { name: command.name }),
-		...(model === undefined ? {} : { model }),
+		...own,
+		...chosenOver(command),
 		...(resume === undefined ? {} : { resume }),
 	});
 	const answer =
@@ -131,7 +129,7 @@ async function child(
 			...(answer.outcome.kind === "answered"
 				? { answer: answer.outcome.text }
 				: { failure: answer.outcome.why }),
-			session: answer.session ?? null,
+			session: answer.sessionId ?? null,
 		},
 	};
 }

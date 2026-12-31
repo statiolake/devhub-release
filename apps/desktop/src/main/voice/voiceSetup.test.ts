@@ -149,7 +149,8 @@ describe("enable", () => {
 	it("answers what the person is asked, and does nothing, until they have agreed to a download", async () => {
 		const { setup, writes, downloads } = harness();
 		await expect(setup.enable("small", false)).resolves.toMatchObject({
-			asks: { id: "small", host: "huggingface.co" },
+			kind: "asks",
+			consent: { id: "small", host: "huggingface.co" },
 		});
 		expect(writes).toEqual([]);
 		expect(downloads).toEqual([]);

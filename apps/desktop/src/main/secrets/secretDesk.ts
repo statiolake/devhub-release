@@ -383,9 +383,9 @@ export class SecretDesk {
 		value: SecretValue,
 	): Promise<string> {
 		const parsed = parseLoginOrigin(request.site.trim());
-		if ("problem" in parsed)
+		if (parsed.kind === "refused")
 			throw new Refusal(
-				parsed.problem,
+				parsed.refusal,
 				`サイトは https://console.example.com のように、SSH のホストは build.example.com のようにホスト名だけで書いてください。${SAVED_NOTHING}`,
 			);
 		const user = request.user.trim();
@@ -393,21 +393,21 @@ export class SecretDesk {
 			throw new Refusal(`ユーザー ID が空です。${SAVED_NOTHING}`);
 		const twin = this.#ports.logins
 			.list()
-			.find((one) => isLoginOf(one, { user, origin: parsed.origin }));
+			.find((one) => isLoginOf(one, { user, origin: parsed.value }));
 		const namespace = this.#ports.loginNamespace();
 		if (
 			twin !== undefined &&
 			twin.ref.uri !==
-				devhubRef(namespace, typedLoginName(parsed.origin, user)).uri
+				devhubRef(namespace, typedLoginName(parsed.value, user)).uri
 		)
 			throw new Refusal(
-				`${parsed.origin} に ${user} でログインする情報はもうあります。${TO_REPLACE}`,
+				`${parsed.value} に ${user} でログインする情報はもうあります。${TO_REPLACE}`,
 			);
 		const ref = await keepTypedLogin(
 			this.#ports.logins,
 			this.#ports.store,
 			namespace,
-			parsed.origin,
+			parsed.value,
 			user,
 			value,
 		);

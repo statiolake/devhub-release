@@ -7,9 +7,11 @@
  * DevHub's, so the book draws those itself (`book.js`).
  */
 
+import { nodeKey } from "../model/plan";
 import {
   aGateId,
   aMarkedNode,
+  aNode,
   aPaneId,
   aTaskId,
 } from "../model/ids.testKit.js";
@@ -532,7 +534,7 @@ function browserOf(o: {
             ...(group.kind === "agent"
               ? {
                   of: {
-                    agent: anAgentId(group.owner ?? "agent"),
+                    agentId: anAgentId(group.owner ?? "agent"),
                     name: group.name ?? "default",
                   },
                 }
@@ -573,8 +575,8 @@ function browserOf(o: {
   return drawn(
     <PageHostProvider instance={1} bridge={bridge}>
       <BrowserPage
-        tab={tabPage(current)}
-        pane={aPaneId("p1")}
+        tabId={tabPage(current)}
+        paneId={aPaneId("p1")}
         focused={false}
         slot={nothing}
       />
@@ -784,10 +786,12 @@ async function graphOf(o: {
   readonly pop?: number;
 }): Promise<string> {
   mountBoard(boardOf(o.pinned), [workspaceRow("devhub", "devhub-strip")]);
-  if (o.pop !== undefined) {
-    const button = document.querySelector(
-      `.orchestrator-node[data-ref="t${String(o.pop)}"]`,
-    );
+  const popped =
+    o.pop === undefined
+      ? undefined
+      : `.orchestrator-node[data-ref="${nodeKey(aNode(`t${o.pop}`))}"]`;
+  if (popped !== undefined) {
+    const button = document.querySelector(popped);
     if (button === null)
       throw new Error(
         `the plan draws no %${String(o.pop)}: ${document.body.innerHTML.slice(0, 4000)}`,
@@ -802,9 +806,9 @@ async function graphOf(o: {
   const popover = document.querySelector<HTMLElement>(
     ".orchestrator-graph-popover",
   );
-  if (popover !== null) {
+  if (popover !== null && popped !== undefined) {
     const slot = document
-      .querySelector(`.orchestrator-node[data-ref="t${String(o.pop)}"]`)!
+      .querySelector(popped)!
       .closest<HTMLElement>(".orchestrator-node-slot")!;
     const under = parseFloat(slot.style.top) + parseFloat(slot.style.height);
     popover.removeAttribute("data-full");
@@ -1199,7 +1203,7 @@ export const drawings = {
   }) =>
     drawn(
       <PaneHandle
-        pane={aPaneId("p1")}
+        paneId={aPaneId("p1")}
         style={{}}
         near={o.open === true}
         beneath={o.under}
@@ -1290,8 +1294,9 @@ export const drawings = {
         items={o.items.map(item)}
         preview={
           still === undefined
-            ? "none"
+            ? { kind: "none" }
             : {
+                kind: "aside",
                 aside: (
                   <RowPreview
                     of="0"

@@ -16,7 +16,7 @@ const window = (
 	id: aPageId(`p${number}`),
 	number,
 	label,
-	buffer,
+	bufferId: buffer,
 	...more,
 });
 const page = (number: number): PageOf<"editor"> => ({
@@ -71,12 +71,20 @@ describe("an Editor window as a page", () => {
 				start: { kind: "editor", editor },
 				size: { cols: 80, rows: 24 },
 			});
-		const from = await make({ buffer: 3, fromId: aPageId("p1") });
+		const from = await make({
+			on: { kind: "buffer", bufferId: 3 },
+			fromId: aPageId("p1"),
+		});
 		const plain = await make({});
 		expect(from.content).toEqual({ kind: "editor" });
 		// The Editor keeps each window by its page's id.
 		expect(asked).toEqual([
-			{ open: "w1", pageId: from.id, buffer: 3, fromId: "p1" },
+			{
+				open: "w1",
+				pageId: from.id,
+				on: { kind: "buffer", bufferId: 3 },
+				fromId: "p1",
+			},
 			{ open: "w1", pageId: plain.id },
 		]);
 		expect(plain.id).not.toBe(from.id);
@@ -153,11 +161,11 @@ describe("an Editor window as a page", () => {
 		]);
 		expect(variants[1]?.start).toEqual({
 			kind: "editor",
-			editor: { buffer: "files" },
+			editor: { on: { kind: "files" } },
 		});
 		expect(variants[3]?.start).toEqual({
 			kind: "editor",
-			editor: { buffer: 2 },
+			editor: { on: { kind: "buffer", bufferId: 2 } },
 		});
 	});
 

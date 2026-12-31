@@ -341,7 +341,7 @@ export class TmuxTerminalRuntime {
 		if (!this.adapterAvailable) return;
 		return this.server.operation(cancel, async (at) => {
 			const seen = await lookAtServer(at);
-			if (seen === "wrong" || !serverRuns(seen)) return;
+			if (seen.kind === "foreign" || !serverRuns(seen.look)) return;
 			await this.server.stateSettings(at, this.historyLines());
 		});
 	}

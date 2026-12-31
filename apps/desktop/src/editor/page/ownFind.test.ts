@@ -34,7 +34,8 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   const e = new TestEditor({ files: { "/w/a.txt": "one\ntwo\none\n" } });
   await e.open("/w/a.txt");
   const off = followOwnFind(e.controller);
-  expect(registered.find?.open).toEqual({
+  expect(registered.find?.here).toEqual({
+    kind: "own",
     own: { open: ["/"], next: ["n"], previous: ["N"] },
   });
 
@@ -46,14 +47,18 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   e.controller.line.cancelLine();
 
   personHas([
-    anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
+    anEditorBinding({ keys: ["g", "s"], source: { kind: "person", row: 0 } }),
   ]);
-  expect(registered.find?.open).toMatchObject({ own: { open: ["gs", "/"] } });
+  expect(registered.find?.here).toMatchObject({ own: { open: ["gs", "/"] } });
   // With no key of its own left, it is still found by.
   personHas([
-    anEditorBinding({ keys: ["/"], command: "", source: ["keybindings", 0] }),
+    anEditorBinding({
+      keys: ["/"],
+      command: "",
+      source: { kind: "person", row: 0 },
+    }),
   ]);
-  expect(registered.find?.open).toMatchObject({ own: { open: [] } });
+  expect(registered.find?.here).toMatchObject({ own: { open: [] } });
   registered.find?.act("open");
   expect(e.controller.windows.current?.engine.awaitedLine).toBe("/");
   e.controller.line.cancelLine();
@@ -70,14 +75,14 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   e.keys("/");
   e.drawLine().submit("one");
   expect(e.controller.chrome.now().windows[0]?.status).toHaveProperty("search");
-  const text = e.controller.session.windows.get(aWindow(1))!.buffer;
+  const text = e.controller.session.windows.get(aWindow(1))!.bufferId;
   const made = withOwnBuffer(e.controller.session, "lspTrace");
-  e.controller.runStep(editBuffer(made.session, { buffer: made.buffer }));
+  e.controller.runStep(editBuffer(made.session, { bufferId: made.bufferId }));
   expect(registered.find).toBeUndefined();
   expect(e.controller.chrome.now().windows[0]?.status).not.toHaveProperty(
     "search",
   );
-  e.controller.runStep(editBuffer(e.controller.session, { buffer: text }));
+  e.controller.runStep(editBuffer(e.controller.session, { bufferId: text }));
   expect(registered.find).toBeDefined();
   off();
   expect(registered.find).toBeUndefined();

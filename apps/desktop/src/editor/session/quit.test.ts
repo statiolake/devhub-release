@@ -35,7 +35,7 @@ describe("session :qa", () => {
 
   it("a modified buffer the windows show, and no other: E37 naming it, nothing sent", () => {
     const s = workspace();
-    const shown = s.windows.get(aWindow(3))!.buffer;
+    const shown = s.windows.get(aWindow(3))!.bufferId;
     const step = quitAll(setModified(s, shown, true));
     expect(step.error?.words).toMatch(/^"c\.ts" /u);
     expect(step.effects).toEqual([]);

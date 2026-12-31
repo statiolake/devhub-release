@@ -47,11 +47,16 @@ export async function evaluate(
 	tab: BrowserTab,
 	client: MuxClient,
 	code:
-		| { readonly expression: string }
-		| { readonly function: string; readonly ref: string },
+		| { readonly kind: "expression"; readonly expression: string }
+		| {
+				readonly kind: "function";
+				readonly function: string;
+				readonly ref: string;
+		  },
 	asked = "",
 ): Promise<unknown> {
-	const method = "ref" in code ? "Runtime.callFunctionOn" : "Runtime.evaluate";
+	const method =
+		code.kind === "function" ? "Runtime.callFunctionOn" : "Runtime.evaluate";
 	agentCommand(tab, method);
 	const { result, exceptionDetails } = (await tab.mux.guard.sending(
 		method,
@@ -59,7 +64,7 @@ export async function evaluate(
 		undefined,
 		async () =>
 			client.send(method, {
-				...("ref" in code
+				...(code.kind === "function"
 					? {
 							objectId: await objectOf(client.send, {
 								backendNodeId: await nodeOf(client, code.ref),

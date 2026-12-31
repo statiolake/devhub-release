@@ -5,7 +5,7 @@
  * `search.ts`.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type { EditorFileAt } from "../model/editorFileAt.js";
 import type { DirectoryEntry } from "../model/directoryEntry.js";
 import type { DecodedText } from "../model/textEncoding.js";

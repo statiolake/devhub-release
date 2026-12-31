@@ -327,7 +327,9 @@ describe("the invariant", () => {
 		expect(agentTask(run.service.board.wire(), WORKER)?.state).toEqual({
 			kind: "processing",
 		});
-		expect(run.service.board.status({ agentId: WORKER })).toMatchObject({
+		expect(
+			run.service.board.status({ kind: "agent", agentId: WORKER }),
+		).toMatchObject({
 			subject: "agent",
 			task: { id: task.id },
 		});
@@ -492,12 +494,16 @@ describe("the invariant", () => {
 	it("reads a task's whole state in one status call", async () => {
 		const run = world({ items: [issue()] });
 		const task = issueTask(run);
-		expect(run.service.board.status({ task: task.id })).toMatchObject({
+		expect(
+			run.service.board.status({ kind: "task", taskId: task.id }),
+		).toMatchObject({
 			subject: "task",
 			task: { id: task.id, title: "API整理" },
 			items: [{ item: { number: 123, state: "open" } }],
 		});
-		expect(run.service.board.status({ item: "acme/app#123" })).toMatchObject({
+		expect(
+			run.service.board.status({ kind: "item", item: "acme/app#123" }),
+		).toMatchObject({
 			subject: "item",
 			tasks: [{ id: task.id }],
 		});

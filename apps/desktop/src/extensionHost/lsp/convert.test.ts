@@ -436,6 +436,7 @@ describe("answers", () => {
         preferred: true,
         edit: [
           {
+            kind: "edit",
             file: { on: "machine", path: "/Users/me/proj/a.rs" },
             version: 4,
             edits: [{ range: DR, text: "x" }],
@@ -477,6 +478,7 @@ describe("answers", () => {
         ignoreIfExists: true,
       },
       {
+        kind: "edit",
         file: { on: "machine", path: "/Users/me/proj/a.rs" },
         edits: [{ range: DR, text: "x" }],
       },
@@ -503,6 +505,7 @@ describe("answers", () => {
       }),
     ).toEqual([
       {
+        kind: "edit",
         file: { on: "machine", path: "/a.rs" },
         edits: [{ range: DR, text: "y" }],
       },

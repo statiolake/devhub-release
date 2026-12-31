@@ -175,7 +175,7 @@ function closeQuestion(
 	const [only] = panes;
 	const says = closeSays(closes);
 	const rows: readonly AskRow<CloseAnswer>[] = [
-		...(saves === false
+		...(saves === "no"
 			? []
 			: [
 					{
@@ -188,7 +188,7 @@ function closeQuestion(
 		{
 			word: "close",
 			label: close,
-			english: saves === false ? "Close" : "Close Without Saving",
+			english: saves === "no" ? "Close" : "Close Without Saving",
 			destroys: true,
 		},
 		{
@@ -234,9 +234,9 @@ const glyphOf = ({ glyph, page }: Pane): PageGlyph =>
 /** When it is given none. */
 function layoutPartner(
 	layout: WorkspaceLayout | undefined,
-	pane: PaneId,
+	paneId: PaneId,
 ): PaneId | undefined {
-	return layout === undefined ? undefined : swapPartner(layout, pane);
+	return layout === undefined ? undefined : swapPartner(layout, paneId);
 }
 
 /** By its first words (`pane split`), without what it was given. */
@@ -397,7 +397,7 @@ export class PaneService {
 			const word = await this.questions.pick<CloseAnswer>(caller, {
 				who: THE_PERSON,
 				workspaceId: workspace.id,
-				about: ids,
+				about: { kind: "panes", ids },
 				what: "閉じると失われるか止まるものがあるペーンを閉じる",
 				title: `${workspace.name}: ペーンを閉じる`,
 				...closeQuestion(panes, failure.refusals),
@@ -626,7 +626,7 @@ export class PaneService {
 				const word = await this.questions.pick(caller, {
 					who: this.rights.asker(caller),
 					workspaceId: ws,
-					about: [pane.id],
+					about: { kind: "panes", ids: [pane.id] },
 					what,
 					title: `${workspace.name}: ${what}`,
 					question: `${workspace.name} の${paneName(pane)}を移すタブ`,

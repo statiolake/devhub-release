@@ -3,6 +3,7 @@
  * started later.
  */
 
+import { chosenOver } from "../../model/agentModel.js";
 import type { Operations, OperationsPorts } from "./operations.js";
 import type { OpenAgent } from "../../model/appModel.js";
 import {
@@ -36,7 +37,7 @@ export interface AskedAgent {
 }
 
 export interface StartAwaitingTrust extends OpenAgent {
-	readonly task: TaskId | undefined;
+	readonly taskId: TaskId | undefined;
 }
 
 export type AskForAgent = Omit<
@@ -71,11 +72,11 @@ export class AskedAgents {
 	 * tried again on the way. Undefined: no open Agent is on it.
 	 */
 	held(
-		session: SessionId,
+		sessionId: SessionId,
 		focus?: IntentFocus,
 		held?: AgentStart["held"],
 	): AskedAgent | undefined {
-		const holder = this.#ports.holder(session);
+		const holder = this.#ports.holder(sessionId);
 		if (holder === undefined) return undefined;
 		const { id } = holder;
 		const again =
@@ -175,9 +176,7 @@ export class AskedAgents {
 					.id,
 				profileId: agentProfileId(start.profile),
 				focus: "none",
-				...(start.model === undefined
-					? {}
-					: { model: { name: start.model, chosen: true } }),
+				...chosenOver(start),
 				...(start.name === undefined ? {} : { name: start.name }),
 				...(start.resume === undefined ? {} : { resume: start.resume }),
 				...(start.meta === undefined ? {} : { meta: start.meta }),
@@ -202,7 +201,7 @@ export class AskedAgents {
 				.map((agent) => ({
 					agent,
 					workspace,
-					task: this.#contexts.get(agent.id)?.task,
+					taskId: this.#contexts.get(agent.id)?.taskId,
 				})),
 		);
 	}

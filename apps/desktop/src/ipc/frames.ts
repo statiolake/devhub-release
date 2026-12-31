@@ -7,7 +7,8 @@
  * "The port mesh"). Each message of each port is one frame:
  *
  *     0-3  the body's length in bytes, big endian
- *     4-   the body, UTF-8 JSON: {"port": n, "message": …} or {"port": n, "end": true}
+ *     4-   the body, UTF-8 JSON: {"kind": "message", "port": n, "message": …}
+ *           or {"kind": "end", "port": n}
  *
  * `end` says that port is over on the side that sent it.
  *
@@ -36,8 +37,13 @@ export const LINK_FRAME_MAX_BYTES = 64 * 1024 * 1024;
 const HEADER_BYTES = 4;
 
 export type LinkFrame =
-	| { readonly port: number; readonly message: unknown }
-	| { readonly port: number; readonly end: true };
+	| {
+			readonly kind: "message";
+			readonly port: number;
+			readonly message: unknown;
+	  }
+	/** The port is over. */
+	| { readonly kind: "end"; readonly port: number };
 
 const tooLong = (bytes: number): string =>
 	`${String(bytes)} bytes, over the ${String(LINK_FRAME_MAX_BYTES)} a frame may be`;
@@ -60,18 +66,12 @@ export function encodeLinkFrame(frame: LinkFrame): Uint8Array {
 			`a link port is a whole number, not ${String(frame.port)}`,
 		);
 	}
-	if ("message" in frame && frame.message === undefined) {
+	if (frame.kind === "message" && frame.message === undefined) {
 		throw new LinkFrameError(
 			`a message on link port ${String(frame.port)} was undefined, which JSON cannot carry`,
 		);
 	}
-	const body = encoder.encode(
-		JSON.stringify(
-			"end" in frame
-				? { port: frame.port, end: true }
-				: { port: frame.port, message: frame.message },
-		),
-	);
+	const body = encoder.encode(JSON.stringify(frame));
 	if (body.byteLength > LINK_FRAME_MAX_BYTES) {
 		throw new LinkFrameError(
 			`a message on link port ${String(frame.port)} is ${tooLong(body.byteLength)}`,
@@ -105,10 +105,12 @@ function decodeBody(body: Uint8Array): LinkFrame {
 		);
 	}
 	const port = record["port"];
-	if (keys === "message,port") return { port, message: record["message"] };
-	if (keys === "end,port" && record["end"] === true) return { port, end: true };
+	const { kind } = record;
+	if (kind === "message" && keys === "kind,message,port")
+		return { kind, port, message: record["message"] };
+	if (kind === "end" && keys === "kind,port") return { kind, port };
 	throw new LinkFrameError(
-		`a link frame on port ${String(port)} has neither one message nor an end (keys: ${keys})`,
+		`a link frame on port ${String(port)} is neither one message nor an end (keys: ${keys})`,
 	);
 }
 

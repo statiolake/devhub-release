@@ -115,7 +115,16 @@ describe("Go to", () => {
           one.id === WORKSPACE_ID
             ? {
                 ...one,
-                terminalLabels: { p1: "npm run dev", p2: "vim · docs" },
+                faces: {
+                  [aNewPane("p1").pageId]: {
+                    label: "npm run dev",
+                    glyph: "terminal",
+                  },
+                  [aNewPane("p2").pageId]: {
+                    label: "vim · docs",
+                    glyph: "terminal",
+                  },
+                },
               }
             : one,
         ),
@@ -201,7 +210,7 @@ describe("Go to", () => {
     fireEvent.click(row(/npm の更新/u));
     expect(dispatch).toHaveBeenLastCalledWith({
       kind: "show_orchestrator_view",
-      view: { kind: "task", id: 7 },
+      view: { kind: "task", id: aTaskId(7) },
       reason: "explicit",
     });
     cleanup();

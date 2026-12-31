@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * Where on a machine (or in a container) the programs a Workspace's settings
  * name are, for `FolderTrust.programsCovered`: what is looked at there, in one
@@ -25,12 +26,10 @@ import { succeeded } from "../../model/endedWords.js";
 
 const MAX_ANSWER_BYTES = 4 << 20;
 
-export type PlacedDirectory =
-	| {
-			readonly directory: string;
-			readonly inFolder: boolean;
-	  }
-	| { readonly failed: string };
+export type PlacedDirectory = Result<{
+	readonly directory: string;
+	readonly inFolder: boolean;
+}>;
 
 /**
  * Of the path as written, of its real path, and of its parent's real path, each
@@ -176,12 +175,13 @@ export async function grantedPlaces(
 	paths: readonly string[],
 ): Promise<readonly GrantedPlace[]> {
 	return (await programPlaces(machine, folder, paths)).map((three, index) => {
-		const [written, real] = three.map((place) => {
-			if ("failed" in place) throw new Refusal(place.failed);
-			return place;
+		const places = three.map((place) => {
+			if (place.kind === "refused") throw new Refusal(place.refusal);
+			return place.value;
 		});
+		const [written, real] = places;
 		return {
-			inFolder: three.some((place) => "inFolder" in place && place.inFolder),
+			inFolder: places.some((place) => place.inFolder),
 			// The deepest folder that is there is another when it is not.
 			...(written!.directory === paths[index] ? { at: real!.directory } : {}),
 		};
@@ -210,12 +210,12 @@ export function programPlacesFrom(
 			const at = target * 6 + place * 2;
 			const directory = fields[at] ?? "";
 			const flag = fields[at + 1] ?? "";
-			if (directory === "!") one.push({ failed: flag });
+			if (directory === "!") one.push(refused(flag));
 			else if (!isAbsolutePath(directory) || (flag !== "0" && flag !== "1"))
 				throw new Error(
 					`where the programs are was answered with ${JSON.stringify(directory)} (${JSON.stringify(flag)}), not an absolute directory and a flag`,
 				);
-			else one.push({ directory, inFolder: flag === "1" });
+			else one.push(ok({ directory, inFolder: flag === "1" }));
 		}
 		out.push([one[0]!, one[1]!, one[2]!]);
 	}

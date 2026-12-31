@@ -24,6 +24,7 @@ import {
 	waitsFor,
 	WAITING,
 	type HeldEditor,
+	sameHeldEditor,
 	type HeldState,
 	type WaitingState,
 	type PendingId,
@@ -121,7 +122,9 @@ function withClosed(
 	which: (message: PendingMessage) => boolean = () => true,
 ): readonly PendingMessage[] {
 	const open = (each: PendingMessage) =>
-		each.state.kind === "open" && each.state.by === by && which(each);
+		each.state.kind === "open" &&
+		sameHeldEditor(each.state.by, by) &&
+		which(each);
 	return pending.some(open)
 		? pending.map((each) =>
 				open(each) ? { ...each, state: waitsFor(each) } : each,

@@ -477,8 +477,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const wire = (id: TaskId) => taskWireOf(run, id);
 		expect(wire(task.id).trustWait).toBeUndefined();
 		waiting = [
-			{ task: task.id, workspace: { root: workspaceRoot("/w/alpha") } },
-			{ task: undefined, workspace: { root: workspaceRoot("/w/beta") } },
+			{ taskId: task.id, workspace: { root: workspaceRoot("/w/alpha") } },
+			{ taskId: undefined, workspace: { root: workspaceRoot("/w/beta") } },
 		];
 		expect(wire(task.id).trustWait).toBe("/w/alpha");
 		expect(wire(other.id).trustWait).toBeUndefined();

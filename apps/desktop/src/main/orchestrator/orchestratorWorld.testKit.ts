@@ -1,3 +1,6 @@
+import type { LastWords } from "./orchestratorService.js";
+import type { TaskDone } from "./taskEndings.js";
+import type { TurnWords } from "../../model/turns.js";
 import type { TaskNumber } from "../../model/orchestrationNumbers.js";
 import { reread } from "../../model/tasksStorage/stored.testKit.js";
 /**
@@ -475,7 +478,7 @@ export function world(
 			question?: QuestionAsk;
 			permission?: PermissionAsk;
 			managed?: boolean;
-			session?: SessionId;
+			sessionId?: SessionId;
 		};
 		/** Absent: read. */
 		sessionsRead?: () => boolean;
@@ -529,7 +532,7 @@ export function world(
 			typeof OrchestratorService
 		>[0]["branchHeads"];
 		/** Absent: none. */
-		runStart?: (task: TaskId, start: StartCommand) => Promise<string>;
+		runStart?: (taskId: TaskId, start: StartCommand) => Promise<string>;
 		/** Absent: none. */
 		resumeMember?: (resume: MemberResume) => Promise<AgentId>;
 		/** Absent: every type. */
@@ -639,7 +642,7 @@ export function world(
 			.some((task) =>
 				task.agents.some(
 					(record) =>
-						recordTakes(record, { id: one.id, session: one.session }, (id) =>
+						recordTakes(record, { id: one.id, session: one.sessionId }, (id) =>
 							agents.some((other) => other.id === id),
 						) !== undefined,
 				),
@@ -710,9 +713,9 @@ export function world(
 			invariant.readAt.set(itemId(item), clock.now());
 			return read;
 		},
-		deliver: (agent, { text, pictures, origin }, noLonger) => {
+		deliver: (agentId, { text, pictures, origin }, noLonger) => {
 			to.push({
-				agent,
+				agent: agentId,
 				text,
 				...(pictures === undefined || pictures.length === 0
 					? {}
@@ -724,18 +727,18 @@ export function world(
 			// on a later reading (`facts`); one it refused never reached the
 			// CLI.
 			const write = (): WordsOutcome => {
-				writtenAt.set(conversation(agent).write(text), clock.now());
+				writtenAt.set(conversation(agentId).write(text), clock.now());
 				return {
 					kind: "written",
-					written: conversation(agent).written.length,
+					written: conversation(agentId).written.length,
 				};
 			};
-			const took = options.taken?.(agent);
+			const took = options.taken?.(agentId);
 			if (took === undefined) {
 				const receipt = write();
 				// The router's words taken at once, at their receipt (its turn
 				// is read off its facts, `ForkPool`); a member's a moment later.
-				return agent === ORCH ? receipt : Promise.resolve(receipt);
+				return agentId === ORCH ? receipt : Promise.resolve(receipt);
 			}
 			const takenBack = new Promise<"withdrawn">((settle) => {
 				noLonger?.addEventListener("abort", () => settle("withdrawn"));
@@ -761,8 +764,8 @@ export function world(
 		// Read at once: an agent no longer listed has none.
 		lastWords: (agentId, told) =>
 			agents.some((one) => one.id === agentId)
-				? (conversation(agentId).wordsAfter(told) ?? "not_found")
-				: "gone",
+				? lastWordsOf(conversation(agentId).wordsAfter(told))
+				: { kind: "gone" },
 		// Its CLI ends the turn at its next checkpoint, a moment later.
 		interruptTurn: async (agentId) => {
 			await Promise.resolve();
@@ -926,12 +929,13 @@ export function world(
 	};
 	/** Shown once the member stopped. */
 	const raiseInTurn = async (request: Parameters<Escalations["raise"]>[0]) => {
-		const agent =
+		const agentId =
 			request.agentId ?? lastActive(store.task(request.taskId!)?.agents ?? []);
-		if (agent === undefined) throw new Error("raiseInTurn: no member to raise");
+		if (agentId === undefined)
+			throw new Error("raiseInTurn: no member to raise");
 		const made = await inTurn(
-			() => raiseDraft({ ...request, agentId: agent }),
-			agent,
+			() => raiseDraft({ ...request, agentId }),
+			agentId,
 		);
 		const shown = service.escalations.byId(made.id) ?? made;
 		if (isDraft(shown))
@@ -1031,10 +1035,10 @@ export function taskWithMember(
 /** What was sent to `agent` holding `words`, oldest first. */
 export const toldTo = (
 	run: Pick<ReturnType<typeof world>, "to">,
-	agent: AgentId,
+	agentId: AgentId,
 	words = "",
 ): ReturnType<typeof world>["to"] =>
-	run.to.filter((one) => one.agent === agent && one.text.includes(words));
+	run.to.filter((one) => one.agent === agentId && one.text.includes(words));
 
 /** The leader's lines about a member's question (`member.question`). */
 export const questionLines = (
@@ -1214,7 +1218,7 @@ export const observeWorker = (run: Parameters<typeof observeAll>[0]): void =>
 		followed(WORKER, {
 			name: "worker",
 			named: true,
-			session: sessionId("s-1"),
+			sessionId: sessionId("s-1"),
 		}),
 	]);
 
@@ -1227,10 +1231,19 @@ export const theOrchestrator = (
 /** Seen from its beginning to its end. */
 export async function aTurnOf(
 	run: Pick<ReturnType<typeof world>, "status">,
-	agent: AgentId,
+	agentId: AgentId,
 ): Promise<void> {
-	run.status(agent, "working");
+	run.status(agentId, "working");
 	await nextMoment();
-	run.status(agent, "idle");
+	run.status(agentId, "idle");
 	await nextMoment();
+}
+
+const lastWordsOf = (turn: TurnWords | undefined): LastWords =>
+	turn === undefined ? { kind: "not_found" } : { kind: "turn", turn };
+
+/** The report a `task done` put before the person. */
+export function declaredOf(done: TaskDone): Escalation {
+	if (done.kind !== "declared") throw new Error(`it was ${done.kind}`);
+	return done.escalation;
 }

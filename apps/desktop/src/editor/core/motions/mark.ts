@@ -1,15 +1,17 @@
 /** Jumping to a mark (`docs/editor.md` "Marks, jumps, macros"). */
 
-import type { BufferPlace } from "../jumps";
 import { vimError } from "../../../model/vimErrors";
 import type { MotionContext, MotionResult } from "../context";
 import { markAt, markName } from "../actions/marks";
 import { clampPos } from "../cursors";
 import { defineMotion } from "../registry";
 import { firstNonBlankOf } from "../targets";
-import { type Pos, takesText } from "../types";
+import { takesText } from "../types";
 
-function markPos(ctx: MotionContext): Pos | BufferPlace | undefined {
+/** `buffer`: it is in that other one. */
+function markPos(
+  ctx: MotionContext,
+): Pick<MotionResult, "pos" | "bufferId"> | undefined {
   const char = ctx.chars[0];
   const name = markName(char);
   if (name === undefined) {
@@ -17,7 +19,7 @@ function markPos(ctx: MotionContext): Pos | BufferPlace | undefined {
     return undefined;
   }
   const mark = markAt(ctx, name);
-  const elsewhere = mark !== undefined && mark.buffer !== ctx.buffer.id;
+  const elsewhere = mark !== undefined && mark.bufferId !== ctx.buffer.id;
   if (
     mark === undefined ||
     // Vim's getmark(changefile): only a plain jump changes the buffer
@@ -26,7 +28,9 @@ function markPos(ctx: MotionContext): Pos | BufferPlace | undefined {
     ctx.error(vimError.markNotSet);
     return undefined;
   }
-  return elsewhere ? mark : clampPos(ctx.buffer, mark.pos, "normal");
+  return elsewhere
+    ? { pos: mark.pos, bufferId: mark.bufferId }
+    : { pos: clampPos(ctx.buffer, mark.pos, "normal") };
 }
 
 export const markExact = defineMotion({
@@ -37,7 +41,7 @@ export const markExact = defineMotion({
   absolute: true,
   numbered: true,
   chars: 1,
-  run(ctx): Pos | MotionResult | undefined {
+  run(ctx): MotionResult | undefined {
     return markPos(ctx);
   },
 });
@@ -53,12 +57,12 @@ export const markLine = defineMotion({
     const found = markPos(ctx);
     if (!found) return undefined;
     // In another buffer its text is not here: the mark's line, at column 1.
-    if ("buffer" in found) {
+    if (found.bufferId !== undefined) {
       return {
         pos: { lineNumber: found.pos.lineNumber, column: 1 },
-        buffer: found.buffer,
+        bufferId: found.bufferId,
       };
     }
-    return { pos: firstNonBlankOf(ctx.buffer, found.lineNumber) };
+    return { pos: firstNonBlankOf(ctx.buffer, found.pos.lineNumber) };
   },
 });

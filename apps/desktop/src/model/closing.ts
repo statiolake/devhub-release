@@ -93,13 +93,13 @@ export function closeSays({ says = "", agents }: Closes): string {
 }
 
 export function closeAnswers({ lost, stops, unsaved }: Closes): {
-  readonly saves: false | "default" | "alternative";
+  readonly saves: "no" | "default" | "alternative";
   readonly close: string;
 } {
   return {
     saves:
       unsaved !== "savable"
-        ? false
+        ? "no"
         : stops.length === 0 && lost.length > 0
           ? "default"
           : "alternative",

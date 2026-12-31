@@ -529,7 +529,7 @@ function devhubRaised(
   one: Record<string, unknown>,
 ): OldRaised | "gone" | undefined {
   const prompt = isRecord(one["prompt"]) ? one["prompt"] : undefined;
-  const agent = readId<AgentId>(prompt?.["agentId"]);
+  const agentId = readId<AgentId>(prompt?.["agentId"]);
   const subject =
     typeof one["subject"] === "string" && one["subject"] !== ""
       ? one["subject"]
@@ -543,12 +543,12 @@ function devhubRaised(
   ) {
     if (
       (kind === "permission" || kind === "member_question") &&
-      agent !== undefined &&
+      agentId !== undefined &&
       typeof prompt?.["requestId"] === "string"
     )
       return {
         kind: kind === "permission" ? "permission" : "question",
-        agentId: agent,
+        agentId,
         requestId: prompt["requestId"],
       };
     if (kind === "devhub_bug")
@@ -974,8 +974,8 @@ export function migrateTasksV5(
     ),
     escalations: file.escalations.map((one) => {
       if (one.agentId !== undefined) return one;
-      const agent = latestAgentOf(agentsOf.get(one.taskId) ?? []);
-      return agent === undefined ? one : { ...one, agentId: agent };
+      const agentId = latestAgentOf(agentsOf.get(one.taskId) ?? []);
+      return agentId === undefined ? one : { ...one, agentId };
     }),
   };
   for (const { id: number, how, at } of met) {

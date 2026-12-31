@@ -29,7 +29,7 @@ export function useHandleAsk(
   root: RefObject<HTMLElement | null>,
   boxes: ReadonlyMap<PaneId, LayoutRect> | undefined,
   /** Whether what a pane shows is a native view. */
-  native: (pane: PaneId) => boolean,
+  native: (paneId: PaneId) => boolean,
 ): HandleAsk {
   const [near, setNear] = useState<PaneId>();
   const [over, setOver] = useState<PaneId>();

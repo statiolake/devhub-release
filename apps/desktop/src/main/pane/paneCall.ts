@@ -128,10 +128,10 @@ export function personHand(caller: PaneCaller): boolean {
 	return caller.own === true || provesPerson(caller.proof);
 }
 
-export function done(message: string, pane?: PaneId): PaneAnswer {
+export function done(message: string, paneId?: PaneId): PaneAnswer {
 	return {
 		message,
-		data: pane === undefined ? { ok: true } : { ok: true, pane },
+		data: paneId === undefined ? { ok: true } : { ok: true, pane: paneId },
 		output: false,
 	};
 }

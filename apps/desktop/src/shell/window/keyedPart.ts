@@ -7,6 +7,7 @@
  * that a key with nothing to do there is the page's own.
  */
 
+import { sameJson } from "../../model/jsonValue";
 import { keyboardPage, onKeyboardPage } from "./keyboard";
 
 interface Part {
@@ -35,7 +36,7 @@ export class KeyedParts<T extends Part, Said> {
   /** The parts, what is said of them, or the keyboard's place changed. */
   readonly #moved = (): void => {
     const now = this.says(this.here());
-    if (now === this.#told) return;
+    if (sameJson(now, this.#told)) return;
     this.#told = now;
     this.#tell?.(now);
   };

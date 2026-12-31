@@ -21,7 +21,7 @@ import type { Edges } from "../../model/geometry";
 export const DROP_SETTLE_MS = 1000;
 
 interface DropOrigin {
-  readonly pane: PaneId;
+  readonly paneId: PaneId;
   readonly rect: Edges;
   readonly at: number;
 }
@@ -29,8 +29,8 @@ interface DropOrigin {
 let noted: DropOrigin | undefined;
 
 /** The drag of `pane` ended in a drop, its name last at `rect` (the window's). */
-export function noteDropOrigin(pane: PaneId, rect: Edges, now: number): void {
-  noted = { pane, rect, at: now };
+export function noteDropOrigin(paneId: PaneId, rect: Edges, now: number): void {
+  noted = { paneId, rect, at: now };
 }
 
 /** A drag began, or ended without a drop: nothing is to travel. */
@@ -48,5 +48,5 @@ export function takeDropOrigin(
   const one = noted;
   noted = undefined;
   if (one === undefined || now - one.at > DROP_SETTLE_MS) return undefined;
-  return { pane: one.pane, rect: one.rect };
+  return { paneId: one.paneId, rect: one.rect };
 }

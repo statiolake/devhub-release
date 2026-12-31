@@ -70,11 +70,11 @@ const DWELL_MS = MEANT_MS;
 
 export interface PaneDrag {
   /** The panes in the air. */
-  readonly panes: ReadonlySet<PaneId>;
+  readonly paneIds: ReadonlySet<PaneId>;
   readonly drop: PaneDrop | undefined;
 }
 
-interface Flight extends Pick<PaneDrag, "panes"> {
+interface Flight extends Pick<PaneDrag, "paneIds"> {
   readonly source: PaneDragSource;
   readonly name: string;
   /** The tab dragged was the one on screen: it is shown again if it goes nowhere. */
@@ -103,8 +103,10 @@ export interface PaneDragPorts {
 }
 
 /** The page drawn in a pane now; none where its page is drawn in another. */
-function drawnIn(pane: PaneId): Element | null {
-  return document.querySelector(`.pane-page[data-pane="${CSS.escape(pane)}"]`);
+function drawnIn(paneId: PaneId): Element | null {
+  return document.querySelector(
+    `.pane-page[data-pane="${CSS.escape(paneId)}"]`,
+  );
 }
 
 /** A tab over the panes: where the pointer is, and the key that offers it to a page. */
@@ -112,9 +114,9 @@ export type TabOut = Point & Pick<PointerEvent, "shiftKey">;
 
 export function usePaneDrag(ports: PaneDragPorts): {
   readonly drag: PaneDrag | undefined;
-  startPane(pane: PaneId, event: ReactPointerEvent<HTMLElement>): void;
+  startPane(paneId: PaneId, event: ReactPointerEvent<HTMLElement>): void;
   /** A tab over the panes; undefined: back in the strip, or given up. */
-  tabOut(tab: TabId, at: TabOut | undefined): void;
+  tabOut(tabId: TabId, at: TabOut | undefined): void;
   tabLetGo(): void;
 } {
   const now = useRef(ports);
@@ -122,28 +124,28 @@ export function usePaneDrag(ports: PaneDragPorts): {
   const [drag, setDrag] = useState<PaneDrag>();
   const flight = useRef<Flight | undefined>(undefined);
 
-  const show = useCallback((tab: TabId) => {
+  const show = useCallback((tabId: TabId) => {
     const { layout, act } = now.current;
-    if (layout?.tabs.some((one) => one.id === tab) === true)
-      act(showTabWords(layout, tab));
+    if (layout?.tabs.some((one) => one.id === tabId) === true)
+      act(showTabWords(layout, tabId));
   }, []);
 
   const dwell = useRef<
-    { tab: TabId; timer: ReturnType<typeof setTimeout> } | undefined
+    { tabId: TabId; timer: ReturnType<typeof setTimeout> } | undefined
   >(undefined);
   const dwellOn = useCallback(
-    (tab: TabId | undefined) => {
-      if (dwell.current?.tab === tab) return;
+    (tabId: TabId | undefined) => {
+      if (dwell.current?.tabId === tabId) return;
       if (dwell.current !== undefined) clearTimeout(dwell.current.timer);
       dwell.current =
-        tab === undefined
+        tabId === undefined
           ? undefined
           : {
-              tab,
+              tabId,
               timer: setTimeout(
                 () => {
                   dwell.current = undefined;
-                  show(tab);
+                  show(tabId);
                 },
                 motionMs("--motion-slower") || DWELL_MS,
               ),
@@ -154,7 +156,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
 
   /** The tab of the strip under the pointer that takes the pane. */
   const onStrip = useCallback(
-    ({ source, panes, x, y }: Flight) => {
+    ({ source, paneIds: panes, x, y }: Flight) => {
       const { layout, root } = now.current;
       // The strip is a tab's own to be put elsewhere in.
       if (layout === undefined || source.kind !== "pane") return undefined;
@@ -188,7 +190,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
     const strip = onStrip(at);
     const under =
       strip === undefined
-        ? paneUnder(point, boxes ?? none, at.panes)
+        ? paneUnder(point, boxes ?? none, at.paneIds)
         : undefined;
     const answer =
       under === undefined || at.page === undefined
@@ -200,7 +202,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
       page !== undefined && under !== undefined
         ? { kind: "pane", paneId: under, where: "page" }
         : // A whole tab has no one place to change with a pane's.
-          paneDropAt(point, boxes ?? none, at.panes, strip, isPane);
+          paneDropAt(point, boxes ?? none, at.paneIds, strip, isPane);
     at.drop = drop;
     const offer =
       at.offered || isRefused(answer) || answer?.says === undefined
@@ -238,9 +240,11 @@ export function usePaneDrag(ports: PaneDragPorts): {
       words: { name: at.name, ...words, x: at.x, y: at.y },
     });
     setDrag((was) =>
-      was !== undefined && was.panes === at.panes && sameDrop(was.drop, drop)
+      was !== undefined &&
+      was.paneIds === at.paneIds &&
+      sameDrop(was.drop, drop)
         ? was
-        : { panes: at.panes, drop },
+        : { paneIds: at.paneIds, drop },
     );
   }, [onStrip]);
 
@@ -303,7 +307,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
       forgetDropOrigin();
       flight.current = {
         source,
-        panes: new Set(ids),
+        paneIds: new Set(ids),
         name: name === "" ? "ペーン" : name,
         back: source.kind === "tab" && source.tabId === layout.activeId,
         page:
@@ -328,14 +332,10 @@ export function usePaneDrag(ports: PaneDragPorts): {
 
   const giveUp = useRef<() => void>(land);
   const startPane = useCallback(
-    (pane: PaneId, event: ReactPointerEvent<HTMLElement>) => {
+    (paneId: PaneId, event: ReactPointerEvent<HTMLElement>) => {
       if (!takesHold(event)) return;
       event.preventDefault();
-      const at = takeUp(
-        { kind: "pane", paneId: pane },
-        event.clientX,
-        event.clientY,
-      );
+      const at = takeUp({ kind: "pane", paneId }, event.clientX, event.clientY);
       if (at === undefined) return;
       giveUp.current = followDrag(event.nativeEvent, {
         // The body, not the grip: the grip goes with its tab when another
@@ -353,7 +353,7 @@ export function usePaneDrag(ports: PaneDragPorts): {
           land(how === "let-go" && letGo());
         },
       });
-      setDrag({ panes: at.panes, drop: undefined });
+      setDrag({ paneIds: at.paneIds, drop: undefined });
     },
     [takeUp, look, land, letGo],
   );
@@ -376,19 +376,18 @@ export function usePaneDrag(ports: PaneDragPorts): {
   }, [flying, look]);
 
   const tabOut = useCallback(
-    (tab: TabId, at: TabOut | undefined) => {
+    (tabId: TabId, at: TabOut | undefined) => {
       if (at === undefined) {
         land();
         return;
       }
       const taken = flight.current === undefined;
-      const up =
-        flight.current ?? takeUp({ kind: "tab", tabId: tab }, at.x, at.y);
+      const up = flight.current ?? takeUp({ kind: "tab", tabId }, at.x, at.y);
       if (up === undefined) return;
       // The tab on screen covers every place it could go beside.
       const { layout } = now.current;
       if (taken && up.back && layout !== undefined) {
-        const at = placeOfTab(layout, tab);
+        const at = placeOfTab(layout, tabId);
         const under = layout.tabs[at + 1] ?? layout.tabs[at - 1];
         if (under !== undefined) show(under.id);
       }

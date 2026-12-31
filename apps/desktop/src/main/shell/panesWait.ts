@@ -1,3 +1,4 @@
+import { askerText } from "../questions/questions.js";
 /**
  * The waits of a command for the person's answer on the trust sheet
  * (`docs/devhub-cli.md`, "While the person is asked"). There are two, and
@@ -40,7 +41,7 @@ export function sayStartWaits(
 		if (question === undefined) return;
 		over();
 		held(
-			`エージェント ${question.who} (${agentId}) は作ってありますが、起動する前に、${question.what}の答えを待っています。${ANSWERED_THERE}信頼しなければ起動しません。Ctrl-C は待つのをやめるだけです。エージェントも質問も残り、信頼されれば起動します。`,
+			`エージェント ${askerText(question.who)} (${agentId}) は作ってありますが、起動する前に、${question.what}の答えを待っています。${ANSWERED_THERE}信頼しなければ起動しません。Ctrl-C は待つのをやめるだけです。エージェントも質問も残り、信頼されれば起動します。`,
 		);
 	};
 	over = questions.onChanged(say);
@@ -78,7 +79,7 @@ export class PanesWait {
 			if (question === undefined) return;
 			this.#waitedFor.add(workspaceId);
 			this.#asker?.held(
-				`${this.#act}前に、${question.what}の答えを待っています (${question.who} の起動に必要です)。${ANSWERED_THERE}Ctrl-C で取りやめると、何もしません。`,
+				`${this.#act}前に、${question.what}の答えを待っています (${askerText(question.who)} の起動に必要です)。${ANSWERED_THERE}Ctrl-C で取りやめると、何もしません。`,
 			);
 		};
 		const quit = this.#ports.quit();

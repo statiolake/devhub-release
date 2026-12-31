@@ -32,8 +32,8 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 		const run = world({
 			items: [blocked()],
 			blockingLanes: ["Blocked"],
-			runStart: (task) => {
-				started.push(task);
+			runStart: (taskId) => {
+				started.push(taskId);
 				return Promise.resolve("started");
 			},
 		});

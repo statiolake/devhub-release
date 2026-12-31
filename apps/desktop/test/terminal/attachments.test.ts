@@ -35,20 +35,23 @@ const SCRATCH_TARGET = pageTarget(
   "/scratch",
 );
 
+const WORKSPACE_PAGE = terminalPage("r0000000a");
+const OTHER_PAGE = terminalPage("r0000000b");
+
 function targetFor(surfaceKey: string): TerminalTarget {
   if (surfaceKey === SCRATCH_SURFACE) return SCRATCH_TARGET;
   if (surfaceKey === OTHER_WORKSPACE_SURFACE) {
     return pageTarget(
       THIS_MACHINE,
       aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
-      terminalPage("r0000000b"),
+      OTHER_PAGE,
       "/other",
     );
   }
   return pageTarget(
     THIS_MACHINE,
     aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-    terminalPage("r0000000a"),
+    WORKSPACE_PAGE,
     "/ws",
   );
 }

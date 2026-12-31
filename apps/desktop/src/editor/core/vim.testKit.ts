@@ -1,3 +1,4 @@
+import { aWindow } from "./tree.testKit";
 /**
  * The harness of the feature tests: `vim("he|llo").keys("dw").is("he|")`. Text
  * and cursors are written and compared as notation (`notation.testKit.ts`), so
@@ -107,6 +108,9 @@ export interface VimOptions {
   readonly devhub?: DevHubLines;
 }
 
+/** The one it runs in. */
+const WINDOW = aWindow(1);
+
 export class Vim {
   readonly buffer: StringBuffer;
   readonly view: FakeView;
@@ -155,12 +159,12 @@ export class Vim {
               place: b.in,
               command: b.command,
               args: b.args ?? [],
-              source: ["keybindings", i] as const,
+              source: { kind: "person" as const, row: i },
             })),
             (options.taken ?? []).map((t) => ({
               keys: parseKeys(t.keys),
               command: t.command,
-              source: "default",
+              source: { kind: "default" },
             })),
           )
         : undefined;
@@ -173,6 +177,7 @@ export class Vim {
       commands: options.commands,
       cursors: parsed.cursors,
       mode,
+      windowId: WINDOW,
       clipboard: {
         read: () => this.clipboard,
         write: (text) => {
@@ -215,6 +220,7 @@ export class Vim {
         value,
         entry.scopes[entry.scopes.length - 1],
         this.buffer,
+        WINDOW,
       );
       if (refused !== undefined)
         throw new Error(`vim(…): ${name}=${String(value)}: ${refused}`);
@@ -289,7 +295,7 @@ export class Vim {
       throw new Error("vim(…): no options with a keymap of the test's own");
     if (!this.services.options.has(name))
       throw new Error(`vim(…): no setting ${name}`);
-    return this.services.options.get(name, this.buffer);
+    return this.services.options.get(name, this.buffer, WINDOW);
   }
 
   /** As a command reads one it names (`ctx.option`). */

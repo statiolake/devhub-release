@@ -39,7 +39,14 @@ type GroupedWorkspace = Omit<OrderableWorkspace, "label">;
  */
 export type EntryOrder = readonly WorkspaceId[];
 
-export type RowId = AgentId | WorkspaceId;
+/** A gap between rows, one more of them than of rows. */
+export type Gap<Row> =
+  | { readonly kind: "before"; readonly row: Row }
+  /** Below the last. */
+  | { readonly kind: "end" };
+
+export const gapBefore = <Row>(row: Row | undefined): Gap<Row> =>
+  row === undefined ? { kind: "end" } : { kind: "before", row };
 
 /**
  * Which group a Workspace is in. A folder that is not a repository, or one
@@ -207,9 +214,9 @@ export function placeWorkspace<T extends GroupedWorkspace>(
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
   workspaceId: WorkspaceId,
-  before: RowId | undefined,
+  gap: Gap<WorkspaceId>,
 ): EntryOrder | undefined {
-  if (before === workspaceId) return undefined;
+  if (gap.kind === "before" && gap.row === workspaceId) return undefined;
   const { groupKeyOf, groups, at } = groupedWith(
     ordered,
     mainWorktreeOf,
@@ -228,9 +235,9 @@ export function placeWorkspace<T extends GroupedWorkspace>(
   const moved = movedBefore(
     lane as readonly (T[] | T)[],
     laneAt,
-    before === undefined
+    gap.kind === "end"
       ? lane.length
-      : lane.findIndex((entry) => idOf(entry) === before),
+      : lane.findIndex((entry) => idOf(entry) === gap.row),
     floor,
   );
   if (moved === undefined) return undefined;
@@ -270,7 +277,7 @@ export function placeWorkspaceBelow<T extends GroupedWorkspace>(
       ordered,
       mainWorktreeOf,
       workspaceId,
-      others[anchorAt + 1]?.[0].id,
+      gapBefore(others[anchorAt + 1]?.[0].id),
     );
   }
   const rest = group.filter((member) => member.id !== workspaceId);
@@ -280,7 +287,7 @@ export function placeWorkspaceBelow<T extends GroupedWorkspace>(
     ordered,
     mainWorktreeOf,
     workspaceId,
-    rest[anchorAt + 1]?.id,
+    gapBefore(rest[anchorAt + 1]?.id),
   );
 }
 
@@ -297,28 +304,24 @@ export function moveWorkspace<T extends GroupedWorkspace>(
   const siblings = siblingsOf(ordered, mainWorktreeOf, workspaceId);
   const at = siblings.findIndex((one) => one.id === workspaceId);
   if (at < 0) return undefined;
-  const before = stepTarget(
+  const gap = stepTarget(
     siblings.map((one) => one.id),
     at,
     direction,
   );
-  if (before === "none") return undefined;
-  return placeWorkspace(ordered, mainWorktreeOf, workspaceId, before);
+  return gap && placeWorkspace(ordered, mainWorktreeOf, workspaceId, gap);
 }
 
-/**
- * The gap one step over, as the id in front of it; undefined: the gap at the
- * bottom; `"none"`: there is no such gap.
- */
-function stepTarget<Id extends string>(
+/** The gap one step over, if there is one. */
+function stepTarget<Id>(
   ids: readonly Id[],
   at: number,
   direction: MoveDirection,
-): Id | undefined | "none" {
-  if (direction === -1) return at === 0 ? "none" : ids[at - 1];
-  if (at >= ids.length - 1) return "none";
+): Gap<Id> | undefined {
+  if (direction === -1)
+    return at === 0 ? undefined : { kind: "before", row: ids[at - 1] };
   // The gap after the neighbour below.
-  return at + 2 < ids.length ? ids[at + 2] : undefined;
+  return at >= ids.length - 1 ? undefined : gapBefore(ids[at + 2]);
 }
 
 /**
@@ -330,17 +333,17 @@ export function placeAgent(
   agentIds: readonly AgentId[],
   lane: readonly AgentId[],
   agentId: AgentId,
-  before: RowId | undefined,
+  gap: Gap<AgentId>,
 ): readonly AgentId[] | undefined {
-  if (before === agentId) return undefined;
+  if (gap.kind === "before" && gap.row === agentId) return undefined;
   const at = agentIds.indexOf(agentId);
   if (at < 0) return undefined;
   return movedBefore(
     agentIds,
     at,
-    before === undefined
+    gap.kind === "end"
       ? Math.max(...lane.map((one) => agentIds.indexOf(one))) + 1
-      : agentIds.findIndex((one) => one === before),
+      : agentIds.indexOf(gap.row),
   );
 }
 
@@ -352,9 +355,8 @@ export function moveAgent(
 ): readonly AgentId[] | undefined {
   const at = lane.indexOf(agentId);
   if (at < 0) return undefined;
-  const before = stepTarget(lane, at, direction);
-  if (before === "none") return undefined;
-  return placeAgent(agentIds, lane, agentId, before);
+  const gap = stepTarget(lane, at, direction);
+  return gap && placeAgent(agentIds, lane, agentId, gap);
 }
 
 const groupKeyBy =

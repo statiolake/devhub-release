@@ -46,7 +46,7 @@ export function followOwnFind(
     const current = controller.windows.current;
     const host =
       current === undefined ||
-      isDrawnKind(bufferOf(controller.session, current.buffer).kind)
+      isDrawnKind(bufferOf(controller.session, current.bufferId).kind)
         ? undefined
         : current.host;
     const keys = personGeneration();
@@ -64,7 +64,7 @@ export function followOwnFind(
     } satisfies Record<FindAct, readonly string[]>;
     end = registerFind({
       element: () => host,
-      open: { own },
+      here: { kind: "own", own },
       act: (act) => {
         const { target, diskDiff } = controller;
         // Its search is normal mode's: insert mode is left as `<Esc>` does.

@@ -395,7 +395,7 @@ export class Pickers {
           .map((match) => listLine(matchPlace(match), match.text))
           .join("\n"),
       },
-      { window: from, focus: !this.open },
+      { windowId: from, focus: !this.open },
     );
     this.controller.runStep(step);
     if (isFailed(step)) return;
@@ -412,7 +412,7 @@ export class Pickers {
     if (key !== "<CR>" || !this.editorIdle()) return false;
     const s = this.controller.session;
     const win = currentWindow(s);
-    const list = s.buffers.get(win.buffer)?.list;
+    const list = s.buffers.get(win.bufferId)?.list;
     if (list === undefined) return false;
     const m = this.controller.current();
     const cursors = m.engine.cursors;
@@ -472,7 +472,7 @@ export function bufferItems(session: Session): FoundItem[] {
   const win = currentWindow(session);
   const listed = listedInOrder(session);
   const rank = (n: number) =>
-    n === win.alternate ? 0 : n === win.buffer ? 2 : 1;
+    n === win.alternate ? 0 : n === win.bufferId ? 2 : 1;
   return listed
     .sort((a, b) => rank(a.number) - rank(b.number))
     .map((b) => ({ b, path: machinePath(b) }))
@@ -496,8 +496,11 @@ export function openItem(
       return failed(session, vimError.noBufferNumbered(item.number));
     }
     return split === undefined
-      ? editBuffer(session, { buffer: item.number })
-      : splitWindow(session, { side: split, buffer: item.number });
+      ? editBuffer(session, { bufferId: item.number })
+      : splitWindow(session, {
+          side: split,
+          on: { kind: "buffer", bufferId: item.number },
+        });
   }
   const { line, column } = targetOf(session, item);
   return openPath(session, {

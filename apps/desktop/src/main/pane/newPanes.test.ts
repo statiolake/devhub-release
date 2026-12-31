@@ -1,3 +1,4 @@
+import { lineTyped, rowPicked } from "../../ipc/quickPick.js";
 import { laidWith } from "../../model/layout.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { sessionId } from "../../model/ids.js";
@@ -82,7 +83,9 @@ describe("what a new pane shows", () => {
 	});
 
 	it("--choose asks what goes there, in the picker: a new one of each kind that makes one, then the Workspace's things a pane may show again", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		panes.makes = ["terminal", "agent"];
 		panes.things = [
 			{
@@ -109,7 +112,7 @@ describe("what a new pane shows", () => {
 
 	it("--choose offers the Workspace's files, and one taken opens in an Editor", async () => {
 		const { service, panes, questions } = setup(() =>
-			Promise.resolve("src/core.ts"),
+			Promise.resolve(lineTyped("src/core.ts")),
 		);
 		panes.makes = ["terminal", "editor"];
 		await service.runWords("pane", ["tab", "new", "--choose"], person);
@@ -118,7 +121,7 @@ describe("what a new pane shows", () => {
 	});
 
 	it("only what is worked out from the pane it is made from waits for that pane to be read: a chosen page and a kind made anywhere do not", async () => {
-		const { service, panes } = setup(() => Promise.resolve(1));
+		const { service, panes } = setup(() => Promise.resolve(rowPicked(1)));
 		panes.makes = ["terminal", "editor"];
 		await service.runWords("pane", ["split", "left", "--choose"], person);
 		await service.runWords("pane", ["tab", "new", "--choose"], person);
@@ -138,13 +141,15 @@ describe("what a new pane shows", () => {
 	});
 
 	it("--choose offers what can be gone on with after the new rows: an Agent's earlier session, resumed in the new pane", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(1));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(1)),
+		);
 		panes.makes = ["terminal"];
 		const session = {
 			place: { kind: "local" as const, path: "/w/api" },
 			profileId: anAgentProfileId("claude"),
 			cli: "Claude",
-			session: sessionId("s-1"),
+			sessionId: sessionId("s-1"),
 		};
 		panes.before = [
 			{
@@ -173,7 +178,7 @@ describe("what a new pane shows", () => {
 	});
 
 	it("--choose of a session an open Agent is on goes to that Agent: no pane is made", async () => {
-		const { service, panes } = setup(() => Promise.resolve(0));
+		const { service, panes } = setup(() => Promise.resolve(rowPicked(0)));
 		panes.makes = [];
 		let open = true;
 		panes.before = [
@@ -241,7 +246,9 @@ describe("what a new pane shows", () => {
 	});
 
 	it("--choose says that the earlier sessions could not be read, in a row that cannot be chosen", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.makes = ["terminal"];
 		panes.before = new Refusal("the machine did not answer");
 		await service.runWords("pane", ["tab", "new", "--choose"], person);
@@ -277,7 +284,9 @@ describe("what a new pane shows", () => {
 	});
 
 	it("a new Agent is a row per profile in the one picker, made at once when chosen; no second question", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		panes.makes = ["terminal", "agent"];
 		panes.several = { agent: PROFILES };
 		await service.runWords("pane", ["split", "left", "--choose"], person);

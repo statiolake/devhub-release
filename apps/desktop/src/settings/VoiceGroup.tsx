@@ -84,8 +84,8 @@ export function VoiceGroup({
   const model = chosenModel(setup);
   const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) =>
     attempt(client.enable(id, agreed), (came) => {
-      if (came !== true)
-        setSheet({ kind: "consent", consent: came.asks, turningOn });
+      if (came.kind === "asks")
+        setSheet({ kind: "consent", consent: came.consent, turningOn });
     });
   const downloaded = setup.models.filter((each) => each.state.kind === "ready");
   const deleting =

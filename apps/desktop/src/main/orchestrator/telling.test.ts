@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import type { AgentId, TroubleId } from "../../model/ids.js";
@@ -15,7 +16,7 @@ import {
 	isDraft,
 	isPending,
 } from "../../model/escalations.js";
-import type { TurnWords } from "../../model/turns.js";
+import type { LastWords } from "./orchestratorService.js";
 import { type Row, QUOTED_WORDS_CHARS } from "../../model/row.js";
 import { troubleOpen } from "../../model/troubles.js";
 import {
@@ -719,10 +720,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		/** The reads asked, each until the test answers it. */
 		const reads: {
 			agentId: AgentId;
-			answer: (words: TurnWords | "gone") => void;
+			answer: (words: LastWords) => void;
 		}[] = [];
 		const lastWords = (agentId: AgentId) =>
-			new Promise<TurnWords | "gone">((resolve) => {
+			new Promise<LastWords>((resolve) => {
 				reads.push({ agentId, answer: resolve });
 			});
 		const run = world({ ports: { lastWords } });
@@ -748,12 +749,15 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		again.service.observe();
 		await nextMoment();
 		expect(reads).toHaveLength(4);
-		reads[0]!.answer({ over: true, text: "古い読み" });
-		reads[1]!.answer("gone");
+		reads[0]!.answer({ kind: "turn", turn: { over: true, text: "古い読み" } });
+		reads[1]!.answer({ kind: "gone" });
 		await loopTurn();
 		expect(again.service.troubles.all()).toEqual([]);
-		reads[2]!.answer({ over: true, text: "手が止まっている理由はわからない" });
-		reads[3]!.answer({ over: false, text: undefined });
+		reads[2]!.answer({
+			kind: "turn",
+			turn: { over: true, text: "手が止まっている理由はわからない" },
+		});
+		reads[3]!.answer({ kind: "turn", turn: { over: false, text: undefined } });
 		await loopTurn();
 		const [trouble] = again.service.troubles.all().filter(troubleOpen);
 		expect(trouble).toMatchObject({
@@ -1129,7 +1133,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
 		});
-		const id = done.escalation!.id;
+		const id = declaredOf(done).id;
 		run.status(WORKER, "idle");
 		await loopTurn();
 		// Shown in the pass that read the turn over: on the board.

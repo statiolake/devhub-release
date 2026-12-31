@@ -145,14 +145,14 @@ describe("a Workspace's pages through the state file", () => {
       coveredIds: [],
       fixed: { width: 300 },
     };
-    const tab = mintId<TabId>();
+    const tabId = mintId<TabId>();
     const back = throughTheFile({
       pages,
       layout: {
-        activeId: tab,
+        activeId: tabId,
         tabs: [
           {
-            id: tab,
+            id: tabId,
             focusedId: a.pane.id,
             root: {
               kind: "split",

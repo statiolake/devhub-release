@@ -141,15 +141,15 @@ export function connectPageNotices(
   };
 }
 
-function pressed(press: PageNoticePressWire): void {
-  const notice = pageNotices(press.page).find((one) => one.key === press.key);
+function pressed({ page, key, press }: PageNoticePressWire): void {
+  const notice = pageNotices(page).find((one) => one.key === key);
   // Resolved since it was said: its buttons went with it.
   if (notice === undefined) return;
-  if (press.press === "close") {
+  if (press.kind === "close") {
     notice.close?.();
     return;
   }
-  notice.actions?.[press.press]?.run();
+  notice.actions?.[press.index]?.run();
 }
 
 export function resetPageNotices(): void {

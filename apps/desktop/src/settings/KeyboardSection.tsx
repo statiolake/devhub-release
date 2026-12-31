@@ -1,3 +1,4 @@
+import { ok, refused, type Result } from "../model/result";
 import { isLeaving } from "../shell/components/shell/leavesBy";
 import { sequenceId } from "../model/keySequence";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
@@ -103,7 +104,7 @@ function keysOf(
 function pressed(
   event: KeyInput,
   places: readonly BindingPlace[],
-): { readonly key: Key } | { readonly refused: string } | undefined {
+): Result<Key> | undefined {
   const meta = places.every(optionIsMeta);
   const read = readKey(event, meta, US_ONLY);
   if (read.kind !== "key") return undefined;
@@ -111,19 +112,19 @@ function pressed(
     event.altKey &&
     !keyParts(read.key).modifiers.has("M") &&
     (!typesCharacter(event.key) || hostPlatform() !== "mac");
-  if (!lost) return { key: read.key };
+  if (!lost) return ok(read.key);
   const wanted = readKey(event, true, US_ONLY);
   const said = displayKeys(
     describeKeys([wanted.kind === "key" ? wanted.key : read.key]),
   );
   const option = hostPlatform() === "mac" ? "Option" : "Alt";
-  return {
-    refused: `${said} は割り当てられません。${places
+  return refused(
+    `${said} は割り当てられません。${places
       .map(placeSaid)
       .join(
         "",
       )}では、${option} との組み合わせとして届くのは${NAVIGATION_SAID} だけです。別のキーを押してください。`,
-  };
+  );
 }
 
 /**
@@ -246,13 +247,13 @@ function KeyboardRow({
               }
               const press = pressed(event.nativeEvent, line.places);
               if (press === undefined) return;
-              if ("refused" in press) {
-                setNote(press.refused);
+              if (press.kind === "refused") {
+                setNote(press.refusal);
                 return;
               }
               setNote(undefined);
-              if (single) save([press.key]);
-              else setRecorded([...recorded, press.key]);
+              if (single) save([press.value]);
+              else setRecorded([...recorded, press.value]);
             }}
           >
             <span className="keyboard-keys">

@@ -112,8 +112,8 @@ export class DrawnItems {
 		phase: ItemPhase,
 	): void {
 		const id = itemEntryId(threadId, item.id);
-		const parent = this.children.parentOf(threadId);
-		if (parent === undefined) {
+		const parentId = this.children.parentOf(threadId);
+		if (parentId === undefined) {
 			throw new Error(
 				`item ${item.id} of thread ${threadId} was drawn before that thread was placed`,
 			);
@@ -126,7 +126,7 @@ export class DrawnItems {
 					{
 						kind: "assistant",
 						id,
-						parent,
+						parentId,
 						blocks: [{ kind: "text", markdown: item.text }],
 						streaming,
 					},
@@ -137,7 +137,7 @@ export class DrawnItems {
 					{
 						kind: "assistant",
 						id,
-						parent,
+						parentId,
 						blocks: item.summary.map((text) => ({ kind: "thinking", text })),
 						streaming,
 					},
@@ -149,7 +149,7 @@ export class DrawnItems {
 						{
 							kind: "assistant",
 							id: rawId,
-							parent,
+							parentId,
 							blocks: item.content.map((text) => ({ kind: "thinking", text })),
 							streaming,
 						},
@@ -175,7 +175,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"commandExecution",
 						{ target: item.command },
 						{ command: item.command, cwd: item.cwd },
@@ -190,7 +190,7 @@ export class DrawnItems {
 				return this.put(
 					this.fileChangeEntry(
 						id,
-						parent,
+						parentId,
 						item.changes,
 						commandStatus(item.status, streaming),
 					),
@@ -207,7 +207,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						`mcp:${item.server}/${item.tool}`,
 						mcpToolTitle(item.server, item.tool, argumentsOf(item.arguments)),
 						item.arguments,
@@ -221,7 +221,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						item.namespace === null
 							? item.tool
 							: `${item.namespace}/${item.tool}`,
@@ -235,14 +235,14 @@ export class DrawnItems {
 					threadId,
 				);
 			case "collabAgentToolCall":
-				return this.onCollab(id, parent, threadId, item, streaming);
+				return this.onCollab(id, parentId, threadId, item, streaming);
 			case "subAgentActivity":
-				return this.onSubagentActivity(id, parent, threadId, item);
+				return this.onSubagentActivity(id, parentId, threadId, item);
 			case "webSearch":
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"webSearch",
 						item.query === "" && item.url !== null
 							? titled("Open", item.url)
@@ -266,7 +266,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"imageView",
 						titled("画像を見る", item.path),
 						{ path: item.path },
@@ -279,7 +279,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"imageGeneration",
 						titled("画像を生成", firstLine(item.revisedPrompt)),
 						{ revisedPrompt: item.revisedPrompt },
@@ -292,7 +292,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"sleep",
 						{
 							target: `Sleep ${timeLength(item.durationMs, { language: "en" })}`,
@@ -309,7 +309,7 @@ export class DrawnItems {
 					NOTICE_WORDS.reviewStarted(item.review),
 					undefined,
 					undefined,
-					{ parent, id },
+					{ parentId, id },
 				);
 			case "exitedReviewMode":
 				return this.writer.notice(
@@ -317,14 +317,14 @@ export class DrawnItems {
 					NOTICE_WORDS.reviewDone(item.review),
 					undefined,
 					undefined,
-					{ parent, id },
+					{ parentId, id },
 				);
 			case "contextCompaction":
 				return this.put(
 					{
 						kind: "compaction",
 						id,
-						parent,
+						parentId,
 						trigger: undefined,
 						preTokens: undefined,
 						postTokens: undefined,
@@ -337,7 +337,7 @@ export class DrawnItems {
 					NOTICE_WORDS.undrawn(this.writer.agent),
 					`${this.writer.program} ${item.itemType} item`,
 					item.raw,
-					{ parent, id },
+					{ parentId, id },
 				);
 			case "unknown":
 				return this.writer.notice(
@@ -345,7 +345,7 @@ export class DrawnItems {
 					NOTICE_WORDS.unread(this.writer.agent),
 					`${this.writer.program} sent a \`${item.itemType}\` item, which DevHub does not know.`,
 					item.raw,
-					{ parent, id },
+					{ parentId, id },
 				);
 		}
 	}
@@ -375,7 +375,7 @@ export class DrawnItems {
 
 	private tool(
 		id: EntryId,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		tool: string,
 		title: CallTitle,
 		input: JsonValue,
@@ -388,7 +388,7 @@ export class DrawnItems {
 		// and not a call, and has its plan and its questions apart from calls.
 		return toolEntry({
 			id,
-			parent,
+			parentId,
 			tool,
 			title,
 			input,
@@ -402,7 +402,7 @@ export class DrawnItems {
 
 	private fileChangeEntry(
 		id: EntryId,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		changes: readonly CodexFileChange[],
 		status: ToolStatus,
 	): ToolEntry {
@@ -412,7 +412,7 @@ export class DrawnItems {
 				: { target: `Edit ${changes.length} files` };
 		return this.tool(
 			id,
-			parent,
+			parentId,
 			"fileChange",
 			title,
 			{
@@ -430,7 +430,7 @@ export class DrawnItems {
 
 	private onCollab(
 		id: EntryId,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		threadId: string,
 		item: Extract<Item, { type: "collabAgentToolCall" }>,
 		streaming: boolean,
@@ -460,7 +460,7 @@ export class DrawnItems {
 		this.put(
 			this.tool(
 				id,
-				parent,
+				parentId,
 				item.tool,
 				titled(COLLAB_TITLES[item.tool], firstLine(item.prompt)),
 				{
@@ -495,7 +495,7 @@ export class DrawnItems {
 	 */
 	private onSubagentActivity(
 		id: EntryId,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		threadId: string,
 		item: Extract<Item, { type: "subAgentActivity" }>,
 	): void {
@@ -510,7 +510,7 @@ export class DrawnItems {
 				this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						"spawnAgent",
 						titled(COLLAB_TITLES.spawnAgent, item.agentPath),
 						input,
@@ -537,7 +537,7 @@ export class DrawnItems {
 				return this.put(
 					this.tool(
 						id,
-						parent,
+						parentId,
 						tool,
 						titled(COLLAB_TITLES[tool], item.agentPath),
 						input,
@@ -560,9 +560,9 @@ export class DrawnItems {
 	 */
 	private streamingEntry(
 		of: ItemOfThread,
-		entry: EntryId = itemEntryId(of.threadId, of.itemId),
+		entryId: EntryId = itemEntryId(of.threadId, of.itemId),
 	) {
-		const found = this.writer.entry(entry);
+		const found = this.writer.entry(entryId);
 		if (found?.kind !== "assistant" || !found.streaming) {
 			this.readPast(
 				`delta/${of.threadId}/${of.itemId}`,
@@ -580,7 +580,7 @@ export class DrawnItems {
 		if (entry === undefined) return;
 		this.writer.emit({
 			kind: "text-delta",
-			entry: entry.id,
+			entryId: entry.id,
 			block: 0,
 			text: delta,
 		});
@@ -611,7 +611,7 @@ export class DrawnItems {
 		if (id === undefined) return;
 		this.writer.emit({
 			kind: "text-delta",
-			entry: id,
+			entryId: id,
 			block: delta.index,
 			text: delta.delta,
 		});
@@ -654,18 +654,18 @@ export class DrawnItems {
 		this.fileChanges.set(id, changes);
 		this.writer.emit({
 			kind: "entry",
-			entry: this.fileChangeEntry(id, entry.parent, changes, entry.status),
+			entry: this.fileChangeEntry(id, entry.parentId, changes, entry.status),
 		});
 	}
 
 	plan({ threadId, turnId, plan }: PlanUpdated): void {
-		const parent = this.children.parentOf(threadId)!;
+		const parentId = this.children.parentOf(threadId)!;
 		this.writer.emit({
 			kind: "entry",
 			entry: {
 				kind: "assistant",
 				id: entryId(`${threadId}/plan/${turnId}`),
-				parent,
+				parentId,
 				blocks: [
 					{
 						kind: "plan",

@@ -145,13 +145,13 @@ describe("closing a Workspace", () => {
 describe("switching an Agent's profile", () => {
 	it("is a restart with that profile, asked about on the same sheet when it interrupts something", async () => {
 		const { questions, dispatched } = world(undefined, ASKED);
-		const agent = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
-		await questions.switchProfile(agent, anAgentProfileId("claude-b"));
+		const agentId = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+		await questions.switchProfile(agentId, anAgentProfileId("claude-b"));
 		expect(dispatched).toEqual([
-			{ kind: "restart_agent", agentId: agent, profile: { id: "claude-b" } },
+			{ kind: "restart_agent", agentId, profile: { id: "claude-b" } },
 		]);
 		expect(modals.openModal).toHaveBeenCalledWith(
-			expect.objectContaining({ kind: "close-confirmation", agentId: agent }),
+			expect.objectContaining({ kind: "close-confirmation", agentId }),
 			expect.anything(),
 		);
 	});

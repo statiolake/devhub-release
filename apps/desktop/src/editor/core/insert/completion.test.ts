@@ -178,19 +178,19 @@ describe("the accepted item in the insert log", () => {
 
   it("is logged as what it adds to the prefix, as Vim's redo has it", () => {
     expect(acceptedLog({ text: "fooBar", before: "fo", after: "" })).toEqual([
-      { commit: "oBar" },
+      { kind: "commit", text: "oBar" },
     ]);
     expect(acceptedLog({ text: "fo", before: "fo", after: "" })).toEqual([]);
   });
 
   it("else as <BS> for the prefix and <Del> for what it replaced after", () => {
     expect(acceptedLog({ text: "a\nb", before: "xé", after: "y" })).toEqual([
-      { key: "<BS>" },
-      { key: "<BS>" },
-      { key: "<Del>" },
-      { commit: "a" },
-      { key: "<CR>" },
-      { commit: "b" },
+      { kind: "key", key: "<BS>" },
+      { kind: "key", key: "<BS>" },
+      { kind: "key", key: "<Del>" },
+      { kind: "commit", text: "a" },
+      { kind: "key", key: "<CR>" },
+      { kind: "commit", text: "b" },
     ]);
   });
 

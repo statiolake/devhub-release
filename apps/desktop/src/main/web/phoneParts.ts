@@ -86,16 +86,16 @@ export function answerPhone(
 		},
 	});
 	answerCalls(ipc, PHONE_EDIT_CALLS, {
-		startEditingPending: async (session, agentId, pending) => {
+		startEditingPending: async (sessionId, agentId, pending) => {
 			const its = await parts.conversations.of(agentId);
 			await its.startEditingPending(
 				pending,
-				conversations.editor(session, agentId),
+				conversations.editor(sessionId, agentId),
 			);
 		},
-		stopEditingPending: async (session, agentId, pending) => {
+		stopEditingPending: async (sessionId, agentId, pending) => {
 			const its = await parts.conversations.of(agentId);
-			await its.stopEditingPending(pending, heldEditor(session));
+			await its.stopEditingPending(pending, heldEditor(sessionId));
 		},
 	});
 	return {

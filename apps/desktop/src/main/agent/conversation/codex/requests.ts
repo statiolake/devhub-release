@@ -218,7 +218,7 @@ export function permissionsCard(
 
 export function codexQuestionsCard(
 	request: UserInputRequest,
-	answer: Pick<AnswerEntry, "id" | "parent">,
+	answer: Pick<AnswerEntry, "id" | "parentId">,
 ): CodexRequestCard {
 	const questions = request.questions.map(
 		(question): Question => ({
@@ -252,7 +252,7 @@ export function codexQuestionsCard(
 			return {
 				kind: "answer",
 				id: answer.id,
-				parent: answer.parent,
+				parentId: answer.parentId,
 				answers: questions.map((question, index) =>
 					answerTo(
 						question,

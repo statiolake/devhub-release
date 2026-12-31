@@ -55,7 +55,10 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
     />,
   );
   await act(async () => {
-    e.openUnread({ buffer: drawn.number, fromId: from });
+    e.openUnread({
+      on: { kind: "buffer", bufferId: drawn.number },
+      fromId: from,
+    });
     await settled();
   });
   const typed = (...keys: string[]) => {
@@ -77,7 +80,7 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
   expect(screen.queryByRole("search")).toBeNull();
   // Whatever keys the person has for them.
   personHas([
-    anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
+    anEditorBinding({ keys: ["g", "s"], source: { kind: "person", row: 0 } }),
   ]);
   typed("g", "s");
   expect(screen.getByRole("search")).toBeInTheDocument();
@@ -91,7 +94,10 @@ it("scrolls by its own keys and gives every other key on, a `g` held before it t
   const drawn = [...e.controller.session.buffers.values()].find(
     (one) => one.kind === "preview",
   )!;
-  e.openUnread({ buffer: drawn.number, fromId: from });
+  e.openUnread({
+    on: { kind: "buffer", bufferId: drawn.number },
+    fromId: from,
+  });
   expect(preview.current).toBe(true);
   const given = (...keys: string[]) => keys.map((key) => preview.key(key));
   expect(given("j", "<C-d>", "G")).toEqual([[], [], []]);

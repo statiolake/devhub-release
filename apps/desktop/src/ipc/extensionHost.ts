@@ -16,7 +16,7 @@
  * under its purity rule and the page under its own.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { Eol } from "../model/eol.js";
 import type { ContainerMount } from "../main/runtime/dockerJson.js";
@@ -80,9 +80,9 @@ export type HostPeer =
 	/** Main: the host's supervisor, on its control port. */
 	| { readonly kind: "main" }
 	/** A Workspace's Editor page. */
-	| { readonly kind: "page"; readonly workspace: WorkspaceId }
+	| { readonly kind: "page"; readonly workspaceId: WorkspaceId }
 	/** A Workspace's page host, for the extensions' pages in its panes. */
-	| { readonly kind: "pageHost"; readonly workspace: WorkspaceId }
+	| { readonly kind: "pageHost"; readonly workspaceId: WorkspaceId }
 	/** The UI host, DevHub's one, with the broker. */
 	| { readonly kind: "ui" }
 	/** A `ui` part's Worker in the UI part runner: its port is its identity. */
@@ -90,7 +90,7 @@ export type HostPeer =
 	/** A Workspace's machine or toolchain host, or both in one. */
 	| {
 			readonly kind: "host";
-			readonly workspace: WorkspaceId;
+			readonly workspaceId: WorkspaceId;
 			readonly roles: readonly PartRole[];
 	  };
 
@@ -102,15 +102,15 @@ export function describePeer(
 		case "main":
 			return "main";
 		case "page":
-			return `the Editor page of ${peer.workspace}`;
+			return `the Editor page of ${peer.workspaceId}`;
 		case "pageHost":
-			return `the pages of ${peer.workspace}`;
+			return `the pages of ${peer.workspaceId}`;
 		case "ui":
 			return "the UI host";
 		case "uiPart":
 			return partOf("ui", peer.repository);
 		case "host":
-			return `the ${rolesText(peer.roles)} host of ${"workspace" in peer ? peer.workspace : "このワークスペース"}`;
+			return `the ${rolesText(peer.roles)} host of ${"workspaceId" in peer ? peer.workspaceId : "このワークスペース"}`;
 	}
 }
 
@@ -609,7 +609,7 @@ export interface ExtensionHostEndWire {
 	/** A host's is one of the page's own Workspace: its id is not said. */
 	readonly peer:
 		| Extract<HostPeer, { readonly kind: "ui" }>
-		| Omit<Extract<HostPeer, { readonly kind: "host" }>, "workspace">;
+		| Omit<Extract<HostPeer, { readonly kind: "host" }>, "workspaceId">;
 }
 
 /** Whichever generation it is of. */
@@ -1130,7 +1130,7 @@ export interface RpcMethods {
 	 * has none.
 	 */
 	"host/folder": {
-		readonly params: { readonly workspace: WorkspaceId };
+		readonly params: { readonly workspaceId: WorkspaceId };
 		readonly result: { readonly folder: string | null };
 	};
 	/** The page to a host: `:lsp info`. */

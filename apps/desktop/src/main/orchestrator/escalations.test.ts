@@ -150,7 +150,7 @@ describe("a question's contact agent", () => {
 			run.service.escalations.raise({
 				origin: "leader",
 				kind: "suppress_event",
-				suppress: { event: "no_progress", subject: "" },
+				suppress: { event: "no_progress" },
 				options: ["止める", "止めない"],
 				taskId: task.id,
 				title: "通知を止めてよいか",
@@ -170,7 +170,7 @@ describe("a question's contact agent", () => {
 			run.service.escalations.raise({
 				origin: "leader",
 				kind: "suppress_event",
-				suppress: { event: "no_progress", subject: "" },
+				suppress: { event: "no_progress" },
 				options: [SUPPRESS_YES, SUPPRESS_NO],
 				taskId: task.id,
 				title: "通知を止めてよいか",
@@ -319,11 +319,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	});
 
 	describe("what DevHub sends a task's member: its shown escalation is withdrawn once the member runs on it, not before", () => {
-		const open = (run: ReturnType<typeof world>, task: TaskId) =>
+		const open = (run: ReturnType<typeof world>, taskId: TaskId) =>
 			run.service.escalations
 				.all()
 				.filter(
-					(one) => one.taskId === task && escalationState(one) === "open",
+					(one) => one.taskId === taskId && escalationState(one) === "open",
 				);
 		/**
 		 * The member's event: nothing moved since its turn (`no_progress`),
@@ -370,7 +370,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			await nextMoment();
 			if (by === "member") {
 				run.service.escalations.screen(one.id, {
-					by: aNumberedAgentId(1),
+					agentId: aNumberedAgentId(1),
 					reason: "マスターにしかできない",
 				});
 				run.routerDone();
@@ -464,7 +464,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			);
 			run.status(OTHER, "idle");
 			run.service.escalations.screen(one.id, {
-				by: aNumberedAgentId(1),
+				agentId: aNumberedAgentId(1),
 				reason: "マスターにしかできない",
 			});
 			run.routerDone();
@@ -528,7 +528,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				const first = await shown();
 				await nextMoment();
 				observeAll(first.run, [
-					followed(WORKER, { name: "fix", session: sessionId("s1") }),
+					followed(WORKER, { name: "fix", sessionId: sessionId("s1") }),
 				]);
 				const run = world({
 					store: TaskStore.inMemory(first.run.store.file),
@@ -881,7 +881,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		expect(
 			run.service.escalations.byId(one.id)!.screening?.released,
 		).toMatchObject({
-			by: "devhub",
+			by: { kind: "devhub" },
 			reason: SCREENING_STALLED_NOTE,
 		});
 		expect(failures(run, task.id)).toEqual([]);
@@ -947,7 +947,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		// A verdict that comes after is refused, saying the re-check withdrew it.
 		expect(() =>
 			run.service.escalations.screen(one.id, {
-				by: aNumberedAgentId(1),
+				agentId: aNumberedAgentId(1),
 				reason: "遅れた判定",
 			}),
 		).toThrow(
@@ -1072,7 +1072,7 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 		const one = draft();
 		run.status(WORKER, "idle");
 		run.service.escalations.screen(one.id, {
-			by: ORCH,
+			agentId: ORCH,
 			reason: "人にしかできない",
 		});
 		expect(state(one.id)).toBe("open");
@@ -1228,9 +1228,9 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 		);
 		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now());
 		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
-		const ask = (id: AgentId, request: RequestId) => {
+		const ask = (id: AgentId, requestId: RequestId) => {
 			const agent = agentIn(run, id);
-			agent.permission = { ...PERMISSION, request };
+			agent.permission = { ...PERMISSION, requestId };
 			run.status(id, "waiting");
 		};
 		ask(WORKER, requestId("r1"));
@@ -1303,7 +1303,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 	const request = (taskId: TaskId) => ({
 		origin: "leader" as const,
 		kind: "suppress_event" as const,
-		suppress: { event: "ci_failing" as const, subject: PR },
+		suppress: { event: "ci_failing" as const, pull: PR },
 		taskId,
 		title: "外部要因の CI 失敗の通知を止めたい",
 		markdown: BODY,
@@ -1341,7 +1341,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		const asked = await ask(run, task.id);
 		expect(asked.suppress).toEqual({
 			event: "ci_failing",
-			subject: linkId(PR),
+			cardId: linkId(PR),
 		});
 		run.service.observe();
 		await loopTurn();
@@ -1367,7 +1367,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		expect(run.store.task(task.id)?.suppressed).toEqual([
 			{
 				event: "ci_failing",
-				subject: linkId(PR),
+				cardId: linkId(PR),
 				by: { kind: "escalation", id: asked.id },
 				at: expect.any(Number),
 			},
@@ -1490,7 +1490,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			kind: "suppress_event",
 			suppress: {
 				event: "review_comments" as "ci_failing",
-				subject: PR,
+				pull: PR,
 			},
 			taskId: task.id,
 			title: "レビューの通知を止めたい",
@@ -1507,7 +1507,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			kind: "suppress_event",
 			suppress: {
 				event: "ci_failing",
-				subject: "https://github.com/acme/app/pull/99",
+				pull: "https://github.com/acme/app/pull/99",
 			},
 			taskId: task.id,
 			title: "よその PR",
@@ -1537,7 +1537,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			run.service.escalations.raise({
 				origin: "leader",
 				kind: "question",
-				suppress: { event: "ci_failing", subject: PR },
+				suppress: { event: "ci_failing", pull: PR },
 				taskId: task.id,
 				title: "別の種類",
 				markdown: BODY,

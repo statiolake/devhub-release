@@ -270,13 +270,13 @@ export function checkHostGrants(
 
 /** Whether a part has a capability where it runs, else what it lacks. */
 export type Access =
-  | "granted"
-  | "undeclared"
-  | "unapproved"
+  | { readonly kind: "granted" }
+  | { readonly kind: "undeclared" }
+  | { readonly kind: "unapproved" }
   /** No part away from this machine has it (`page`). */
-  | "notThere"
+  | { readonly kind: "notThere" }
   /** Had only by the line of its host. */
-  | { readonly hostsLine: string };
+  | { readonly kind: "byHostsLine"; readonly line: string };
 
 /** `approved`: the lock's list for this version. */
 export function accessOf(
@@ -291,13 +291,15 @@ export function accessOf(
     part === undefined ||
     !effectiveCapabilities(role, part).includes(capability)
   )
-    return "undeclared";
-  if (!approved.includes(capability)) return "unapproved";
-  if (place.kind === "local") return "granted";
-  if (UI_ONLY.has(capability)) return "notThere";
-  if (!HOST_SENSITIVE.has(capability)) return "granted";
-  if (grants.get(place.hostKey)?.includes(capability)) return "granted";
+    return { kind: "undeclared" };
+  if (!approved.includes(capability)) return { kind: "unapproved" };
+  if (place.kind === "local") return { kind: "granted" };
+  if (UI_ONLY.has(capability)) return { kind: "notThere" };
+  if (!HOST_SENSITIVE.has(capability)) return { kind: "granted" };
+  if (grants.get(place.hostKey)?.includes(capability))
+    return { kind: "granted" };
   return {
-    hostsLine: `${JSON.stringify(place.hostKey)} = [${JSON.stringify(capability)}]`,
+    kind: "byHostsLine",
+    line: `${JSON.stringify(place.hostKey)} = [${JSON.stringify(capability)}]`,
   };
 }

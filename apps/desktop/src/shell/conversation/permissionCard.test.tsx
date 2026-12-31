@@ -212,7 +212,7 @@ describe("the answers", () => {
 describe("the keyboard after an answer", () => {
   const closed = (id: string): ConversationEvent => ({
     kind: "request-closed",
-    request: requestId(id),
+    requestId: requestId(id),
   });
   const cardOf = (id: string) =>
     document.querySelector<HTMLElement>(`[data-request-id="${id}"]`);

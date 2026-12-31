@@ -43,7 +43,7 @@ export function AgentNotHere({
   );
   return gone ? (
     <p className="web-empty" role="status">
-      DevHub には現在エージェント {agentId} がいません。
+      DevHub には現在、このアドレスのエージェントがいません。
     </p>
   ) : (
     <Waiting label="エージェントを探しています…" />

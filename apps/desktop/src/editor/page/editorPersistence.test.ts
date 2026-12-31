@@ -184,7 +184,7 @@ describe("the backups (hot exit)", () => {
 
   it("are of an untitled buffer too", async () => {
     const e = new TestEditor();
-    e.openUnread({ buffer: "new" });
+    e.openUnread({ on: { kind: "new" } });
     e.keys("ihey<Esc>");
     e.take();
     e.flush();
@@ -208,7 +208,7 @@ describe("the backups (hot exit)", () => {
         hotExit: [keptBuffer("ONE\ntwo\nthree", { base: hashOf(ONE) })],
       },
     });
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     await settled();
     expect(e.text).toBe("ONE\ntwo\nthree");
     expect(e.modified()).toBe(true);
@@ -231,7 +231,7 @@ describe("the backups (hot exit)", () => {
       },
     });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     await settled();
     e.take();
     e.flush();
@@ -266,7 +266,7 @@ describe("the backups (hot exit)", () => {
       files: { [A]: "other\n" },
       start: { hotExit: [keptBuffer("ONE", { base: hashOf(ONE) })] },
     });
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     await settled();
     expect(e.text).toBe("ONE");
     expect(e.modified()).toBe(true);
@@ -277,7 +277,7 @@ describe("the backups (hot exit)", () => {
     const e = new TestEditor({
       start: { hotExit: [keptBuffer("ONE", { base: hashOf(ONE) })] },
     });
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     await settled();
     expect(e.text).toBe("ONE");
     expect(e.asks().map((one) => one.key)).toEqual(["gone:1"]);
@@ -289,7 +289,7 @@ describe("the backups (hot exit)", () => {
         hotExit: [keptBuffer("hey", { kind: "untitled", file: undefined })],
       },
     });
-    e.openUnread({ buffer: 1 });
+    e.openUnread({ on: { kind: "buffer", bufferId: 1 } });
     expect(e.text).toBe("hey");
     expect(e.modified()).toBe(true);
     e.take();

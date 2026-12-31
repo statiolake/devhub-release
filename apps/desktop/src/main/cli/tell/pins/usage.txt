@@ -133,7 +133,7 @@ agents
   agent new --workspace <w> --profile <p> --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
             [--task <t>]
-            [--model haiku|sonnet|opus|fable|<id>]
+            [--model <m>] [--effort <e>]
             [--branch <b> --worktree-name <folder>]
                                    エージェントを始め (Cmd+Q c)、--prompt があ
                                    れば起動後に伝える (なければ待機)。--managed
@@ -176,27 +176,32 @@ agents
                                    ルダはワークスペースとして選択もフォーカスも
                                    せずに開いて、そこで始める。答えは何を開いた
                                    かを言う。フォルダの信頼はいつもどおり始める
-                                   ときにマスターに聞く。--model はプロファイル
-                                   の引数の --model に代えてそのモデルで動かす
-                                   (Claude のプロファイルだけ。別名か完全な id
-                                   をそのまま渡す)。再起動・再開をまたいで残
-                                   り、agent list に出る
-  agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+                                   ときにマスターに聞く。モデルと effort は
+                                   --profile のもの (profile list に出る) で始
+                                   まり、--model と --effort を付けるとそれぞれ
+                                   置き換わる (Claude と Codex のプロファイル。
+                                   --model は Claude なら haiku・sonnet・opus・
+                                   fable か完全な id、Codex なら完全なモデル
+                                   名)。再起動・再開をまたいで残り、agent list
+                                   に出る
+  agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
                                    子エージェントを始めて、自分の作業の一部を頼
                                    む (CLI のサブエージェントと同じに使う)。要
                                    るのは --text だけ: フォルダ・プロファイル・
-                                   モデルは自分と同じになり、別のモデルや別の
-                                   CLI に頼むときだけ --profile か --model を付
-                                   ける。子は自分の会話の中に出て、番を終えてバ
-                                   ックグラウンドの作業もなくなると閉じる。その
-                                   最後の返答がこのコマンドの出力になる。10 分
-                                   たっても終わらないか、待つのをやめたら、答え
-                                   は終わりしだいメッセージで届く (--background
-                                   は初めからそうする)。--resume は閉じた子の続
-                                   き (答えの末尾に出る <session>)。子は会話の
-                                   途中を知らないので、要ることは --text に書
-                                   く。何体でも同時に頼めるが、同じファイルを同
-                                   時に編集させない。子は子を始められない
+                                   モデル・effort は自分と同じになり、別のモデ
+                                   ルや別の CLI に頼むときだけ --profile を付
+                                   け、そのプロファイルの値を変えるなら
+                                   --model、--effort も付ける。子は自分の会話の
+                                   中に出て、番を終えてバックグラウンドの作業も
+                                   なくなると閉じる。その最後の返答がこのコマン
+                                   ドの出力になる。10 分たっても終わらないか、
+                                   待つのをやめたら、答えは終わりしだいメッセー
+                                   ジで届く (--background は初めからそうする)。
+                                   --resume は閉じた子の続き (答えの末尾に出る
+                                   <session>)。子は会話の途中を知らないので、要
+                                   ることは --text に書く。何体でも同時に頼める
+                                   が、同じファイルを同時に編集させない。子は子
+                                   を始められない
   agent manage <a>                 エージェントを Orchestrator の管理下に置く
                                    (再起動・再開をまたいで残る。agent list、
                                    agent show、行に出る)。GUI エージェントだけ:
@@ -302,15 +307,15 @@ agents
                                    ルに切り替える (profile list): 同じセッショ
                                    ンを <p> で続け、エージェントとペーンは残
                                    る。CLI は <p> の環境変数・シークレット・ア
-                                   カウントで起動し直し、モデルは <p> のもの
-                                   (<p> の --model、なければ既定) で、前に
-                                   --model で選んだモデルは引き継がない。答えは
-                                   会話を引き継いだか (引き継げない CLI ではそ
-                                   う言う) とモデルを言う。忙しければ agent
-                                   stop と同じく番も止まる。別の CLI のプロファ
-                                   イルは断る (それは新しいエージェント)。止め
-                                   たタスクのエージェントは <p> と <p> のモデル
-                                   で再開する (agent resume)
+                                   カウントで起動し直し、モデルと effort は <p>
+                                   のもの (<p> の引数、なければ既定) で、前に
+                                   --model と --effort で選んだものは引き継がな
+                                   い。答えは会話を引き継いだか (引き継げない
+                                   CLI ではそう言う) とモデルと effort を言う。
+                                   忙しければ agent stop と同じく番も止まる。別
+                                   の CLI のプロファイルは断る (それは新しい
+                                   エージェント)。止めたタスクのエージェントは
+                                   <p> と <p> のモデルで再開する (agent resume)
   session list [--workspace <w> | --all] [--profile <p>]
            [--limit <n>] [--meta KEY=VALUE]...
                                    再開できる以前の Claude/Codex のセッション
@@ -332,8 +337,8 @@ agents
                                    セッションは、そのエージェントのもの。最近変
                                    えた 500 セッションまで、それぞれ 180 日残る
   agent resume <session> [--workspace <w>] [--profile <p>]
-               [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--name <n>] [--prompt <text>|-] [--model <m>] [--effort <e>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>] [--effort <e>]
                [--workspace <clone>]
                                    タスク (%12) に付いた最新のエージェント、ま
                                    たはタスクの止まったエージェントを id か名前
@@ -341,23 +346,24 @@ agents
                                    トでも)・名前・メタデータ・管理のまま戻し、
                                    またタスクに付ける。--prompt は最初のメッ
                                    セージ。--profile: 動いていたものではなくそ
-                                   のプロファイルで、そのプロファイルのモデル
-                                   (その --model、なければ既定) で続ける。セッ
-                                   ションが動いていたモデルは引き継がず、答えが
-                                   そう言う (知らない名前と、セッションと別の
-                                   CLI (Claude <-> Codex) は断る)。作業したエー
-                                   ジェントがない・セッションを再開できないとき
-                                   は、そう言って断る (そのときは新しいエージェ
-                                   ントを始める)。いま開いているものは再開しな
-                                   い: agent restart --profile でその場でプロフ
-                                   ァイルを切り替え、モデルを替えるなら先に
-                                   agent stop。開いているが壊れているもの (CLI
-                                   が終わった、停止に失敗した) は止めてセッショ
-                                   ンを始め直す。CLI がセッションを持っているか
-                                   は id で聞く。フォルダがなければ、DevHub が
-                                   見つけたクローン (か --workspace のもの) か
-                                   ら worktree を作り直す。セッションの形: その
-                                   セッションを新しい GUI エージェントで続ける
+                                   のプロファイルで、そのプロファイルのモデルと
+                                   effort (その引数、なければ既定) で続ける
+                                   (--model、--effort で置き換えられる)。セッシ
+                                   ョンが動いていたものは引き継がず、答えがそう
+                                   言う (知らない名前と、セッションと別の CLI
+                                   (Claude <-> Codex) は断る)。作業したエージェ
+                                   ントがない・セッションを再開できないときは、
+                                   そう言って断る (そのときは新しいエージェント
+                                   を始める)。いま開いているものは再開しない:
+                                   agent restart --profile でその場でプロファイ
+                                   ルを切り替え、モデルを替えるなら先に agent
+                                   stop。開いているが壊れているもの (CLI が終わ
+                                   った、停止に失敗した) は止めてセッションを始
+                                   め直す。CLI がセッションを持っているかは id
+                                   で聞く。フォルダがなければ、DevHub が見つけ
+                                   たクローン (か --workspace のもの) から
+                                   worktree を作り直す。セッションの形: そのセ
+                                   ッションを新しい GUI エージェントで続ける
                                    (選択と同じ)。開く場所はセッションのもの: そ
                                    のフォルダか worktree (開くか、チェックアウ
                                    トし直す)。開いていないフォルダは選択もフ
@@ -403,7 +409,7 @@ issues
                --profile <p> --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-               [--task <t>] [--offline] [--model <m>]
+               [--task <t>] [--offline] [--model <m>] [--effort <e>]
                ([] 以外は必須)
   issue assign <url> --branch <name>|--root --editor-only
                [--repo <github-url>] [--workspace <w>] [--offline]
@@ -429,27 +435,28 @@ issues
                                    (issue_assignment: Issue を読んで実装する)
                                    で、その文面を最初のメッセージとして送る (レ
                                    ビューのシートなし)。none は何も伝えない。
-                                   --managed / --unmanaged、--model は agent
-                                   new と同じ。--worktree-name は worktree をク
-                                   ローンの隣のフォルダ <folder> にそのまま置く
-                                   (なければ Issue から <repo>_<N>)。管理下の開
-                                   始には --branch、--worktree-name (worktree
-                                   のとき)、--name、--task が必須。--task は項
-                                   目のタスク: その Issue (task new --issue)
-                                   か、その Issue の pull request のもの。管理
-                                   下でない開始は DevHub の表示名を使える。エー
-                                   ジェントの meta issue=<URL> が項目を指す。
-                                   コードのリポジトリが Issue と別 (トラッカー
-                                   の Issue) なら、PR はコードのリポジトリに置
-                                   き owner/repo#n で参照するようエージェントに
-                                   伝える。--editor-only はエディタを開くだけで
-                                   エージェントを始めない。--name は最初から
-                                   エージェントの名前を付ける (agent new --name
-                                   と同じ。既定: DevHub の表示名)。--branch な
-                                   ら、ブランチを探したり始めたりする前に一度
-                                   origin を fetch する。fetch に失敗すると git
-                                   の理由で止まる。--offline ならこのマシンのも
-                                   のを使い、答えでそう言う
+                                   --managed / --unmanaged、--model、--effort
+                                   は agent new と同じ。--worktree-name は
+                                   worktree をクローンの隣のフォルダ <folder>
+                                   にそのまま置く (なければ Issue から
+                                   <repo>_<N>)。管理下の開始には --branch、
+                                   --worktree-name (worktree のとき)、--name、
+                                   --task が必須。--task は項目のタスク: その
+                                   Issue (task new --issue) か、その Issue の
+                                   pull request のもの。管理下でない開始は
+                                   DevHub の表示名を使える。エージェントの meta
+                                   issue=<URL> が項目を指す。コードのリポジトリ
+                                   が Issue と別 (トラッカーの Issue) なら、PR
+                                   はコードのリポジトリに置き owner/repo#n で参
+                                   照するようエージェントに伝える。
+                                   --editor-only はエディタを開くだけでエージェ
+                                   ントを始めない。--name は最初からエージェン
+                                   トの名前を付ける (agent new --name と同じ。
+                                   既定: DevHub の表示名)。--branch なら、ブラ
+                                   ンチを探したり始めたりする前に一度 origin を
+                                   fetch する。fetch に失敗すると git の理由で
+                                   止まる。--offline ならこのマシンのものを使
+                                   い、答えでそう言う
 
 browser (ワークスペースのブラウザ。横のブラウザのペーンにあり、Playwright MCP のツールで操作する)
   Web ページやローカルの開発サーバーを見る・撮るときは、このブラウザを使う。
@@ -560,10 +567,10 @@ pane / term (自分のワークスペースのターミナル: そのペーン�
              場所: left、bottom-right、whole、… タブ 2 なら t2/right)
   pane list                        ワークスペースのすべてのペーンを、id と場所
                                    つきで
-  pane split <direction: "left"、"right"、"up"、"down" のいずれか> [<command: 文字列>…] [--of=<文字列>] [--size=<文字列>] [--focus] [--bound] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>]
+  pane split <direction: "left"、"right"、"up"、"down" のいずれか> [<command: 文字列>…] [--of=<文字列>] [--size=<文字列>] [--focus] [--bound] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>] [--effort=<文字列>]
                                    横に新しいペーン（フラグがなければターミナ
                                    ル）
-  pane tab new [<command: 文字列>…] [--focus] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>]
+  pane tab new [<command: 文字列>…] [--focus] [--cwd=<文字列>] [--keep] [--kind=<"terminal"、"agent"、"editor"、"browser"、"page"、"group"、"board" のいずれか>] [--buffer=<1 以上の整数>] [--choose] [--same] [--profile=<文字列>] [--name=<文字列>] [--model=<文字列>] [--effort=<文字列>]
                                    新しいタブ（--kind か --choose がなければ
                                    ターミナル）
   pane tab rename [<name: 文字列>…]

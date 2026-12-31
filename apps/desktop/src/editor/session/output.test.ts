@@ -51,7 +51,7 @@ describe("a command's output buffer", () => {
     const again = must(step);
     expect(outputBuffer(again, ":ls")).toBe(buffer);
     expect(bufferOf(again, buffer).list?.text).toBe("1\n2\n3");
-    expect(step.effects).toEqual([{ type: "listText", buffer }]);
+    expect(step.effects).toEqual([{ type: "listText", bufferId: buffer }]);
     // Another command's output is its own buffer.
     const other = must(showOutput(again, { command: ":reg", text: "x\ny" }));
     expect(outputBuffer(other, ":reg")).not.toBe(buffer);

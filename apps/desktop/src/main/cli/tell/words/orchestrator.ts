@@ -139,7 +139,9 @@ export function githubPollingLine(
 				]),
 		...(next === undefined
 			? []
-			: [`next poll ${typeof next === "number" ? dateTime(next) : next}`]),
+			: [
+					`next poll ${next.kind === "at" ? dateTime(next.at) : "right after this one"}`,
+				]),
 		...(apis === undefined
 			? []
 			: (

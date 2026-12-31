@@ -33,7 +33,7 @@ const bound = (keys: string, command: string): Binding =>
     keys: parseKeys(keys),
     place: "global",
     command,
-    source: ["keybindings", 0],
+    source: { kind: "person", row: 0 },
   });
 
 function entries(available: (id: CommandId) => boolean = () => true) {

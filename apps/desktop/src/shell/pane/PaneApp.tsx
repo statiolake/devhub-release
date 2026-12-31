@@ -604,7 +604,7 @@ function TreeView({
           ) : null,
           <PaneHandle
             key={`handle:${pane.id}`}
-            pane={pane.id}
+            paneId={pane.id}
             style={corner}
             near={near === pane.id}
             beneath={under && glyphOf(under)}
@@ -613,7 +613,7 @@ function TreeView({
             broadcast={broadcast}
             locked={locked}
             bound={unitOf(layout, pane.id).length > 1}
-            dragged={drag?.panes.has(pane.id) === true}
+            dragged={drag?.paneIds.has(pane.id) === true}
             act={act}
             menu={[
               ...(agentId === undefined
@@ -637,7 +637,8 @@ function TreeView({
       })}
       {onTab.map((pane) => {
         const box = shown?.panes.get(pane.id);
-        return box === undefined || drag?.panes.has(pane.id) !== true ? null : (
+        return box === undefined ||
+          drag?.paneIds.has(pane.id) !== true ? null : (
           <div
             key={`dim:${pane.id}`}
             className="pane-dim"

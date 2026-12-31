@@ -12,11 +12,12 @@
  * `:r` and `:w` themselves are `ex/commands/files.ts`'s.
  */
 
+import { ok, refused, type Result } from "../../../../model/result";
 import { withoutIndent } from "../../text";
 import { programEnded, succeeded } from "../../../../model/endedWords";
 import type { LineSpan } from "../../lineSpans";
 import type { ShellRequest, ShellResult } from "../../../../model/shellRequest";
-import { type EditorFailure, vimError } from "../../../../model/vimErrors";
+import { type EditorError, vimError } from "../../../../model/vimErrors";
 import type { CommandContext, ExCommand, ExContext } from "../../context";
 import { shellPathVariable } from "../../../../model/shellPaths";
 import { readableShellWord } from "../../../../model/shellQuote";
@@ -55,7 +56,7 @@ export const lastShell = defineState<string | undefined>({
 export function expandShellBang(
   cmd: string,
   previous: string | undefined,
-): { readonly cmd: string } | EditorFailure {
+): Result<string, EditorError> {
   let out = "";
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
@@ -71,13 +72,13 @@ export function expandShellBang(
     }
     if (c === "!") {
       if (previous === undefined)
-        return { error: vimError.noPreviousShellCommand };
+        return refused(vimError.noPreviousShellCommand);
       out += previous;
       continue;
     }
     out += c;
   }
-  return { cmd: out };
+  return ok(out);
 }
 
 export interface Expanded {
@@ -139,7 +140,7 @@ class ShellReader {
 export function expandShellPercent(
   cmd: string,
   file: { readonly cwd: string; readonly current?: string },
-): Expanded | EditorFailure {
+): Result<Expanded, EditorError> {
   let out = "";
   let shown = "";
   const paths: string[] = [];
@@ -161,9 +162,7 @@ export function expandShellPercent(
       continue;
     }
     if (file.current === undefined) {
-      return {
-        error: vimError.namelessFile,
-      };
+      return refused(vimError.namelessFile);
     }
     // No home is given: a `~` in a variable is not the home to `sh`, so `:~`
     // leaves the name one it can open.
@@ -188,26 +187,26 @@ export function expandShellPercent(
     }
     i = named.end;
   }
-  return { cmd: out, shown, ...(paths.length === 0 ? {} : { paths }) };
+  return ok({ cmd: out, shown, ...(paths.length === 0 ? {} : { paths }) });
 }
 
 /** `!` and `%` expanded (and remembered for `!`), or an error said. */
 function prepare(ctx: ExContext, typed: string): Expanded | undefined {
   const banged = expandShellBang(typed, ctx.get(lastShell));
-  if ("error" in banged) {
-    ctx.error(banged.error);
+  if (banged.kind === "refused") {
+    ctx.error(banged.refusal);
     return undefined;
   }
-  const expanded = expandShellPercent(banged.cmd, {
+  const expanded = expandShellPercent(banged.value, {
     cwd: ctx.shell.cwd,
     current: ctx.shell.file,
   });
-  if ("error" in expanded) {
-    ctx.error(expanded.error);
+  if (expanded.kind === "refused") {
+    ctx.error(expanded.refusal);
     return undefined;
   }
-  ctx.set(lastShell, banged.cmd);
-  return expanded;
+  ctx.set(lastShell, banged.value);
+  return expanded.value;
 }
 
 function requestOf(

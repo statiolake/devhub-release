@@ -42,7 +42,7 @@ export interface DropTarget
  */
 export function carryOutDrop(
   target: DropTarget,
-  window: PageId,
+  windowId: PageId,
   entries: readonly DroppedEntry[],
   remote: string | undefined,
   way: OpenWay = "edit",
@@ -65,8 +65,8 @@ export function carryOutDrop(
         ? ok(target.session)
         : openOutside(target, {
             file: machineFile(first),
-            into: window,
-            beside: window,
+            into: windowId,
+            beside: windowId,
             way,
           }),
       rest,
@@ -79,7 +79,7 @@ export function carryOutDrop(
   // close the float.
   const said = `フォルダは開けません: ${folders.map(baseName).join(", ")}`;
   void opened
-    .then(() => target.whenRead(currentWindow(target.session).buffer))
+    .then(() => target.whenRead(currentWindow(target.session).bufferId))
     .then(() => {
       target.sayCannot(said);
     });
@@ -92,10 +92,10 @@ export function carryOutDrop(
  */
 function wayOf(
   target: DropTarget,
-  window: PageId,
+  windowId: PageId,
   drag: FilesDrag,
 ): LayoutDirection | undefined {
-  if (editorWindowOf(target.session, window) === undefined) return undefined;
+  if (editorWindowOf(target.session, windowId) === undefined) return undefined;
   const { x, y, width, height } = drag.element.getBoundingClientRect();
   const at = placeIn(drag, { x, y, width, height });
   return at === undefined || at.middle ? undefined : at.side;
@@ -108,7 +108,7 @@ function wayOf(
 export function editorWindowDrop(
   target: DropTarget,
   tree: FileTree,
-  window: PageId,
+  windowId: PageId,
   showsTree: () => boolean,
   remote: string | undefined,
   workspaceId: WorkspaceId,
@@ -122,11 +122,11 @@ export function editorWindowDrop(
     )
       return undefined;
     const from = editorWindowOf(target.session, dragged.pageId);
-    const into = editorWindowOf(target.session, window);
+    const into = editorWindowOf(target.session, windowId);
     return from === undefined ||
       into === undefined ||
-      windowOf(target.session, from).buffer ===
-        windowOf(target.session, into).buffer
+      windowOf(target.session, from).bufferId ===
+        windowOf(target.session, into).bufferId
       ? undefined
       : from;
   };
@@ -137,6 +137,7 @@ export function editorWindowDrop(
         return from === undefined
           ? undefined
           : {
+              kind: "lands",
               effect: "move",
               mark: drag.element,
               says: `ここに ${bufferName(target.session, bufferIn(target.session, from))} を移す`,
@@ -145,9 +146,9 @@ export function editorWindowDrop(
       take: async (drop) => {
         const from = movedHere(drop);
         if (from === undefined) return;
-        target.markJump(window);
+        target.markJump(windowId);
         await target.runStep(
-          moveBuffer(target.session, { from, into: window }),
+          moveBuffer(target.session, { from, into: windowId }),
         );
         target.focus();
       },
@@ -156,8 +157,9 @@ export function editorWindowDrop(
       over: (drag) => {
         if (showsTree())
           return tree.dragOver(treeRowAt(drag.target), drag.source, drag.copy);
-        const side = wayOf(target, window, drag);
+        const side = wayOf(target, windowId, drag);
         return {
+          kind: "lands",
           effect: "copy",
           mark: drag.element,
           ...(side === undefined ? {} : { side }),
@@ -176,10 +178,10 @@ export function editorWindowDrop(
           );
           return;
         }
-        const side = wayOf(target, window, drop);
+        const side = wayOf(target, windowId, drop);
         carryOutDrop(
           target,
-          window,
+          windowId,
           drop.entries,
           drop.source === "os" ? remote : undefined,
           side ?? "edit",

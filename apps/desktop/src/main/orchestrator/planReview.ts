@@ -314,7 +314,7 @@ export class PlanReview {
 			if (plan.checkEvery(gate.id) !== undefined) continue;
 			const detail = awaitedWords(gate, markOf);
 			const blockedIds = root.blockedIds.filter(
-				(task) => !this.ports.cards.quietWorkflow(task),
+				(taskId) => !this.ports.cards.quietWorkflow(taskId),
 			);
 			if (blockedIds.length > 0)
 				overdue.push({

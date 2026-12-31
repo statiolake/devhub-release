@@ -31,7 +31,7 @@ export function aTmuxRuntime(
 	return new TmuxTerminalRuntime({
 		owner: OWNER,
 		historyLines: () => 2000,
-		named: () => ({ workspaces: new Set(), agents: new Set() }),
+		named: () => ({ workspaceIds: new Set(), agentIds: new Set() }),
 		context: { home: at.home, environment: { ...process.env } },
 		tmux: { kind: "resolved", path: at.tmux, environment: {} },
 		shell: () => "",

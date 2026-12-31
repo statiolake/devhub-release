@@ -35,7 +35,7 @@ import { Refusal } from "../../model/refusal.js";
 
 /** As the picker's row says it. */
 export interface AgentSession {
-	readonly profile: AgentProfileId;
+	readonly profileId: AgentProfileId;
 	readonly title: string;
 	/**
 	 * What the CLI calls it where `title` is an Agent's name, the profile's name
@@ -79,7 +79,7 @@ export interface AgentPagesHost {
 	 */
 	sessions(workspaceId: WorkspaceId): Promise<WorkspaceSessions>;
 	/** The open Agent on this session, gone to; false: none is on it. */
-	goTo(session: SessionId): boolean;
+	goTo(sessionId: SessionId): boolean;
 	/** Its pane at `place`. */
 	start(
 		workspaceId: WorkspaceId,
@@ -147,7 +147,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 			);
 			return [
 				...sessions.map((one) => ({
-					word: `resume:${one.profile}:${one.row.session}`,
+					word: `resume:${one.profileId}:${one.row.sessionId}`,
 					// The name leads, as in the other lists of sessions
 					// (`sessionDetail`): what choosing it does is said after it.
 					label: one.title,
@@ -161,9 +161,9 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 					session: one.row,
 					start: {
 						kind: "agent" as const,
-						agent: { profile: one.profile, resume: one.row.session },
+						agent: { profile: one.profileId, resume: one.row.sessionId },
 					},
-					goes: () => host.goTo(one.row.session),
+					goes: () => host.goTo(one.row.sessionId),
 				})),
 				// A profile whose sessions could not be read is a row that says
 				// so, never a missing source; but for one whose command is not on

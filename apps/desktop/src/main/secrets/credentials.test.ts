@@ -127,7 +127,7 @@ async function request(
 		agentId: anAgentId("agent-1"),
 		agentName: "Alice's Agent",
 		workspaceId: aWorkspaceId("w1"),
-		tab: aPageId("tab1"),
+		tabId: aPageId("tab1"),
 		origin: ORIGIN,
 		kind: "login",
 		candidates: (await credentials.logins(`${ORIGIN}/login`)).candidates,
@@ -295,7 +295,7 @@ describe("the logins of a 1Password vault", () => {
 			agentId: anAgentId("agent-1"),
 			agentName: "Alice's Agent",
 			workspaceId: aWorkspaceId("w1"),
-			tab: aPageId("tab1"),
+			tabId: aPageId("tab1"),
 			origin: ORIGIN,
 			kind: "login",
 			candidates: list.candidates,
@@ -639,7 +639,7 @@ describe("a one-time code", () => {
 		// DevHub's entries hold no code: nothing is opened.
 		const at = {
 			agentId: anAgentId("agent-1"),
-			tab: aPageId("tab1"),
+			tabId: aPageId("tab1"),
 			origin: ORIGIN,
 		};
 		credentials.openOtp({ ...at, chosen: candidate!, warned: false });
@@ -656,7 +656,7 @@ describe("a one-time code", () => {
 			chosen: withCode,
 			warned: true,
 		});
-		expect(() => credentials.otpFor({ ...at, tab: aPageId("tab2") })).toThrow(
+		expect(() => credentials.otpFor({ ...at, tabId: aPageId("tab2") })).toThrow(
 			CredentialRefused,
 		);
 		expect(() =>
@@ -679,7 +679,7 @@ describe("a one-time code", () => {
 			.candidates;
 		const at = {
 			agentId: anAgentId("agent-1"),
-			tab: aPageId("tab1"),
+			tabId: aPageId("tab1"),
 			origin: ORIGIN,
 		};
 		const otp = () => Promise.reject(new Error("not read in this test"));
@@ -797,7 +797,7 @@ describe("the person's approval of a program run with secrets", () => {
 			credentials.approveProgram(program(credentials)),
 		).resolves.toBe("dialog");
 		const [question] = questions;
-		expect(question!.about).toBe("コマンド");
+		expect(question!.about).toEqual({ kind: "part", part: "コマンド" });
 		expect(question!.question).toContain("Alice's Agent");
 		expect(question!.question).toContain(
 			"STAGING_PIN=devhub://local/staging-pin",

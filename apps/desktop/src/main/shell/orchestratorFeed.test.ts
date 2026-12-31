@@ -109,12 +109,12 @@ function world(
 			}),
 		notices: quietNotices(),
 		sessionMeta: () => ({
-			modelOf: () => undefined,
+			runsOver: () => ({}),
 		}),
 		repositories: () => ({ workspaces: [] }),
 		environment: () => Promise.resolve({}),
 		pace: new PollCadence(),
-		syncRoot: () => undefined,
+		orchestratorRoot: () => "/orchestrator",
 		...options.ports,
 	});
 	return {
@@ -138,10 +138,10 @@ const ORCHESTRATOR = {
 	modes: { noteLine: () => undefined },
 };
 
-function storeBinding(agent: AgentId): TaskStore {
+function storeBinding(agentId: AgentId): TaskStore {
 	const store = TaskStore.inMemory();
 	const task = store.createTask({ title: "移行" }, 1);
-	store.bind(task.id, { agentId: agent, name: "w" }, 1);
+	store.bind(task.id, { agentId, name: "w" }, 1);
 	return store;
 }
 
@@ -233,9 +233,9 @@ describe("which open Agents are its tasks' work", () => {
 			[{ id: first, presentation: "gui", managed: true }],
 			{ sessions, services: { tasks: store, orchestrator: ORCHESTRATOR } },
 		);
-		const open = (agent: AgentId, session: SessionId) => {
-			addRunningAgent(model, PROJECT, agent, claude);
-			model.setAgentSession(agent, session);
+		const open = (agentId: AgentId, sessionId: SessionId) => {
+			addRunningAgent(model, PROJECT, agentId, claude);
+			model.setAgentSession(agentId, sessionId);
 		};
 		/** Adoption, then the store's reading of who works. */
 		const save = async () => {
@@ -437,7 +437,12 @@ describe("when it is told again", () => {
 		feed.sync();
 		expect(model.orchestratorAgentId).toBeUndefined();
 		await Promise.resolve();
-		expect(applied).toEqual([{ kind: "orchestrator_assigned", agentId: gui }]);
+		expect(applied).toEqual([
+			{
+				kind: "orchestrator_placed",
+				place: { root: "/orchestrator", agentId: gui },
+			},
+		]);
 		expect(model.orchestratorAgentId).toBe(gui);
 		expect(seen.observed).toBe(2);
 		orchestrator.orchestratorAgentId = undefined;

@@ -88,7 +88,7 @@ export class OpenRequests<Held> {
 		this.open.delete(id);
 		// One about a call the CLI took back went with the call.
 		if (this.writer.current.requests.some((request) => request.id === id))
-			this.writer.emit({ kind: "request-closed", request: id });
+			this.writer.emit({ kind: "request-closed", requestId: id });
 		return found.held;
 	}
 

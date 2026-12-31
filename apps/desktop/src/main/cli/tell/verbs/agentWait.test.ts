@@ -486,11 +486,11 @@ describe("callers DevHub did not start", () => {
 			["agent", "wait", "--all", "--timeout", "1"],
 			outside,
 		);
-		const agents = (
+		const agentIds = (
 			waited.data as { agents: { agentId: AgentId }[] }
 		).agents.map((one) => one.agentId);
 		// The coordinator is an agent like any other to an outside caller.
-		expect(agents).toContain("bbbb2222-0000-4000-8000-000000000000");
-		expect(agents).toContain("aaaa1111-0000-4000-8000-000000000000");
+		expect(agentIds).toContain("bbbb2222-0000-4000-8000-000000000000");
+		expect(agentIds).toContain("aaaa1111-0000-4000-8000-000000000000");
 	});
 });

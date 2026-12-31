@@ -42,14 +42,14 @@ async function inOwnPlace(
   if (place.kind === "local") return true;
   // A container's part: its own container, and no other Workspace's.
   if (inContainer(place))
-    return start.workspace === caller.workspace && start.in === "toolchain";
+    return start.workspace === caller.workspaceId && start.in === "toolchain";
   // An ssh host's: that host, whichever of its Workspaces names it, and its own
   // Workspace's container. Another Workspace's `toolchain` may be a container.
-  if (start.workspace === caller.workspace) return true;
+  if (start.workspace === caller.workspaceId) return true;
   if (start.in === "toolchain") return false;
-  const workspace = readId<WorkspaceId>(start.workspace);
-  if (workspace === undefined) return false;
-  const { machine } = await broker.workspace(workspace);
+  const workspaceId = readId<WorkspaceId>(start.workspace);
+  if (workspaceId === undefined) return false;
+  const { machine } = await broker.workspace(workspaceId);
   return isOnMachine(place, machine);
 }
 
@@ -62,7 +62,7 @@ async function mayStart(
   program: string | undefined,
 ): Promise<void> {
   if (await inOwnPlace(broker, caller, start)) return;
-  const whose = start.workspace === caller.workspace ? "its own" : "another";
+  const whose = start.workspace === caller.workspaceId ? "its own" : "another";
   const own = inContainer(caller.place)
     ? "the container the part runs in"
     : "the host the part runs in and its own Workspace's container";
@@ -87,7 +87,7 @@ async function mayStart(
 export async function terminalRunArgs(
   broker: ProgramsBroker,
   caller: Caller,
-  workspace: WorkspaceId,
+  workspaceId: WorkspaceId,
   args: readonly JsonValue[],
 ): Promise<TerminalRunArgs> {
   const argv = read.texts(args[1], "the argv", "an argument");
@@ -105,12 +105,12 @@ export async function terminalRunArgs(
     broker,
     caller,
     "workspace.terminal.run",
-    { workspace, in: where },
+    { workspace: workspaceId, in: where },
     program,
   );
-  const own = workspace === caller.workspace && inContainer(caller.place);
+  const own = workspaceId === caller.workspaceId && inContainer(caller.place);
   return [
-    workspace,
+    workspaceId,
     argv,
     {
       in: own && where === "toolchain" ? "container" : where,
@@ -132,7 +132,7 @@ export async function authorizePaneLine(
 ): Promise<void> {
   const line = await broker.paneLine(words);
   if (line === null || line.starts === null) return;
-  const workspace = line.workspace ?? caller.workspace;
+  const workspace = line.workspace ?? caller.workspaceId;
   broker.authorize(caller, "workspace.terminal.run");
   // A `ui` part's alone names none: it is this Mac's.
   if (workspace === null) return;

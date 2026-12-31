@@ -202,7 +202,7 @@ describe("a token report", () => {
 			key: "msg_1",
 			at: 5,
 			model: "claude-opus-5-6",
-			session: sessionId("live-1"),
+			sessionId: sessionId("live-1"),
 			counts,
 		};
 		reports.heard(ORCHESTRATOR, [request]);
@@ -233,7 +233,7 @@ describe("a token report", () => {
 				api: true,
 				request: expect.objectContaining({
 					key: expect.stringMatching(/^aside:/u),
-					session: "live-1",
+					sessionId: "live-1",
 				}),
 			}),
 		]);

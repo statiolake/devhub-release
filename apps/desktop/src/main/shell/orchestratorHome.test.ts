@@ -3,16 +3,15 @@
  * `orchestrator/restart.test.ts`'s.
  */
 
-import { anAgentId, anOperationId } from "../../model/ids.testKit.js";
+import { rowPicked } from "../../ipc/quickPick.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
-	coordinatorFor,
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
@@ -47,7 +46,6 @@ function world(
 	} = {},
 ) {
 	const model = scratchModel();
-	const coordinator = coordinatorFor(model);
 	const did: string[] = [];
 	const said: BoardNotice[] = [];
 	const service = {
@@ -69,7 +67,7 @@ function world(
 	}
 	const { questions, drawn } = questionsFor((question) =>
 		Promise.resolve(
-			question.rows.findIndex((row) => row.label === options.picks),
+			rowPicked(question.rows.findIndex((row) => row.label === options.picks)),
 		),
 	);
 	/** What was known of the Agent when its launch would have asked. */
@@ -78,9 +76,6 @@ function world(
 		services: servicesWith({ orchestrator: service }),
 		model: () => model,
 		config: () => configWith({ orchestrator: { root: settingsRoot } }),
-		apply: (intent) => {
-			coordinator.dispatchUser(intent, anOperationId(randomUUID()));
-		},
 		questions,
 		notices: noticesInto(said),
 		acts: {
@@ -123,7 +118,9 @@ function world(
 			await options.launches?.();
 			return NEXT;
 		},
-		syncOrchestrator: () => undefined,
+		syncOrchestrator: () => {
+			model.setOrchestrator({ root: home.root() });
+		},
 		checkLinked: (_machine, path) =>
 			Promise.resolve({
 				path,

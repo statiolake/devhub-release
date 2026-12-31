@@ -184,9 +184,7 @@ function GitHubCard({
         {polls.next === undefined ? null : (
           <>
             <dt>次回の取得</dt>
-            <dd>
-              {typeof polls.next === "number" ? at(polls.next) : "この直後"}
-            </dd>
+            <dd>{polls.next.kind === "at" ? at(polls.next.at) : "この直後"}</dd>
           </>
         )}
         {github.apis === undefined ? null : (

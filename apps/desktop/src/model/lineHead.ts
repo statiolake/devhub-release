@@ -6,6 +6,7 @@
  * Syntax only: nothing is resolved against a buffer. Pure.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import { vimError, coded, type EditorError } from "./vimErrors.js";
 import { noSuchCommand } from "./noSuchCommand.js";
 
@@ -183,7 +184,7 @@ function readAddress(
   r: LineReader,
   semicolon: boolean,
   from?: LineAddress,
-): LineAddress | EditorError | undefined {
+): Result<LineAddress | undefined, EditorError> {
   let base: AddressBase | undefined;
   const c = r.c;
   if (c !== undefined && DIGIT.test(c)) {
@@ -196,7 +197,7 @@ function readAddress(
     base = { kind: "last" };
   } else if (c === "'") {
     const name = r.s[r.i + 1];
-    if (name === undefined) return vimError.lineRange;
+    if (name === undefined) return refused(vimError.lineRange);
     r.i += 2;
     base = { kind: "mark", name };
   } else if (c === "/" || c === "?") {
@@ -209,7 +210,7 @@ function readAddress(
   } else if (c === "\\") {
     const next = r.s[r.i + 1];
     if (next !== "/" && next !== "?" && next !== "&") {
-      return coded("E10", "\\ の後には / か ? か & を書いてください");
+      return refused(coded("E10", "\\ の後には / か ? か & を書いてください"));
     }
     r.i += 2;
     base = {
@@ -239,7 +240,7 @@ function readAddress(
     }
     offsets.push(n);
   }
-  if (base === undefined && offsets.length === 0) return undefined;
+  if (base === undefined && offsets.length === 0) return ok(undefined);
   const address: LineAddress = {
     base: base ?? { kind: "current" },
     offsets,
@@ -251,7 +252,7 @@ function readAddress(
   if (r.c === "/" || r.c === "?" || r.c === "\\")
     return readAddress(r, semicolon, address);
   r.i = at;
-  return address;
+  return ok(address);
 }
 
 const at = (base: AddressBase, semicolon = false): LineAddress => ({
@@ -263,15 +264,15 @@ const at = (base: AddressBase, semicolon = false): LineAddress => ({
 /** After blanks and colons. */
 export function readRange(
   r: LineReader,
-): ParsedRange | EditorError | undefined {
+): Result<ParsedRange | undefined, EditorError> {
   if (r.c === "*") {
     r.i++;
-    return {
+    return ok({
       addresses: [
         at({ kind: "mark", name: "<" }),
         at({ kind: "mark", name: ">" }),
       ],
-    };
+    });
   }
   const addresses: LineAddress[] = [];
   let semicolon = false;
@@ -284,8 +285,8 @@ export function readRange(
       );
     } else {
       const next = readAddress(r, semicolon);
-      if (next !== undefined && "words" in next) return next;
-      if (next !== undefined) addresses.push(next);
+      if (next.kind === "refused") return next;
+      if (next.value !== undefined) addresses.push(next.value);
       // `,5` counts from the current line; `5,` ends there too
       else if (addresses.length > 0 || atSeparator(r))
         addresses.push(at({ kind: "current" }, semicolon));
@@ -300,7 +301,7 @@ export function readRange(
     r.i++;
     r.skipBlanks();
   }
-  return addresses.length === 0 ? undefined : { addresses };
+  return ok(addresses.length === 0 ? undefined : { addresses });
 }
 
 const atSeparator = (r: LineReader) => r.c === "," || r.c === ";";
@@ -376,19 +377,20 @@ export function readLineHead<T>(
     r.skipBlanksAndColons();
   }
   const rangeStart = r.i;
-  const range = readRange(r);
-  if (range !== undefined && "words" in range)
+  const read = readRange(r);
+  if (read.kind === "refused")
     return {
       machine,
       range: undefined,
       rangeText: "",
-      error: range,
+      error: read.refusal,
       nameStart: r.i,
       typed: "",
       nameEnd: r.i,
       lettersEnd: r.i,
       matches: [],
     };
+  const range = read.value;
   const rangeText = line.slice(rangeStart, r.i).trimEnd();
   r.skipBlanksAndColons();
   const nameStart = r.i;

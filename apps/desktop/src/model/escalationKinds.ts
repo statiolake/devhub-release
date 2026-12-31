@@ -212,22 +212,21 @@ export const SUPPRESS_ONLY =
 export const SUPPRESS_NEEDS =
   "イベントの消音には --event <イベントの種類> を付けてください (1 つの PR についてだけなら --pr <URL> も): 自分のタスクのどのイベントを消音するかです。";
 
-/**
- * An event of the task by its kind, and a card of the task by its id: empty for
- * every row of that kind on the task.
- */
+/** An event of the task by its kind. */
 export interface EventSuppression {
   readonly event: RowKind;
-  readonly subject: GitHubItemId | "";
+  /** On that card of the task alone. Absent: every row of that kind on the task. */
+  readonly cardId?: GitHubItemId;
 }
 
 /** None where DevHub tells no such event. */
 export function suppressionOf(
   event: string,
-  subject: string,
+  /** By its id or its page. */
+  card: string | undefined,
 ): EventSuppression | undefined {
   return isRowKind(event)
-    ? { event, subject: subject === "" ? "" : linkId(subject) }
+    ? { event, ...(card === undefined ? {} : { cardId: linkId(card) }) }
     : undefined;
 }
 
@@ -235,16 +234,19 @@ export function suppressionOf(
  * As it is asked (`--event`, `--pr`): `checkSuppression` makes an
  * `EventSuppression` of it.
  */
-export type Suppressing = Readonly<Record<keyof EventSuppression, string>>;
+export interface Suppressing {
+  readonly event: string;
+  /** The pull request's own page. */
+  readonly pull?: string;
+}
 
-/** The pull request is named by its own page (`--pr`). */
-export function askedMute({ event, subject }: EventSuppression): Suppressing {
-  return { event, subject: subject === "" ? "" : pullPage(subject) };
+export function askedMute({ event, cardId }: EventSuppression): Suppressing {
+  return { event, ...(cardId === undefined ? {} : { pull: pullPage(cardId) }) };
 }
 
 export function muteWords(one: EventSuppression): string {
-  const { event, subject } = askedMute(one);
-  return subject === "" ? event : `${event} (${subject})`;
+  const { event, pull } = askedMute(one);
+  return pull === undefined ? event : `${event} (${pull})`;
 }
 
 /**
@@ -258,7 +260,7 @@ export interface SuppressedEvent extends EventSuppression {
 }
 
 export function sameMute(a: EventSuppression, b: EventSuppression): boolean {
-  return a.event === b.event && a.subject === b.subject;
+  return a.event === b.event && a.cardId === b.cardId;
 }
 
 export function withMute(
@@ -270,7 +272,8 @@ export function withMute(
 
 export function mutes(one: EventSuppression, row: Condition<RowKind>): boolean {
   return (
-    one.event === row.kind && (one.subject === "" || isOfCard(row, one.subject))
+    one.event === row.kind &&
+    (one.cardId === undefined || isOfCard(row, one.cardId))
   );
 }
 

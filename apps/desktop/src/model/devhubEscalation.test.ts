@@ -29,7 +29,7 @@ const assistant = (
 ): TranscriptEntry =>
   anAssistantEntry({
     id: id(`a-${String(Math.random())}`),
-    parent: parent === null ? null : id(parent),
+    parentId: parent === null ? null : id(parent),
     blocks,
   });
 
@@ -137,7 +137,6 @@ describe("activityExcerpt", () => {
           kind: "shell",
           title: "dev server",
           startedAt: 0,
-          stoppable: true,
         }),
       ],
       15 * 60_000,

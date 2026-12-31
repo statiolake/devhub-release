@@ -404,7 +404,7 @@ export class AppCoordinator {
             {
               kind: "folder",
               ask: {
-                select: { reason: undefined },
+                select: { kind: "yes", reason: undefined },
                 managed: false,
                 byPerson: true,
               },
@@ -443,6 +443,7 @@ export class AppCoordinator {
               extraArgs: intent.extraArgs ?? [],
               ...(intent.resume === undefined ? {} : { resume: intent.resume }),
               ...(intent.model === undefined ? {} : { model: intent.model }),
+              ...(intent.effort === undefined ? {} : { effort: intent.effort }),
               stays: intent.focus !== "none",
             },
             name: intent.name,
@@ -549,11 +550,8 @@ export class AppCoordinator {
       case "window_focus_changed":
         this.model.setWindowFocused(intent.focused);
         break;
-      case "orchestrator_assigned":
-        this.model.setOrchestratorAgent(intent.agentId);
-        break;
-      case "orchestrator_root_resolved":
-        this.model.setOrchestratorRoot(intent.root);
+      case "orchestrator_placed":
+        this.model.setOrchestrator(intent.place);
         break;
       case "agents_observed": {
         const { observations } = intent;
@@ -723,7 +721,10 @@ export class AppCoordinator {
         {
           kind: "folder",
           ask: {
-            select: intent.focus === "none" ? "no" : { reason: intent.reason },
+            select:
+              intent.focus === "none"
+                ? { kind: "no" }
+                : { kind: "yes", reason: intent.reason },
             managed: intent.managed === true,
             byPerson: intent.byPerson === true,
           },
@@ -937,16 +938,16 @@ export class AppCoordinator {
    * holding and the subagents and background tasks it started stop with it.
    */
   private askAbout(
-    agent: AgentId,
+    agentId: AgentId,
     act: AgentEffect,
     id: OperationId,
   ): IntentOutcome {
     const free =
       act.kind === "close" ? closingInterruptsNothing : interruptsNothing;
-    if (free(this.agentNamed(agent))) {
-      return this.doAgentAct(agent, act, id);
+    if (free(this.agentNamed(agentId))) {
+      return this.doAgentAct(agentId, act, id);
     }
-    return this.ask({ kind: "agent", agentId: agent, act });
+    return this.ask({ kind: "agent", agentId, act });
   }
 
   /**
@@ -987,12 +988,12 @@ export class AppCoordinator {
 
   /** Closes or restarts it without asking: the question was asked elsewhere. */
   private forceAgentAct(
-    agent: AgentId,
+    agentId: AgentId,
     act: AgentEffect,
     id: OperationId,
   ): IntentOutcome {
-    this.agentNamed(agent);
-    return this.doAgentAct(agent, act, id);
+    this.agentNamed(agentId);
+    return this.doAgentAct(agentId, act, id);
   }
 
   /** Refused when `isIt` says it is another's answer. */
@@ -1021,18 +1022,18 @@ export class AppCoordinator {
   }
 
   private doAgentAct(
-    agent: AgentId,
+    agentId: AgentId,
     act: AgentEffect,
     id: OperationId,
   ): IntentOutcome {
     switch (act.kind) {
       case "close":
-        return this.startAgentClose(agent, id, act);
+        return this.startAgentClose(agentId, id, act);
       case "restart":
         // Asked again: it may have begun to close, or lost its host, while
         // the question was on screen.
-        this.restartable(agent, act.profile);
-        return this.startAgentRestart(agent, id, act.profile);
+        this.restartable(agentId, act.profile);
+        return this.startAgentRestart(agentId, id, act.profile);
     }
   }
 
@@ -1070,26 +1071,26 @@ export class AppCoordinator {
    * again.
    */
   private startAgentRestart(
-    agent: AgentId,
+    agentId: AgentId,
     id: OperationId,
     profile?: AgentProfile,
   ): IntentOutcome {
     const token = this.operations.begin(
       {
         kind: "restart_agent",
-        agentId: agent,
+        agentId,
         switched: profile !== undefined,
       },
       id,
     );
     if (profile !== undefined) {
-      this.model.switchAgentProfile(agent, profile);
+      this.model.switchAgentProfile(agentId, profile);
       this.tell();
     }
     this.emitEffect({
       kind: "restart_agent",
       token,
-      agentId: agent,
+      agentId,
       ...(profile === undefined ? {} : { switchesProfile: true }),
     });
     return this.deferred(id);
@@ -1418,7 +1419,7 @@ export class AppCoordinator {
     }
     // Opening a folder is choosing it, new or not. Unless a program asked:
     // then it is in the Sidebar, and nothing moves.
-    if (ask.select !== "no")
+    if (ask.select.kind === "yes")
       this.model.selectContext(
         { kind: "workspace", workspaceId },
         ask.select.reason,

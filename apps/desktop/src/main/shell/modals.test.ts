@@ -1,3 +1,4 @@
+import { CANCELLED, rowPicked } from "../../ipc/quickPick.js";
 import {
 	anAgentId,
 	aWorkspaceId,
@@ -68,25 +69,25 @@ describe("the window's questions", () => {
 		]);
 		expect(sent().map((one) => one.id)).toEqual([first.id]);
 
-		made.closeModal(first.id, 1);
-		expect(await first.answer).toBe(1);
+		made.closeModal(first.id, rowPicked(1));
+		expect(await first.answer).toEqual(rowPicked(1));
 		expect(await settledNow(second.answer)).toBe("waiting");
 		expect(sent().map((one) => one.id)).toEqual([second.id]);
 
-		made.closeModal(second.id, 0);
-		expect(await second.answer).toBe(0);
+		made.closeModal(second.id, rowPicked(0));
+		expect(await second.answer).toEqual(rowPicked(0));
 		expect(made.isAsking()).toBe(false);
 	});
 
-	it("the person closing a question with no row is -1; main taking it down is no answer", async () => {
+	it("the person closing a question with no row cancels it; main taking it down is no answer", async () => {
 		const { modals: made } = modals();
 		const dismissed = made.ask(question("dismissed"), anAct());
-		made.closeModal(dismissed.id);
-		expect(await dismissed.answer).toBe(-1);
+		made.closeModal(dismissed.id, CANCELLED);
+		expect(await dismissed.answer).toEqual(CANCELLED);
 
 		const withdrawn = made.ask(question("withdrawn"), anAct());
 		made.withdraw(withdrawn.id);
-		expect(await withdrawn.answer).toBeUndefined();
+		expect(await withdrawn.answer).toEqual({ kind: "withdrawn" });
 	});
 
 	it("a question waiting behind another can be withdrawn before it is ever drawn", async () => {
@@ -94,7 +95,7 @@ describe("the window's questions", () => {
 		const first = made.ask(question("first"), anAct());
 		const second = made.ask(question("second"), anAct());
 		made.withdraw(second.id);
-		expect(await second.answer).toBeUndefined();
+		expect(await second.answer).toEqual({ kind: "withdrawn" });
 		expect(sent().map((one) => one.id)).toEqual([first.id]);
 		expect(await settledNow(first.answer)).toBe("waiting");
 	});
@@ -351,7 +352,7 @@ describe("a question that comes up by itself", () => {
 		const { modals: made, sent } = modals();
 		const first = made.ask(question("first"), anAct());
 		void made.ask(question("second"), anAct());
-		made.closeModal(first.id, 0);
+		made.closeModal(first.id, rowPicked(0));
 		expect(sent()).toMatchObject([
 			{ request: { title: "second" }, waits: "dropped" },
 		]);
@@ -412,7 +413,7 @@ describe("what comes of the person's act", () => {
 		vi.advanceTimersByTime(TYPING_QUIET_MS);
 		// The Return that answers it.
 		made.keyPressed();
-		made.closeModal(first.id, 0);
+		made.closeModal(first.id, rowPicked(0));
 		await first.answer;
 		void made.ask(question("next"), act);
 		expect(made.isAsking()).toBe(true);

@@ -25,7 +25,7 @@ describe(":w", () => {
     const s = store();
     vim("a|bc", { session: s }).keys(":w<CR>").is("a|bc");
     expect(writes(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: false },
+      { type: "writeBuffer", bufferId: 1, force: false },
     ]);
   });
 
@@ -33,8 +33,8 @@ describe(":w", () => {
     const s = store();
     vim("a|bc", { session: s }).keys(":w!<CR>:write!<CR>");
     expect(writes(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: true },
-      { type: "writeBuffer", buffer: 1, force: true },
+      { type: "writeBuffer", bufferId: 1, force: true },
+      { type: "writeBuffer", bufferId: 1, force: true },
     ]);
   });
 
@@ -62,7 +62,7 @@ describe(":w", () => {
     expect(writes(s)).toEqual([]);
     v.keys(":w!<CR>");
     expect(writes(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: true },
+      { type: "writeBuffer", bufferId: 1, force: true },
     ]);
   });
 });
@@ -77,7 +77,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
     expect(effects(s)).toEqual([
       {
         type: "writeFile",
-        buffer: 1,
+        bufferId: 1,
         path: "/work/sub/other.txt",
         append: false,
         force: false,
@@ -152,7 +152,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
     const s = store();
     vim("a|bc\nd", { session: s }).keys(":%w<CR>");
     expect(effects(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: false },
+      { type: "writeBuffer", bufferId: 1, force: false },
     ]);
   });
 
@@ -192,11 +192,11 @@ describe(":w {file}, :w >>, :[range]w", () => {
     );
     vim("a|bc", { session: s }).keys(":up<CR>");
     expect(effects(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: false },
+      { type: "writeBuffer", bufferId: 1, force: false },
     ]);
     vim("a|bc", { session: s }).keys(":wa!<CR>");
     expect(effects(s).slice(1)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: true },
+      { type: "writeBuffer", bufferId: 1, force: true },
     ]);
     const t = store(true, (now) => setModified(now, 1, false));
     vim("a|bc", { session: t }).keys(":up<CR>");
@@ -231,7 +231,7 @@ describe(":sav", () => {
     expect(effects(s)).toEqual([
       {
         type: "writeFile",
-        buffer: 1,
+        bufferId: 1,
         path: "/work/b.txt",
         append: false,
         force: true,
@@ -259,9 +259,9 @@ describe(":r", () => {
     const s = store();
     vim("a\n|b\nc", { session: s }).keys(":r x<CR>:0r x<CR>:r<CR>");
     expect(effects(s)).toEqual([
-      { type: "readFileInto", buffer: 1, path: "/work/x", after: [2] },
-      { type: "readFileInto", buffer: 1, path: "/work/x", after: [0] },
-      { type: "readFileInto", buffer: 1, path: "/work/a.txt", after: [2] },
+      { type: "readFileInto", bufferId: 1, path: "/work/x", after: [2] },
+      { type: "readFileInto", bufferId: 1, path: "/work/x", after: [0] },
+      { type: "readFileInto", bufferId: 1, path: "/work/a.txt", after: [2] },
     ]);
   });
 
@@ -269,7 +269,7 @@ describe(":r", () => {
     const s = store();
     vim("|a\nb\n‖c", { session: s }).keys(":r x<CR>");
     expect(effects(s)).toEqual([
-      { type: "readFileInto", buffer: 1, path: "/work/x", after: [1, 3] },
+      { type: "readFileInto", bufferId: 1, path: "/work/x", after: [1, 3] },
     ]);
   });
 });
@@ -278,7 +278,7 @@ describe(":e, :ene", () => {
   it(":e {file} opens it in the window, a hidden modified buffer keeps its changes", () => {
     const s = store(true, (now) => setModified(now, 1, true));
     vim("a|bc", { session: s }).keys(":e b.txt<CR>");
-    expect(effects(s)).toEqual([{ type: "loadBuffer", buffer: 2 }].slice(1));
+    expect(effects(s)).toEqual([{ type: "loadBuffer", bufferId: 2 }].slice(1));
     expect(s.state.buffers.get(2)?.file?.path).toBe("/work/b.txt");
     expect(isModified(s.state.buffers.get(1)!)).toBe(true);
   });
@@ -289,8 +289,8 @@ describe(":e, :ene", () => {
     expect(v.engine.message?.code).toBe("E37");
     v.keys(":e!<CR>:e! %<CR>");
     expect(effects(s)).toEqual([
-      { type: "reloadBuffer", buffer: 1 },
-      { type: "reloadBuffer", buffer: 1 },
+      { type: "reloadBuffer", bufferId: 1 },
+      { type: "reloadBuffer", bufferId: 1 },
     ]);
     const u = vim("a|bc", { session: store(false) }).keys(":e<CR>");
     expect(u.engine.message?.code).toBe("E32");
@@ -304,7 +304,7 @@ describe(":e, :ene", () => {
     expect(v.engine.message?.code).toBe("E474");
     v.keys(":reopen! euc-jp<CR>");
     expect(effects(s)).toEqual([
-      { type: "reloadBuffer", buffer: 1, encoding: "euc-jp" },
+      { type: "reloadBuffer", bufferId: 1, encoding: "euc-jp" },
     ]);
     const u = vim("a|bc", { session: store(false) }).keys(":reopen utf-8<CR>");
     expect(u.engine.message?.code).toBe("E32");
@@ -356,7 +356,7 @@ describe(":e and :b are jumps", () => {
     const s = store();
     const v = vim("a\nb\n|c", { session: s }).keys(":e other.txt<CR>");
     expect(v.services?.state.get(jumpList, 1).entries).toEqual([
-      { buffer: 1, pos: { lineNumber: 3, column: 1 } },
+      { bufferId: 1, pos: { lineNumber: 3, column: 1 } },
     ]);
   });
 
@@ -369,7 +369,7 @@ describe(":e and :b are jumps", () => {
     expect(v.services?.state.get(jumpList, 1).entries).toEqual([]);
     v.keys(":b 2<CR>");
     expect(v.services?.state.get(jumpList, 1).entries).toEqual([
-      { buffer: 1, pos: { lineNumber: 2, column: 1 } },
+      { bufferId: 1, pos: { lineNumber: 2, column: 1 } },
     ]);
   });
 });
@@ -413,9 +413,9 @@ describe("container files", () => {
     );
     v.keys(":w<CR>:w %<CR>:e! %<CR>");
     expect(effects(s)).toEqual([
-      { type: "writeBuffer", buffer: 1, force: false },
-      { type: "writeBuffer", buffer: 1, force: false },
-      { type: "reloadBuffer", buffer: 1 },
+      { type: "writeBuffer", bufferId: 1, force: false },
+      { type: "writeBuffer", bufferId: 1, force: false },
+      { type: "reloadBuffer", bufferId: 1 },
     ]);
   });
 
@@ -425,7 +425,7 @@ describe("container files", () => {
     expect(effects(s)).toEqual([
       {
         type: "writeFile",
-        buffer: 1,
+        bufferId: 1,
         path: "/work/copy",
         append: false,
         force: false,

@@ -60,4 +60,7 @@ export function keyDown(
 	};
 }
 
-export const region = (name: DocumentRegion): KeySurface => ({ region: name });
+export const region = (name: DocumentRegion): KeySurface => ({
+	kind: "document",
+	region: name,
+});

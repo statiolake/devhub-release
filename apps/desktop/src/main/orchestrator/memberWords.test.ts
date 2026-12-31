@@ -642,7 +642,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					aWorldAgent(id, {
 						name: "the person's",
 						managed,
-						session: sessionId("s-1"),
+						sessionId: sessionId("s-1"),
 					}),
 				);
 				run.service.observe();

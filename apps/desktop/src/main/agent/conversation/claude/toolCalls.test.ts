@@ -38,7 +38,7 @@ describe("tool calls", () => {
 		expect(entry(adapter, "tool:toolu_ghost")).toMatchObject({
 			kind: "tool",
 			status: "succeeded",
-			parent: null,
+			parentId: null,
 		});
 		stillGoesOn(adapter);
 	});

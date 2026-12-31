@@ -10,7 +10,7 @@ import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
 import { type TaskNumber, taskMark } from "./orchestrationNumbers.js";
 import type { PaletteEntryManifest } from "./extensions/manifest.js";
 import type { TaskCommandOffer } from "./taskCommands.js";
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import { settingsPath } from "./menuPath.js";
 import {
   englishBeside,

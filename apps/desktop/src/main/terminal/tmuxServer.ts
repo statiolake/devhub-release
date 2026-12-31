@@ -339,9 +339,9 @@ export class TmuxServer {
 	/** What is on the server (`lookAtServer`); one not DevHub's is refused. */
 	async look(at: ServerCalls): Promise<ServerLook> {
 		const seen = await lookAtServer(at);
-		if (seen === "wrong") throw this.foreign(at.socket);
-		for (const broke of seen.unread) this.unreadPty(broke);
-		return seen;
+		if (seen.kind === "foreign") throw this.foreign(at.socket);
+		for (const broke of seen.look.unread) this.unreadPty(broke);
+		return seen.look;
 	}
 
 	/** Every listing meets it again: said once. */

@@ -13,14 +13,10 @@
  * An error is said at the command it is in: the commands before it run first.
  */
 
+import { ok, refused, type Result } from "../../../model/result";
 import type { ExCommand } from "../context";
 import type { CmdlineKind } from "../cmdline";
-import {
-  type EditorFailure,
-  vimError,
-  coded,
-  type EditorError,
-} from "../../../model/vimErrors";
+import { vimError, coded, type EditorError } from "../../../model/vimErrors";
 import { readActionName, type NamedEntryRef } from "../entryKeys";
 import type { ExEntry, Registry } from "../registry";
 import { isBlankLine, withoutTrailingBlanks } from "../text";
@@ -231,9 +227,10 @@ export function parseExLine(
 }
 
 /** `count`: what its range gives. */
-export type ActionLine =
-  | (NamedEntryRef & { readonly count?: number })
-  | EditorFailure;
+export type ActionLine = Result<
+  NamedEntryRef & { readonly count?: number },
+  EditorError
+>;
 
 /** What a line typed after `:` is, read once for everyone who asks (`readExLine`). */
 export type ExLine =
@@ -274,12 +271,12 @@ export function actionLine(line: string): ActionLine | undefined {
   const read = readActionName(line.slice(nameStart));
   if (read === undefined || machine) return undefined;
   const { rest, ...named } = read;
-  if (!isBlankLine(rest)) return { error: vimError.trailing(rest.trim()) };
-  if (rangeText === "" || rangeText === "'<,'>") return named;
-  if (rangeText === ".") return { ...named, count: 1 };
+  if (!isBlankLine(rest)) return refused(vimError.trailing(rest.trim()));
+  if (rangeText === "" || rangeText === "'<,'>") return ok(named);
+  if (rangeText === ".") return ok({ ...named, count: 1 });
   const counted = /^\.,\.\+(\d+)$/u.exec(rangeText);
-  if (counted !== null) return { ...named, count: Number(counted[1]) + 1 };
-  return { error: vimError.noRange };
+  if (counted !== null) return ok({ ...named, count: Number(counted[1]) + 1 });
+  return refused(vimError.noRange);
 }
 
 /**

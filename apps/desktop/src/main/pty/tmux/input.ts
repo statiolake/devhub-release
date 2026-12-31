@@ -85,7 +85,9 @@ const NAMED: Readonly<Record<string, string>> = {
 /** A key name, or literal text (`-l`). */
 export function tmuxKey(
 	key: Key,
-): { readonly name: string } | { readonly literal: string } {
+):
+	| { readonly kind: "named"; readonly name: string }
+	| { readonly kind: "literal"; readonly text: string } {
 	const { modifiers, name, char } = keyParts(key);
 	const named = name === undefined ? char : NAMED[name];
 	if (named === undefined || modifiers.has("D"))
@@ -95,16 +97,19 @@ export function tmuxKey(
 	const mods = `${modifiers.has("C") ? "C-" : ""}${modifiers.has("M") ? "M-" : ""}`;
 	const shift = modifiers.has("S");
 	if (char !== undefined) {
-		if (modifiers.size === 0) return { literal: char };
+		if (modifiers.size === 0) return { kind: "literal", text: char };
 		// Meta with a capital is the capital after an escape: tmux writes
 		// `M-S-x` as `M-x` to a program that did not ask for extended keys.
-		if (shift && mods === "M-") return { name: `M-${char.toUpperCase()}` };
+		if (shift && mods === "M-")
+			return { kind: "named", name: `M-${char.toUpperCase()}` };
 		return {
+			kind: "named",
 			name: `${mods}${shift ? "S-" : ""}${char === " " ? "Space" : char}`,
 		};
 	}
-	if (name === "Tab" && shift && mods === "") return { name: "BTab" };
-	return { name: `${mods}${shift ? "S-" : ""}${named}` };
+	if (name === "Tab" && shift && mods === "")
+		return { kind: "named", name: "BTab" };
+	return { kind: "named", name: `${mods}${shift ? "S-" : ""}${named}` };
 }
 
 /** One `set-buffer` at most, well under `EXEC_ARGUMENT_LIMIT`. */
@@ -124,9 +129,9 @@ export function sendsFor(
 		case "keys":
 			return input.keys.map((key) => {
 				const sent = tmuxKey(key);
-				return "name" in sent
+				return sent.kind === "named"
 					? ["send-keys", "-t", PTY_TARGET, sent.name]
-					: textSend(sent.literal, form);
+					: textSend(sent.text, form);
 			});
 		case "paste":
 			return pasteSends(input.text, form);

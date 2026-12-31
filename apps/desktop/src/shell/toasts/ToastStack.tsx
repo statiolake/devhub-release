@@ -156,10 +156,10 @@ export function ToastStack({
   const drawn = useLingering(toasts, (toast) => String(toast.id));
   const stack = useRef<HTMLDivElement | null>(null);
   const shown = drawn.map((one) => one.item.id).join();
-  const [{ right: beside, down, waiting }, setPlace] = useState<Place>(CORNER);
+  const [{ beside, down, waiting }, setPlace] = useState<Place>(CORNER);
   useGlide(stack, ".toast", toastKey, `${shown}|${waiting.join()}`);
   // Its host first: the stack is in the document when it is measured.
-  const host = useStackHost(beside === "over");
+  const host = useStackHost(beside.kind === "over");
   useStackPlace(stack, shown, regions, down, setPlace);
 
   // No box over the window's corner to take a click for nothing.
@@ -172,7 +172,7 @@ export function ToastStack({
       className="toast-stack"
       ref={stack}
       style={{
-        ...(typeof beside === "number" ? { right: beside } : {}),
+        ...(beside.kind === "beside" ? { right: beside.right } : {}),
         ...(down === 0 ? {} : { marginTop: down }),
       }}
     >
@@ -240,7 +240,7 @@ interface Place extends Omit<StackPlace, "shown"> {
   readonly waiting: readonly string[];
 }
 
-const CORNER: Place = { right: undefined, down: 0, waiting: [] };
+const CORNER: Place = { beside: { kind: "corner" }, down: 0, waiting: [] };
 
 /**
  * `stackPlace`, measured again as the notices on it, those places, the window

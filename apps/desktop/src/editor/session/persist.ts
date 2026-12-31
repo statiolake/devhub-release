@@ -34,7 +34,7 @@ export function serializeSession(session: Session): string {
     windows: [...session.windows.values()].map((w) => ({
       id: w.id,
       number: w.number,
-      buffer: w.buffer,
+      buffer: w.bufferId,
       ...(w.alternate !== undefined ? { alternate: w.alternate } : {}),
       cursors: [...w.cursorsByBuffer].map(([buffer, places]) => ({
         buffer,
@@ -63,19 +63,20 @@ export function parseSession(
     });
   const windows = new Map<PageId, Win>();
   const effects: SessionEffect[] = [];
-  for (const { cursors, ...win } of stored.windows) {
+  for (const { cursors, buffer: bufferId, ...win } of stored.windows) {
     windows.set(win.id, {
       ...win,
+      bufferId,
       cursorsByBuffer: new Map(
         cursors.map(({ buffer, places }) => [buffer, places]),
       ),
     });
-    const entry = buffers.get(win.buffer) as BufferEntry;
+    const entry = buffers.get(bufferId) as BufferEntry;
     if (!entry.loaded) {
-      effects.push({ type: "loadBuffer", buffer: win.buffer });
-      buffers.set(win.buffer, { ...entry, loaded: true });
+      effects.push({ type: "loadBuffer", bufferId });
+      buffers.set(bufferId, { ...entry, loaded: true });
     }
-    effects.push({ type: "openWindow", window: win.id });
+    effects.push({ type: "openWindow", windowId: win.id });
   }
   return ok({ root, buffers, windows, next: stored.next }, effects);
 }

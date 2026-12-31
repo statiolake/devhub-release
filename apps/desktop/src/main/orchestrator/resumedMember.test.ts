@@ -62,9 +62,9 @@ describe("a member resumed twice, closed and opened again, with a gate, a questi
 
 	const stand = async (store: TaskStore) => {
 		const run = start(store);
-		agentIn(run, WORKER).session = SESSION;
+		agentIn(run, WORKER).sessionId = SESSION;
 		const task = taskWithMember(run, { title: "移行" });
-		observeAll(run, [followed(WORKER, { name: "Sora", session: SESSION })]);
+		observeAll(run, [followed(WORKER, { name: "Sora", sessionId: SESSION })]);
 		const held = run.service.tasks.newTask({ title: "移行のあと" });
 		const gate = run.service.gates.newGate({
 			conditions: [{ kind: "time", at: run.clock.now() + 100 * H }],
@@ -82,12 +82,12 @@ describe("a member resumed twice, closed and opened again, with a gate, a questi
 	/** A resume ends the one before it, a closed one is gone already. */
 	const goesOnAs = (
 		run: Run,
-		task: Parameters<Run["service"]["tasks"]["succeedTaskAgent"]>[0],
+		taskId: Parameters<Run["service"]["tasks"]["succeedTaskAgent"]>[0],
 		was: AgentId,
 		now: AgentId,
 	) => {
-		run.agents.push(aWorldAgent(now, { name: "Sora", session: SESSION }));
-		run.service.tasks.succeedTaskAgent(task, was, now);
+		run.agents.push(aWorldAgent(now, { name: "Sora", sessionId: SESSION }));
+		run.service.tasks.succeedTaskAgent(taskId, was, now);
 		if (run.agents.some((one) => one.id === was)) closeIn(run, was);
 	};
 
@@ -107,7 +107,9 @@ describe("a member resumed twice, closed and opened again, with a gate, a questi
 
 		const run = start(TaskStore.load(dir).store, first.run.clock.now());
 		closeIn(run, WORKER);
-		run.agents.push(aWorldAgent(REOPENED, { name: "Sora", session: SESSION }));
+		run.agents.push(
+			aWorldAgent(REOPENED, { name: "Sora", sessionId: SESSION }),
+		);
 		atLimit(run, REOPENED, resetsAt);
 
 		for (const { service, store } of [first.run, run]) {
@@ -145,7 +147,12 @@ describe("a member resumed twice, closed and opened again, with a gate, a questi
 		delete agentIn(run, REOPENED).lastTurn;
 		run.status(REOPENED, "idle");
 		run.later(1_000);
-		run.store.release(question.id, "devhub", "マスターのもの", run.clock.now());
+		run.store.release(
+			question.id,
+			{ kind: "devhub" },
+			"マスターのもの",
+			run.clock.now(),
+		);
 		await run.service.answers.give(question.id, "起票する", "起票する");
 		await nextMoment();
 		for (const words of [

@@ -1,3 +1,4 @@
+import { type Result } from "../../../model/result.js";
 /**
  * The side questions a CLI answers on its own process (`docs/agent-gui.md`, "A
  * question on the side"): each is a fork of the conversation (a thread, a
@@ -86,27 +87,24 @@ export abstract class AsideForks<Ask> {
 	 * cannot be read ends the question, and is thrown (`ProtocolMismatch`) to be
 	 * said as any other line is.
 	 */
-	replied(
-		id: unknown,
-		reply: { readonly result: unknown } | { readonly refused: string },
-	): boolean {
+	replied(id: unknown, reply: Result<unknown>): boolean {
 		const at = asideRequestOf(id);
 		if (at === undefined) return false;
 		const { question, step } = at;
 		if (step === "leave") {
-			if ("refused" in reply)
+			if (reply.kind === "refused")
 				console.warn(
-					`[devhub] ${this.agent} keeps a side question's fork: ${reply.refused}`,
+					`[devhub] ${this.agent} keeps a side question's fork: ${reply.refusal}`,
 				);
-		} else if ("refused" in reply)
+		} else if (reply.kind === "refused")
 			this.over(question, {
 				kind: "failed",
-				reason: this.refused(step, reply.refused),
+				reason: this.refused(step, reply.refusal),
 			});
 		else
 			try {
-				if (step === "turn") this.turnReplied(question, reply.result);
-				else this.#forked(question, this.forkIn(reply.result));
+				if (step === "turn") this.turnReplied(question, reply.value);
+				else this.#forked(question, this.forkIn(reply.value));
 			} catch (failure) {
 				this.over(question, {
 					kind: "failed",

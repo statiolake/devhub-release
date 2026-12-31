@@ -74,12 +74,12 @@ export function AgentPane({
       if (snapshot === undefined) return undefined;
       const agents = agentsOf(snapshot);
       const surfaces = [...runningAgentSurfaces(snapshot).values()];
-      const shownOf = (parent: AgentId) =>
+      const shownOf = (parentId: AgentId) =>
         shownIn(
-          parent,
+          parentId,
           surfaces.flatMap(({ agentId, workspaceId }) => {
             const child = agents.find((one) => one.id === agentId);
-            return child?.parent !== parent
+            return child?.parentId !== parentId
               ? []
               : [
                   {

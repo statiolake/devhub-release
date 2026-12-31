@@ -3,6 +3,8 @@
  * "Buffers, windows, tab pages".
  */
 
+import { ok as found, refused, type Result } from "../../model/result";
+import type { BufferStart } from "../../model/editorIds";
 import { UNSAVED } from "../../model/editorSession";
 import { escapeRegExp } from "../../model/regExp";
 import { ringPlace } from "../../model/ringPlace";
@@ -77,7 +79,7 @@ export function bufferOfFile(
 /** A new one is listed and not loaded. */
 export function addBuffer(session: Session, file: FileRef): WithBuffer {
   const found = bufferOfFile(session, file);
-  if (found !== undefined) return { session, buffer: found };
+  if (found !== undefined) return { session, bufferId: found };
   return addEntry(session, { kind: "file", file: fileIn(session, file) });
 }
 
@@ -87,12 +89,12 @@ export function addBuffer(session: Session, file: FileRef): WithBuffer {
  */
 export function hadByAnother(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   path: string,
   become: boolean,
 ): boolean {
   const other = bufferOfFile(session, machineFile(path));
-  if (other === undefined || other === buffer) return false;
+  if (other === undefined || other === bufferId) return false;
   return become || bufferOf(session, other).loaded;
 }
 
@@ -149,11 +151,11 @@ export function movedBuffers(
  */
 export function fileIsNow(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   file?: FileRef,
 ): Session {
   return withBuffer(session, {
-    ...bufferOf(session, buffer),
+    ...bufferOf(session, bufferId),
     ...(file === undefined ? {} : { kind: "file", file }),
     real: undefined,
     links: undefined,
@@ -167,14 +169,14 @@ export function fileIsNow(
  */
 export function joinBuffer(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   real: string | undefined,
 ): { readonly step: SessionStep; readonly into: BufferId } | undefined {
-  const entry = bufferOf(session, buffer);
+  const entry = bufferOf(session, bufferId);
   const { file } = entry;
   if (file === undefined) return undefined;
   const others = new Map(session.buffers);
-  others.delete(buffer);
+  others.delete(bufferId);
   const into = bufferOfFile(
     { ...session, buffers: others },
     { on: file.on, path: real ?? file.path },
@@ -184,7 +186,7 @@ export function joinBuffer(
   const effects: SessionEffect[] = [];
   const loaded = ensureLoaded(session, into, effects);
   const step = andThen(
-    andThen(ok(loaded, effects), (s) => showInstead(s, buffer, into)),
+    andThen(ok(loaded, effects), (s) => showInstead(s, bufferId, into)),
     (s) =>
       ok(
         withBuffer(s, {
@@ -203,8 +205,8 @@ function showInstead(
   instead: BufferId,
 ): SessionStep {
   let step = ok(session);
-  for (const window of windowsShowing(session, gone))
-    step = andThen(step, (s) => editBuffer(s, { window, buffer: instead }));
+  for (const windowId of windowsShowing(session, gone))
+    step = andThen(step, (s) => editBuffer(s, { windowId, bufferId: instead }));
   return andThen(step, (s) => letGo(s, gone, true));
 }
 
@@ -219,10 +221,10 @@ export function addList(session: Session, list: ListContent): WithBuffer {
 /** The page puts `text` in the buffer's model. */
 export function appendList(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   text: string,
 ): Session {
-  const entry = session.buffers.get(buffer);
+  const entry = session.buffers.get(bufferId);
   if (entry?.list === undefined) return session;
   return withBuffer(session, {
     ...entry,
@@ -238,20 +240,20 @@ export function appendList(
  */
 export function noteCursors(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   cursors: CursorPlaces,
 ): Session {
-  const win = windowOf(session, window);
-  const seen = withCursorsIn(win, win.buffer, cursors);
+  const win = windowOf(session, windowId);
+  const seen = withCursorsIn(win, win.bufferId, cursors);
   return withBuffer(withWindow(session, seen), {
-    ...bufferOf(session, win.buffer),
+    ...bufferOf(session, win.bufferId),
     lastCursor: primaryOf(cursors).head,
   });
 }
 
 export function updateBuffer(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   patch: Partial<
     Pick<
       BufferEntry,
@@ -259,30 +261,27 @@ export function updateBuffer(
     >
   >,
 ): Session {
-  return withBuffer(session, { ...bufferOf(session, buffer), ...patch });
+  return withBuffer(session, { ...bufferOf(session, bufferId), ...patch });
 }
 
 // ---- showing a buffer in a window -----------------------------------------------------------
 
-/**
- * Listed and loaded, as a buffer that a window shows is. `"new"`: a new empty
- * untitled one.
- */
+/** Listed and loaded, as a buffer that a window shows is. */
 export function readied(
   session: Session,
-  buffer: BufferId | "new",
+  start: BufferStart,
   effects: SessionEffect[],
 ): WithBuffer {
   let s = session;
   let number: BufferId;
-  if (buffer === "new") {
+  if (start.kind === "new") {
     const added = addUntitled(s);
     s = added.session;
-    number = added.buffer;
-  } else number = buffer;
+    number = added.bufferId;
+  } else number = start.bufferId;
   const entry = bufferOf(s, number);
   if (!entry.listed) s = withBuffer(s, { ...entry, listed: true });
-  return { session: ensureLoaded(s, number, effects), buffer: number };
+  return { session: ensureLoaded(s, number, effects), bufferId: number };
 }
 
 /**
@@ -291,14 +290,22 @@ export function readied(
  */
 export function editBuffer(
   session: Session,
-  args: { readonly buffer: BufferId; readonly window?: PageId },
+  args: { readonly bufferId: BufferId; readonly windowId?: PageId },
 ): SessionStep {
-  const window = args.window ?? currentWindowId(session);
-  const win = windowOf(session, window);
+  const windowId = args.windowId ?? currentWindowId(session);
+  const win = windowOf(session, windowId);
   const effects: SessionEffect[] = [];
-  let s = readied(session, args.buffer, effects).session;
-  if (win.buffer !== args.buffer) {
-    s = withWindow(s, { ...win, buffer: args.buffer, alternate: win.buffer });
+  let s = readied(
+    session,
+    { kind: "buffer", bufferId: args.bufferId },
+    effects,
+  ).session;
+  if (win.bufferId !== args.bufferId) {
+    s = withWindow(s, {
+      ...win,
+      bufferId: args.bufferId,
+      alternate: win.bufferId,
+    });
   }
   return ok(s, effects);
 }
@@ -311,42 +318,44 @@ export function editBuffer(
 export function jumpToBuffer(
   session: Session,
   args: BufferPlace & {
-    readonly window: PageId;
+    readonly windowId: PageId;
     readonly cursors: CursorPlaces;
     readonly opened?: true;
   },
 ): SessionStep {
-  if (!session.buffers.has(args.buffer)) {
+  if (!session.buffers.has(args.bufferId)) {
     return beep(session);
   }
-  const noted = noteCursors(session, args.window, args.cursors);
-  const { buffer, window, pos } = args;
+  const noted = noteCursors(session, args.windowId, args.cursors);
+  const { bufferId: buffer, windowId: window, pos } = args;
   const back = withCursorsIn(windowOf(noted, window), buffer, oneCaret(pos));
   const shown = editBuffer(withWindow(noted, back), {
-    buffer,
-    window,
+    bufferId: buffer,
+    windowId: window,
   });
   return args.opened === true
     ? andThen(shown, (s) =>
-        ok(s, [{ type: "placeCursor", buffer, window, at: pos }]),
+        ok(s, [
+          { type: "placeCursor", bufferId: buffer, windowId: window, at: pos },
+        ]),
       )
     : shown;
 }
 
 export function writeOwnFile(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   force: boolean,
 ): SessionStep {
-  const entry = bufferOf(session, buffer);
+  const entry = bufferOf(session, bufferId);
   if (entry.file === undefined)
     return failed(
       session,
-      coded("E141", `バッファ ${String(buffer)} には名前がありません`),
+      coded("E141", `バッファ ${String(bufferId)} には名前がありません`),
     );
   if (entry.readOnly === true && !force)
     return failed(session, vimError.readOnly(bufferName(session, entry)));
-  return ok(session, [{ type: "writeBuffer", buffer, force }]);
+  return ok(session, [{ type: "writeBuffer", bufferId, force }]);
 }
 
 /**
@@ -358,20 +367,20 @@ export function reloadOwnFile(
   args: Omit<Extract<WaitingCommand, { readonly kind: "reload" }>, "kind">,
 ): SessionStep {
   const { force, ...read } = args;
-  const entry = bufferOf(session, read.buffer);
+  const entry = bufferOf(session, read.bufferId);
   if (entry.file === undefined) return failed(session, vimError.noFileName);
   if (entry.writing === true)
     return afterWrites(session, { kind: "reload", ...read, force });
   if (isModified(entry) && !force)
-    return failedUnsaved(session, read.buffer, "reopen");
+    return failedUnsaved(session, read.bufferId, "reopen");
   return ok(session, [{ type: "reloadBuffer", ...read }]);
 }
 
 export function alternateBuffer(session: Session): FoundBuffer {
   const { alternate } = currentWindow(session);
   return alternate === undefined || !session.buffers.has(alternate)
-    ? { error: vimError.noAlternateFile }
-    : { buffer: alternate };
+    ? refused(vimError.noAlternateFile)
+    : found(alternate);
 }
 
 // ---- the list ------------------------------------------------------------------------------
@@ -386,7 +395,7 @@ export function bufferFlags(session: Session, entry: BufferEntry): string {
   const win = currentWindowIfAny(session);
   return (
     (entry.listed ? " " : "u") +
-    (entry.number === win?.buffer
+    (entry.number === win?.bufferId
       ? "%"
       : entry.number === win?.alternate
         ? "#"
@@ -407,7 +416,7 @@ export function formatBufferLine(session: Session, entry: BufferEntry): string {
   // Column 40 on screen: a wide character (a Japanese name) takes two.
   const pad = Math.max(1, 40 - cellsOf(head, 8));
   const line = entry.lastCursor?.lineNumber ?? 0;
-  const current = entry.number === currentWindowIfAny(session)?.buffer;
+  const current = entry.number === currentWindowIfAny(session)?.bufferId;
   return `${head}${" ".repeat(pad)}行 ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
 }
 
@@ -429,9 +438,7 @@ export function listBuffers(
   });
 }
 
-export type FoundBuffer =
-  | { readonly buffer: BufferId; readonly error?: undefined }
-  | { readonly buffer?: undefined; readonly error: EditorError };
+export type FoundBuffer = Result<BufferId, EditorError>;
 
 /** A file pattern as Vim's `file_pat_to_reg_pat` reads it. */
 function filePatternBody(pattern: string): string {
@@ -448,9 +455,7 @@ function filePatternBody(pattern: string): string {
 }
 
 export const numberedBuffer = (session: Session, n: number): FoundBuffer =>
-  session.buffers.has(n)
-    ? { buffer: n }
-    : { error: vimError.noBufferNumbered(n) };
+  session.buffers.has(n) ? found(n) : refused(vimError.noBufferNumbered(n));
 
 /**
  * As Vim's `buflist_findpat`: a pattern is tried on each file buffer's name and
@@ -461,7 +466,7 @@ export const numberedBuffer = (session: Session, n: number): FoundBuffer =>
 export function findBuffer(session: Session, arg: string): FoundBuffer {
   const win = currentWindow(session);
   if (/^\d+$/u.test(arg)) return numberedBuffer(session, Number(arg));
-  if (arg === "%") return { buffer: win.buffer };
+  if (arg === "%") return found(win.bufferId);
   if (arg === "#") return alternateBuffer(session);
   const explicitStart = arg.startsWith("^");
   const explicitEnd = arg.endsWith("$") && !arg.endsWith("\\$");
@@ -478,24 +483,24 @@ export function findBuffer(session: Session, arg: string): FoundBuffer {
       try {
         re = new RegExp(`${start ? "^" : ""}${body}${end ? "$" : ""}`, "u");
       } catch {
-        return { error: vimError.noMatchingBuffer(arg) };
+        return refused(vimError.noMatchingBuffer(arg));
       }
       const matches = entries.filter(
         (b) =>
           b.listed === listed &&
           (re.test(bufferName(session, b)) || re.test(b.file?.path ?? "")),
       );
-      if (matches.length === 1) return { buffer: matches[0].number };
+      if (matches.length === 1) return found(matches[0].number);
       // once more than one matched, it stays ambiguous unless a later try finds one (buflist_findpat's -2)
       ambiguous = ambiguous || matches.length > 1;
     }
     if (ambiguous) break;
   }
-  return {
-    error: ambiguous
+  return refused(
+    ambiguous
       ? coded("E93", `${arg} に当たるバッファが複数あります`)
       : vimError.noMatchingBuffer(arg),
-  };
+  );
 }
 
 export const buffersInOrder = (session: Session): BufferEntry[] =>
@@ -507,21 +512,21 @@ export const listedInOrder = (session: Session): BufferEntry[] =>
 /** From an unlisted buffer, as if it were in the list. */
 export function stepBuffer(session: Session, by: number): FoundBuffer {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: vimError.noBuffer };
-  const current = currentWindow(session).buffer;
+  if (listed.length === 0) return refused(vimError.noBuffer);
+  const current = currentWindow(session).bufferId;
   let i = listed.findIndex((b) => b.number === current);
   if (i < 0) {
     const after = listed.findIndex((b) => b.number > current);
     const at = after < 0 ? listed.length : after;
     i = by > 0 ? at - 1 : at;
   }
-  return { buffer: listed[ringPlace(i + by, listed.length)].number };
+  return found(listed[ringPlace(i + by, listed.length)].number);
 }
 
 export function edgeBuffer(session: Session, last: boolean): FoundBuffer {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: vimError.noBuffer };
-  return { buffer: (last ? listed[listed.length - 1] : listed[0]).number };
+  if (listed.length === 0) return refused(vimError.noBuffer);
+  return found((last ? listed[listed.length - 1] : listed[0]).number);
 }
 
 // ---- deleting ----------------------------------------------------------------------------------
@@ -549,49 +554,53 @@ export function deleteBuffers(
 
 function deleteOne(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   force: boolean,
   wipe: boolean,
 ): SessionStep {
-  const entry = session.buffers.get(buffer);
+  const entry = session.buffers.get(bufferId);
   if (!entry || (!wipe && !entry.listed && !entry.loaded)) {
     return failed(session, vimError.noBufferToClose(wipe));
   }
   if (entry.writing === true)
-    return afterWrites(session, { kind: "delete", buffer, wipe, force });
+    return afterWrites(session, { kind: "delete", bufferId, wipe, force });
   if (isModified(entry) && !force) {
-    return failedUnsaved(session, buffer, "close", "E89");
+    return failedUnsaved(session, bufferId, "close", "E89");
   }
-  return letGo(session, buffer, wipe);
+  return letGo(session, bufferId, wipe);
 }
 
 /** Whatever it holds. `wipe`: forgotten, not only unloaded and unlisted. */
-function letGo(session: Session, buffer: BufferId, wipe: boolean): SessionStep {
+function letGo(
+  session: Session,
+  bufferId: BufferId,
+  wipe: boolean,
+): SessionStep {
   let step: SessionStep = ok(session);
-  for (const window of windowsShowing(session, buffer)) {
-    step = andThen(step, (s) => replaceIn(s, window, buffer));
+  for (const windowId of windowsShowing(session, bufferId)) {
+    step = andThen(step, (s) => replaceIn(s, windowId, bufferId));
   }
   return andThen(step, (s) => {
     const effects: SessionEffect[] = [];
-    const gone = unloaded(s, buffer, effects);
+    const gone = unloaded(s, bufferId, effects);
     if (!wipe) {
       return ok(
-        withBuffer(gone, { ...bufferOf(gone, buffer), listed: false }),
+        withBuffer(gone, { ...bufferOf(gone, bufferId), listed: false }),
         effects,
       );
     }
-    effects.push({ type: "wipeBuffer", buffer });
+    effects.push({ type: "wipeBuffer", bufferId });
     const buffers = new Map(s.buffers);
-    buffers.delete(buffer);
+    buffers.delete(bufferId);
     const windows = new Map(
       [...s.windows].map(([id, win]) => {
         const cursorsByBuffer = new Map(win.cursorsByBuffer);
-        cursorsByBuffer.delete(buffer);
+        cursorsByBuffer.delete(bufferId);
         return [
           id,
           {
             ...win,
-            alternate: win.alternate === buffer ? undefined : win.alternate,
+            alternate: win.alternate === bufferId ? undefined : win.alternate,
             cursorsByBuffer,
           },
         ];
@@ -603,10 +612,10 @@ function letGo(session: Session, buffer: BufferId, wipe: boolean): SessionStep {
 
 function replaceIn(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   gone: BufferId,
 ): SessionStep {
-  const win = windowOf(session, window);
+  const win = windowOf(session, windowId);
   const listed = listedInOrder(session).filter((b) => b.number !== gone);
   const alternate =
     win.alternate !== undefined && win.alternate !== gone
@@ -616,7 +625,7 @@ function replaceIn(
     alternate?.listed === true
       ? alternate
       : (listed.find((b) => b.number > gone) ?? listed.at(-1));
-  if (next) return editBuffer(session, { window, buffer: next.number });
+  if (next) return editBuffer(session, { windowId, bufferId: next.number });
   const added = addUntitled(session);
-  return editBuffer(added.session, { window, buffer: added.buffer });
+  return editBuffer(added.session, { windowId, bufferId: added.bufferId });
 }

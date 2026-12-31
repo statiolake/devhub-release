@@ -112,12 +112,12 @@ const asked = (id: string) =>
     ],
   });
 
-function draw(bridge: PageHostBridge, tab: PageId, focused: boolean) {
+function draw(bridge: PageHostBridge, tabId: PageId, focused: boolean) {
   return (
     <PageHostProvider instance={1} bridge={bridge}>
       <BrowserPage
-        tab={tab}
-        pane={aPaneId("p1")}
+        tabId={tabId}
+        paneId={aPaneId("p1")}
         focused={focused}
         slot={() => undefined}
       />
@@ -258,7 +258,7 @@ describe("a tab group", () => {
             container: {
               kind: "secret" as const,
               number: 7341,
-              of: { agent: "a1", name: "shop" },
+              of: { agentId: "a1", name: "shop" },
             },
             owner: "agent-a",
           }

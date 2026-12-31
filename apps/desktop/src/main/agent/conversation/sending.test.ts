@@ -272,7 +272,7 @@ describe("a message sent", () => {
 		await send("書き込み中", id);
 		await settle();
 		for (const change of [
-			conversation.startEditingPending(id, "window"),
+			conversation.startEditingPending(id, { kind: "window" }),
 			conversation.removePending(id),
 		])
 			await expect(change).rejects.toThrow(/送っているところ/u);

@@ -5,6 +5,5 @@ export const aSuppressedEvent = (
 ): SuppressedEvent => ({
   at: 0,
   event: "no_progress",
-  subject: "",
   ...over,
 });

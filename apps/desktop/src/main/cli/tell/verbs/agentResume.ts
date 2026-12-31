@@ -1,5 +1,6 @@
 /** `agent resume` (`../resume.ts`), as its caller asks for it. */
 
+import { runsOnOf } from "../../../../model/agentModel.js";
 import { SAME_CLI_ONLY } from "../../../../model/verbCards.js";
 import { sessionListed } from "../../../../model/pastSession.js";
 import { isOfDevhub } from "../caller.js";
@@ -28,7 +29,9 @@ import {
 	pickedWords,
 	PROMPT_WHEN_READY,
 	sendLine,
-	onModel,
+	droppedData,
+	runsOnSaid,
+	runsOnWords,
 } from "../words/agent.js";
 import {
 	matchSession,
@@ -73,10 +76,10 @@ export async function agentResume(
 	call: TellCall,
 	command: ResumeCommand,
 ): Promise<TellAnswer> {
-	const { profile, model, name, prompt } = command;
+	const { profile, name, prompt } = command;
 	const wanted = {
 		...(profile === undefined ? {} : { profile }),
-		...(model === undefined ? {} : { model }),
+		...runsOnOf(command),
 		...(name === undefined ? {} : { name }),
 	};
 	const target = ports.orchestrator.tasks.resumeTarget(command.session);
@@ -141,7 +144,7 @@ function resumedAnswer(
 		agentId,
 		session,
 		profile,
-		model,
+		runsOn,
 		dropped,
 		root,
 		name,
@@ -149,7 +152,7 @@ function resumedAnswer(
 		was,
 	} = resumed;
 	const meta = session.meta ?? {};
-	const goesOn = `エージェント ${agentId} (${profile}${onModel(model)}) が ${root} で ${JSON.stringify(sessionListed(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${dropped === undefined ? "" : `セッションが動いていたモデル ${dropped} は引き継がず、プロファイル ${profile} のモデル${model === undefined ? "" : ` ${model} `}で動きます。`}`;
+	const goesOn = `エージェント ${agentId} (${profile}${runsOnWords(runsOn)}) が ${root} で ${JSON.stringify(sessionListed(session))} (${session.id}) を続けます${Object.keys(meta).length === 0 ? "" : ` (${metaWords(meta) ?? ""})`}。${runsOnSaid(dropped) === "" ? "" : `セッションが動いていた${runsOnSaid(dropped)}は引き継がず、プロファイル ${profile} のもので動きます。`}`;
 	const data = {
 		agentId,
 		session: session.id,
@@ -159,8 +162,9 @@ function resumedAnswer(
 		name: name ?? null,
 		meta,
 		managed,
-		model: model ?? null,
-		...(dropped === undefined ? {} : { dropped }),
+		model: runsOn.model ?? null,
+		effort: runsOn.effort ?? null,
+		...droppedData(dropped),
 	};
 	if (was === undefined) return { message: goesOn, data };
 	const { pick, agent } = was.target;
@@ -179,9 +183,15 @@ function runningAlready(
 		task === undefined
 			? ""
 			: `${pickedWords(task.pick, "は開いている")}${taskMark(task.task.number)} の`;
-	const unused = givenFlags(command, ["prompt", "name", "profile", "model"]);
+	const unused = givenFlags(command, [
+		"prompt",
+		"name",
+		"profile",
+		"model",
+		"effort",
+	]);
 	return {
-		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (会話はそのままで、${SAME_CLI_ONLY}: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
+		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (会話はそのままで、${SAME_CLI_ONLY}: devhub --tell profile list)。モデルや effort を替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> --effort <effort> で再開する。`,
 		data: {
 			agentId: agent.id,
 			...(task === undefined ? { session } : { task: task.task.id }),

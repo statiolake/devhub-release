@@ -50,7 +50,7 @@ export interface TellConversation {
 	usage(): Usage | undefined;
 	submit(text: string): Promise<SubmitOutcome>;
 	interrupt(): Promise<void>;
-	answer(request: RequestId, answer: RequestAnswer): Promise<void>;
+	answer(requestId: RequestId, answer: RequestAnswer): Promise<void>;
 	/** `by`: who asks. */
 	aside(question: string, by: string): Promise<AsideOutcome>;
 	goals(): GoalControls | undefined;
@@ -103,10 +103,10 @@ export async function tellConversation(
 			await conversation.loop(request, by);
 			await reread();
 		},
-		answer: async (request, answer) => {
+		answer: async (requestId, answer) => {
 			await conversation.command({
 				kind: "answer",
-				request: request,
+				requestId,
 				answer,
 			});
 			await reread();

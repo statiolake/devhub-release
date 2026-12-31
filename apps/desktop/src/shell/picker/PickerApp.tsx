@@ -5,7 +5,7 @@
  * done, by `closeModal` or by the sheet's own answer.
  */
 
-import type { ModalResponse } from "../../ipc/picker";
+import { CANCELLED, type PickAnswer, rowPicked } from "../../ipc/quickPick";
 import { PickerProvider } from "./PickerContext";
 import { shellBridge } from "../window/bridge";
 import type { ModalRequest, OpenModal } from "../../ipc/modals";
@@ -77,8 +77,8 @@ function reopener(request: ModalRequest): (() => void) | undefined {
 /** How each open picker stands: what the resume key reopens it with. */
 const standing = new Map<string, PickerStood>();
 
-/** Take one modal off screen, with the answer if it asked for one. */
-function closeModal(modal: OpenModal, response?: ModalResponse): void {
+/** Take one modal off screen; one that asked for nothing is cancelled. */
+function closeModal(modal: OpenModal, answer: PickAnswer): void {
   const { id, request } = modal;
   const reopen = reopener(request);
   const stood = standing.get(id);
@@ -88,7 +88,7 @@ function closeModal(modal: OpenModal, response?: ModalResponse): void {
       if (stood !== undefined) awaitResumed(request.kind, stood);
       reopen();
     });
-  void shellBridge().closeModal(id, response);
+  void shellBridge().closeModal(id, answer);
 }
 
 function Modal({ modal }: { readonly modal: OpenModal }) {
@@ -110,15 +110,15 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
   // it set going, and by then another may have been closed since.
   const closed = useRef(false);
   const close = useCallback(
-    (response?: ModalResponse) => {
+    (answer: PickAnswer) => {
       if (closed.current) return;
       closed.current = true;
-      closeModal({ id, request }, response);
+      closeModal({ id, request }, answer);
     },
     [id, request],
   );
   const leave = useCallback(() => {
-    close();
+    close(CANCELLED);
   }, [close]);
   return (
     <PickerResume.Provider value={resume}>
@@ -135,11 +135,14 @@ function Opened({
   leave,
 }: {
   readonly modal: OpenModal;
-  readonly close: (response?: ModalResponse) => void;
+  readonly close: (answer: PickAnswer) => void;
   /** Close it with no answer. */
   readonly leave: () => void;
 }) {
   const { request } = modal;
+  const chose = (index?: number) => {
+    close(index === undefined ? CANCELLED : rowPicked(index));
+  };
   switch (request.kind) {
     case "workspace-picker":
       return <WorkspacePicker onDismiss={leave} />;
@@ -177,7 +180,7 @@ function Opened({
         />
       );
     case "chord-help":
-      return <ChordHelp rows={request.rows} onDismiss={close} />;
+      return <ChordHelp rows={request.rows} onDismiss={chose} />;
     case "quick-pick":
       return <QuickPick request={request} onDismiss={close} />;
     case "voice-consent":
@@ -185,10 +188,10 @@ function Opened({
         <VoiceConsentPicker
           consent={request.consent}
           onDownload={() => {
-            close(0);
+            close(rowPicked(0));
           }}
           onCancel={() => {
-            close(-1);
+            close(CANCELLED);
           }}
         />
       );
@@ -197,11 +200,11 @@ function Opened({
         <ThemePicker
           rows={request.rows}
           current={request.current}
-          onDismiss={close}
+          onDismiss={chose}
         />
       );
     case "recently-closed":
-      return <RecentlyClosed rows={request.rows} onDismiss={close} />;
+      return <RecentlyClosed rows={request.rows} onDismiss={chose} />;
     case "notification-history":
       return (
         <NotificationHistory
@@ -210,7 +213,7 @@ function Opened({
             ? {}
             : { confirmed: request.confirmed })}
           {...(request.atBell === true ? bellAnchor() : {})}
-          onDismiss={close}
+          onDismiss={chose}
         />
       );
     case "trust-review":

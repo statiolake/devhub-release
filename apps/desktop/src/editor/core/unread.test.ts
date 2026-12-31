@@ -13,7 +13,7 @@ const bound = (keys: string, command: string, ...args: string[]) =>
     place: "normal",
     command,
     args,
-    source: ["keybindings", 0],
+    source: { kind: "person", row: 0 },
   }) satisfies EditorBinding;
 
 function reader(...person: EditorBinding[]): UnreadReader {

@@ -8,7 +8,7 @@
  * of any of it is one call, `changed`.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { ExtensionEntries } from "../../model/extensions/manifest.js";
 import type { ExtensionTaskEntries } from "../../model/taskCommands.js";
 import type { ExtensionStatus } from "../../model/extensions/status.js";

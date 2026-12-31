@@ -44,7 +44,7 @@ export const DRAW_EVENT = "conversation-draw-entry";
 
 export interface DrawRequest {
   /** The entry, and every call it is under. */
-  readonly entries: readonly EntryId[];
+  readonly entryIds: readonly EntryId[];
   /** The container's answer, when one of them is to be drawn in it and is not yet. */
   drawn: Promise<void> | undefined;
 }
@@ -65,13 +65,13 @@ export function isFilling(content: Element): boolean {
  */
 export function drawEntry(
   root: Element,
-  entries: readonly EntryId[],
+  entryIds: readonly EntryId[],
 ): Promise<unknown> | undefined {
   const conversation = root.closest(CONVERSATION);
   const drawing = [...root.querySelectorAll(`.${CHUNKS_CLASS}`)]
     .filter((chunks) => isOf(conversation, chunks))
     .flatMap((chunks) => {
-      const detail: DrawRequest = { entries, drawn: undefined };
+      const detail: DrawRequest = { entryIds, drawn: undefined };
       chunks.dispatchEvent(new CustomEvent(DRAW_EVENT, { detail }));
       return detail.drawn ?? [];
     });

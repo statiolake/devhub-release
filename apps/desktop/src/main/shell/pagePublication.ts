@@ -244,12 +244,12 @@ export class PagePublication {
 					.map((one) => ({
 						workspaceId: one.workspaceId,
 						label: labels.get(one.workspaceId) ?? one.workspaceId,
-						operated: one.tabs,
+						operated: one.tabIds,
 					})),
 				shown: (pageId) => shell.pageInView(pageId),
-				open: (workspaceId, tab) => {
+				open: (workspaceId, tabId) => {
 					this.#ports
-						.showBrowserTab(workspaceId, tab)
+						.showBrowserTab(workspaceId, tabId)
 						.catch(this.#ports.notices.sayFailure(SHOWING_A_BROWSER_TAB));
 				},
 				takeOver: (workspaceId) => {

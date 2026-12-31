@@ -69,7 +69,7 @@ describe("the subagent fixture", () => {
 			},
 		});
 		expect(entry(adapter, "tool:toolu_grep")).toMatchObject({
-			parent: "tool:toolu_task",
+			parentId: "tool:toolu_task",
 			title: { verb: "Grep", target: "applyEvent" },
 			status: "succeeded",
 			output: [{ kind: "text", text: "src/model/conversation.ts" }],
@@ -437,8 +437,7 @@ describe("what works in the background", () => {
 				id: "b1",
 				kind: "shell",
 				title: "Start the dev server",
-				call: undefined,
-				stoppable: true,
+				callId: undefined,
 			},
 		]);
 		adapter.received(
@@ -454,9 +453,8 @@ describe("what works in the background", () => {
 				id: "b1",
 				kind: "shell",
 				title: "Start the dev server",
-				call: entryId("tool:toolu_bg"),
+				callId: entryId("tool:toolu_bg"),
 				startedAt: Date.parse("2026-09-20T10:00:00.500Z"),
-				stoppable: true,
 			},
 		]);
 	});
@@ -553,10 +551,8 @@ describe("what works in the background", () => {
 					id: "b1",
 					title: "Start the dev server",
 					ended: true,
-					stoppable: {
-						reason:
-							"もう終わっています。結果はこのあとエージェントに渡されます。",
-					},
+					unstoppable:
+						"もう終わっています。結果はこのあとエージェントに渡されます。",
 				},
 			]);
 			// Said half a second and more before the turn's first word.
@@ -699,8 +695,8 @@ describe("what works in the background", () => {
 				id: "teammate:researcher",
 				kind: "teammate",
 				title: "research",
-				call: entryId("tool:toolu_tm"),
-				stoppable: { reason: "チームメイトはここからは止められません。" },
+				callId: entryId("tool:toolu_tm"),
+				unstoppable: "チームメイトはここからは止められません。",
 			},
 		]);
 		expect(conversationStatus(adapter.transcript)).toBe("background");
@@ -862,7 +858,7 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.foregroundTasks).toEqual([]);
 		const waiting = waitingOnBuild();
 		expect(waiting.transcript.foregroundTasks).toEqual([
-			{ id: "b7", call: entryId("tool:toolu_fg") },
+			{ id: "b7", callId: entryId("tool:toolu_fg") },
 		]);
 	});
 
@@ -891,7 +887,7 @@ describe("moving what the turn waits on to the background", () => {
 		const adapter = waitingOnBuild();
 		const [line] = perform(adapter, {
 			kind: "background",
-			call: entryId("tool:toolu_fg"),
+			callId: entryId("tool:toolu_fg"),
 		});
 		const request = written(line);
 		expect(request.request).toEqual({
@@ -942,7 +938,7 @@ describe("moving what the turn waits on to the background", () => {
 			"running",
 		);
 		expect(adapter.transcript.backgroundTasks).toMatchObject([
-			{ id: "b7", kind: "shell", call: entryId("tool:toolu_fg") },
+			{ id: "b7", kind: "shell", callId: entryId("tool:toolu_fg") },
 		]);
 		expect(adapter.transcript.state).toEqual({
 			kind: "ready",
@@ -952,7 +948,7 @@ describe("moving what the turn waits on to the background", () => {
 
 	it("moves everything the turn waits on with no call named (Ctrl+B)", () => {
 		const adapter = waitingOnBuild();
-		const [line] = perform(adapter, { kind: "background", call: undefined });
+		const [line] = perform(adapter, { kind: "background", callId: undefined });
 		expect(written(line).request).toEqual({ subtype: "background_tasks" });
 	});
 
@@ -981,7 +977,7 @@ describe("moving what the turn waits on to the background", () => {
 		const adapter = waitingOnBuild();
 		const [line] = perform(adapter, {
 			kind: "background",
-			call: entryId("tool:toolu_fg"),
+			callId: entryId("tool:toolu_fg"),
 		});
 		adapter.received(
 			controlAnswer(written(line).request_id, { backgrounded: false }),
@@ -995,7 +991,7 @@ describe("moving what the turn waits on to the background", () => {
 
 	it("says so when the CLI refuses", () => {
 		const adapter = waitingOnBuild();
-		const [line] = perform(adapter, { kind: "background", call: undefined });
+		const [line] = perform(adapter, { kind: "background", callId: undefined });
 		adapter.received(
 			json({
 				type: "control_response",
@@ -1111,7 +1107,7 @@ describe("a subagent woken again by SendMessage", () => {
 				[
 					`agent ${agent.spawns!.state}`,
 					`send ${send?.status ?? "-"}/${send?.background?.state ?? "-"}`,
-					`bar ${adapter.transcript.backgroundTasks.map((each) => each.call ?? "-").join(",")}`,
+					`bar ${adapter.transcript.backgroundTasks.map((each) => each.callId ?? "-").join(",")}`,
 				].join(" "),
 			);
 		};
@@ -1283,7 +1279,7 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 		const adapter = played();
 		const earlier = entry(adapter, "tool:toolu_earlier") as ToolEntry;
 		expect(earlier).toMatchObject({
-			parent: null,
+			parentId: null,
 			tool: "Agent",
 			title: {
 				verb: "Agent",
@@ -1354,7 +1350,7 @@ describe("a Workflow run with many background subagents", () => {
 			spawns: { state: "unknown" },
 		});
 		expect(entry(adapter, "assistant:msg_sa:0")).toMatchObject({
-			parent: "tool:toolu_sub_a",
+			parentId: "tool:toolu_sub_a",
 			blocks: [{ kind: "text", markdown: "Reviewing pkg-a" }],
 		});
 		expect(entry(adapter, "tool:toolu_sub_c")).toMatchObject({

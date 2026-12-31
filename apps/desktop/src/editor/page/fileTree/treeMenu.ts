@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../../model/page";
+import type { ExtensionKey } from "../../../model/extensionKey";
 import { setApart } from "../../../ipc/contextMenu";
 import type { ContextMenuItem } from "../../../ipc/contextMenu";
 import { fileTreeEntryHolds } from "../../../model/extensions/manifest";

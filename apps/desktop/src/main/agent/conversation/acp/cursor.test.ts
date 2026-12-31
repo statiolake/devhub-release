@@ -109,7 +109,7 @@ describe("Cursor over ACP", () => {
 				target,
 				target.encode({
 					kind: "answer",
-					request: opened.request.id,
+					requestId: opened.request.id,
 					answer: { kind: "choice", choiceId: "allow-once", text: undefined },
 				}),
 			),
@@ -180,7 +180,7 @@ describe("Cursor over ACP", () => {
 				target,
 				target.encode({
 					kind: "answer",
-					request: opened.request.id,
+					requestId: opened.request.id,
 					answer: { kind: "answers", values: { q1: "Plan" } },
 				}),
 			),
@@ -223,7 +223,7 @@ describe("Cursor over ACP", () => {
 				target,
 				target.encode({
 					kind: "answer",
-					request: opened.request.id,
+					requestId: opened.request.id,
 					answer: { kind: "choice", choiceId: "reject", text: "too big" },
 				}),
 			),

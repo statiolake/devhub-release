@@ -153,7 +153,7 @@ describe("a streaming assistant message", () => {
     expect(entry(grown, "a1")).toEqual({
       kind: "assistant",
       id: "a1",
-      parent: null,
+      parentId: null,
       blocks: [
         { kind: "thinking", text: "Let me think." },
         { kind: "text", markdown: "The answer is **42**." },
@@ -378,7 +378,7 @@ describe("subagents", () => {
       delta("g2", 0, "more"),
     ]);
     expect(entry(streaming, "g2")).toMatchObject({
-      parent: "task2",
+      parentId: "task2",
       blocks: [{ kind: "text", markdown: "more" }],
     });
   });
@@ -437,7 +437,7 @@ describe("requests", () => {
   it("are gone once closed", () => {
     const answered = applyEvent(asked, {
       kind: "request-closed",
-      request: requestId("p1"),
+      requestId: requestId("p1"),
     });
     expect(answered.requests).toEqual([]);
   });
@@ -446,7 +446,7 @@ describe("requests", () => {
     const two = applyEvents(asked, [
       tool("t2"),
       { kind: "request-opened", request: permission("p2", "t2") },
-      { kind: "request-closed", request: requestId("p1") },
+      { kind: "request-closed", requestId: requestId("p1") },
     ]);
     expect(two.requests.map((each) => each.id)).toEqual(["p2"]);
   });
@@ -504,7 +504,7 @@ describe("requests", () => {
 
   it("can open again under the same id once closed", () => {
     const again = applyEvents(asked, [
-      { kind: "request-closed", request: requestId("p1") },
+      { kind: "request-closed", requestId: requestId("p1") },
       { kind: "request-opened", request: permission("p1", "t1") },
     ]);
     expect(again.requests.map((each) => each.id)).toEqual(["p1"]);
@@ -513,16 +513,16 @@ describe("requests", () => {
   it("cannot be closed if they are not open", () => {
     refused(
       asked,
-      { kind: "request-closed", request: requestId("p9") },
+      { kind: "request-closed", requestId: requestId("p9") },
       /request p9 is not open/,
     );
     const closed = applyEvent(asked, {
       kind: "request-closed",
-      request: requestId("p1"),
+      requestId: requestId("p1"),
     });
     refused(
       closed,
-      { kind: "request-closed", request: requestId("p1") },
+      { kind: "request-closed", requestId: requestId("p1") },
       /request p1 is not open/,
     );
   });
@@ -639,7 +639,7 @@ describe("tasks working in the background", () => {
     );
     refused(
       transcript,
-      { kind: "session-switched", session: sessionId("s2") },
+      { kind: "session-switched", sessionId: sessionId("s2") },
       /background task b1 is running/,
     );
     const ended = applyEvent(transcript, running());
@@ -654,12 +654,12 @@ describe("work the turn waits on that can go to the background", () => {
     ...calls: [id: string, call: string][]
   ): ConversationEvent => ({
     kind: "foreground-tasks",
-    tasks: calls.map(([id, call]) => ({ id, call: entryId(call) })),
+    tasks: calls.map(([id, call]) => ({ id, callId: entryId(call) })),
   });
 
   it("is replaced whole by each report", () => {
     const one = fold(READY, RUNNING, tool("t1"), waiting(["b1", "t1"]));
-    expect(one.foregroundTasks).toEqual([{ id: "b1", call: entryId("t1") }]);
+    expect(one.foregroundTasks).toEqual([{ id: "b1", callId: entryId("t1") }]);
     expect(applyEvent(one, waiting()).foregroundTasks).toEqual([]);
   });
 
@@ -789,7 +789,7 @@ describe("what the CLI says that DevHub does not know", () => {
       kind: "entry",
       entry: aNoticeEntry({
         id: entryId("n1"),
-        parent: entryId("task1"),
+        parentId: entryId("task1"),
         level: "warning",
         text: "unknown",
       }),
@@ -970,7 +970,7 @@ describe("a replayed journal", () => {
       assistant("a1", [{ kind: "text", markdown: "Running it." }], false),
       tool("t1"),
       { kind: "request-opened", request: permission("p1", "t1") },
-      { kind: "request-closed", request: requestId("p1") },
+      { kind: "request-closed", requestId: requestId("p1") },
       tool("t1", {
         status: "succeeded",
         output: [{ kind: "text", text: "/w" }],
@@ -996,7 +996,7 @@ describe("entries the CLI took back", () => {
       tool("t1", { spawns: undefined }),
       assistant("a2", [{ kind: "text", markdown: "inside" }], false, "t1"),
       { kind: "request-opened", request: permission("r1", "t1") },
-      { kind: "retracted", entries: [entryId("a1"), entryId("t1")] },
+      { kind: "retracted", entryIds: [entryId("a1"), entryId("t1")] },
       assistant("a3", [{ kind: "text", markdown: "answer" }], false),
     );
     expect(transcript.entries.map((each) => each.id)).toEqual(["u1", "a3"]);

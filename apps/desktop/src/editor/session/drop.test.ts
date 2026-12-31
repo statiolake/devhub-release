@@ -34,7 +34,7 @@ function twoWindows(): { session: Session; left: PageId; right: PageId } {
 /** As `carryOutDrop` (`page/drops.ts`) does. */
 function openDropped(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   paths: readonly string[],
 ): SessionStep {
   const [first, ...rest] = paths;
@@ -43,8 +43,8 @@ function openDropped(
       ? ok(session)
       : openChosen(session, {
           file: machineFile(first),
-          window,
-          beside: window,
+          windowId,
+          beside: windowId,
         }),
     rest,
   );
@@ -55,8 +55,10 @@ describe("a drop", () => {
     const { session, left, right } = twoWindows();
     const step = openDropped(session, left, ["/work/c.ts"]);
     const s = must(step);
-    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe("/work/c.ts");
-    expect(bufferOf(s, windowOf(s, right).buffer).file?.path).toBe(
+    expect(bufferOf(s, windowOf(s, left).bufferId).file?.path).toBe(
+      "/work/c.ts",
+    );
+    expect(bufferOf(s, windowOf(s, right).bufferId).file?.path).toBe(
       "/work/b.ts",
     );
     expect(splits(step)).toBe(false);
@@ -65,7 +67,7 @@ describe("a drop", () => {
 
   it("leaves a changed buffer as it is, asking nothing (hidden, as `:e` with 'hidden')", () => {
     const { session, left } = twoWindows();
-    const a = windowOf(session, left).buffer;
+    const a = windowOf(session, left).bufferId;
     const step = openDropped(setModified(session, a, true), left, [
       "/elsewhere/notes.md",
     ]);
@@ -74,7 +76,7 @@ describe("a drop", () => {
       text: { modified: true },
       loaded: true,
     });
-    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe(
+    expect(bufferOf(s, windowOf(s, left).bufferId).file?.path).toBe(
       "/elsewhere/notes.md",
     );
   });
@@ -100,7 +102,7 @@ describe("a drop", () => {
     const { session, left, right } = twoWindows();
     const step = openDropped(session, left, ["/work/b.ts"]);
     const s = must(step);
-    expect(windowOf(s, left).buffer).toBe(windowOf(s, right).buffer);
+    expect(windowOf(s, left).bufferId).toBe(windowOf(s, right).bufferId);
     expect(splits(step)).toBe(false);
   });
 

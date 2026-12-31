@@ -124,7 +124,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	it("converts once: every shape under its number on one board, DevHub's beside the task's shown one about no task, the old file copied aside; strict thereafter", () => {
 		const dir = folder({ [TASKS_FILE]: v6() });
 		const { store, migrated } = TaskStore.load(dir);
-		expect(migrated?.join(" ")).toContain("converted to version 12");
+		expect(migrated?.join(" ")).toContain("converted to version 13");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v6.migrated`))).toBe(true);
 		const by = new Map(store.escalations().map((one) => [one.number, one]));
 		// Version 8: the closed one about no task (!3) goes, said. Version 9:

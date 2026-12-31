@@ -51,7 +51,7 @@ export interface OrchestratorForksPorts {
 		ProfileUsability,
 		"refreshProfileUsability" | "pickPurpose"
 	>;
-	readonly modelOf: SessionMetaKeeper["modelOf"];
+	readonly runsOver: SessionMetaKeeper["runsOver"];
 	readonly hold: OwnSessions["hold"];
 	/** Its end is `OrchestratorForks.forget`. */
 	readonly close: OwnSessions["close"];
@@ -93,11 +93,11 @@ export class OrchestratorForks {
 			this.#ports.agents().conversations,
 			agent.id,
 		);
-		const session = transcript.session.sessionId;
+		const sessionId = transcript.session.sessionId;
 		// A launch: the CLI names its session once it is sent something.
-		if (session === undefined)
+		if (sessionId === undefined)
 			throw new NoRouterSession("リーダーにはまだセッションがありません");
-		return session;
+		return sessionId;
 	}
 
 	forService(): NonNullable<
@@ -185,17 +185,17 @@ export class OrchestratorForks {
 			picked === undefined ? orchestrator.profile.id : picked.id;
 		if (profileId === undefined)
 			throw new Refusal("リーダーはプロファイルから始めていません");
-		const session = gate ? undefined : await this.#session(orchestrator.id);
+		const sessionId = gate ? undefined : await this.#session(orchestrator.id);
 		if (
-			session !== undefined &&
+			sessionId !== undefined &&
 			!(await claudeSessionPresent(
 				{ runtime: localRuntime(), profile: orchestrator.profile },
 				workspace.root,
-				session,
+				sessionId,
 			))
 		)
 			throw new NoRouterSession(
-				`リーダーのセッション ${session} のファイルが Claude にありません`,
+				`リーダーのセッション ${sessionId} のファイルが Claude にありません`,
 			);
 		// A purpose's profile says its model and effort in its own arguments. Else
 		// `[orchestrator] model` / `effort`, else the model the router runs on.
@@ -203,17 +203,17 @@ export class OrchestratorForks {
 			picked !== undefined
 				? undefined
 				: (this.#ports.config().orchestrator.model ??
-					this.#ports.modelOf(orchestrator));
+					this.#ports.runsOver(orchestrator).model);
 		const args =
-			session === undefined
+			sessionId === undefined
 				? []
 				: deliveryArgs(
-						session,
+						sessionId,
 						picked !== undefined
 							? undefined
 							: this.#ports.config().orchestrator.effort,
 					);
-		if (session !== undefined && !forksClaudeSession(args))
+		if (sessionId !== undefined && !forksClaudeSession(args))
 			throw new Refusal(
 				"fork の引数がリーダー自身のセッションを再開してしまいます",
 			);
@@ -242,7 +242,7 @@ export class OrchestratorForks {
 						(forkId) => {
 							this.#ids.add(forkId);
 							if (fresh !== undefined) this.#fresh.set(forkId, fresh);
-							if (session !== undefined) this.#sources.set(forkId, session);
+							if (sessionId !== undefined) this.#sources.set(forkId, sessionId);
 						},
 					),
 				ownSessions: this.#ports,

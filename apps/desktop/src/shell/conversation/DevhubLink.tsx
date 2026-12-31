@@ -171,12 +171,12 @@ function Chip({
 
 /** A session link: the agent that runs it, once main has said which. */
 function SessionChip({
-  session,
+  sessionId: session,
   links,
   children,
   href,
 }: {
-  readonly session: SessionId;
+  readonly sessionId: SessionId;
   readonly links: DevhubLinkActs;
   readonly children?: ReactNode;
   readonly href: string;
@@ -296,7 +296,7 @@ export function DevhubLink({
     return <Missing href={href}>{children}</Missing>;
   if (parsed.value.kind === "session")
     return (
-      <SessionChip session={parsed.value.session} links={links} href={href}>
+      <SessionChip sessionId={parsed.value.session} links={links} href={href}>
         {children}
       </SessionChip>
     );

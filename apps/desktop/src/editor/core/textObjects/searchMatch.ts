@@ -40,11 +40,12 @@ export function matchAt(
   count: number,
   backwards: boolean,
 ): Range | undefined {
-  const last = patternOf(ctx);
-  if ("error" in last) {
-    ctx.error(last.error);
+  const wanted = patternOf(ctx);
+  if (wanted.kind === "refused") {
+    ctx.error(wanted.refusal);
     return undefined;
   }
+  const last = wanted.value;
   const search = casedFor(ctx, last);
   const wrap = ctx.option(wrapscan);
   const notFound = () => {

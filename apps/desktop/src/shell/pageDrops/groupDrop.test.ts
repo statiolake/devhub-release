@@ -65,6 +65,7 @@ describe("an Agent dragged onto another", () => {
     await nextMoment();
     expect(again).toHaveBeenCalledOnce();
     expect(drop.over(drag)).toEqual({
+      kind: "lands",
       effect: "move",
       mark: element,
       says: "グループにする: reviewer と writer",
@@ -84,6 +85,7 @@ describe("an Agent dragged onto another", () => {
     drop.over(drag);
     await nextMoment();
     expect(drop.over(drag)).toEqual({
+      kind: "refused",
       refused: "グループにできません",
       reason: "tui: 読めません。",
     });

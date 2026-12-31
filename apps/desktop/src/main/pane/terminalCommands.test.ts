@@ -1,3 +1,4 @@
+import { rowPicked } from "../../ipc/quickPick.js";
 import { aPaneId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { agent, LEFT, pane, person, setup } from "./paneService.testKit.js";
@@ -77,7 +78,7 @@ describe("term wait and term run", () => {
 	});
 
 	it("run answers the exit status once the pane's program ends, and closes it", async () => {
-		const { service, panes } = setup(() => Promise.resolve(0));
+		const { service, panes } = setup(() => Promise.resolve(rowPicked(0)));
 		const original = panes.list.bind(panes);
 		let reads = 0;
 		panes.list = () => {

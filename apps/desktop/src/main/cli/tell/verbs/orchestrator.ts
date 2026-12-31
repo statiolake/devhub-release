@@ -253,8 +253,8 @@ function orchestratorStatus(ports: Ports, clock: TellClock): TellAnswer {
 	const board = ports.orchestrator.board.wire();
 	const github = ports.orchestratorRow.github();
 	const mode = ports.orchestrator.modes;
-	const leader = ports.orchestrator.orchestratorAgentId;
-	const agent = openAgent(ports, leader);
+	const leaderId = ports.orchestrator.orchestratorAgentId;
+	const agent = openAgent(ports, leaderId);
 	const status = agent && ports.drawn(agent).status;
 	const counts = Object.fromEntries(
 		byState(board.tasks).map(({ state, tasks }) => [state, tasks.length]),
@@ -266,7 +266,7 @@ function orchestratorStatus(ports: Ports, clock: TellClock): TellAnswer {
 				: `orchestrator: ${nameAndId(agent.name, agent.id)}, ${status}${turnReadable(agent) ? "" : ", terminal"}`,
 			`tasks: ${countsWords(board)}`,
 			modeLine(mode),
-			githubPollingLine(github, leader, clock.now()),
+			githubPollingLine(github, leaderId, clock.now()),
 		].join("\n"),
 		data: {
 			agentId: agent?.id ?? null,

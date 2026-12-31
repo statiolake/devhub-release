@@ -1,3 +1,4 @@
+import { ok, refused } from "../../model/result";
 import { coded } from "../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
@@ -6,32 +7,40 @@ import { vim } from "./vim.testKit";
 
 describe("actionLine", () => {
   it("reads a name, the visual line start and a count's range", () => {
-    expect(actionLine("action:foldOpen")).toEqual({
-      kind: "action",
-      id: "foldOpen",
-    });
-    expect(actionLine(" alias:deleteChar ")).toEqual({
-      kind: "alias",
-      id: "deleteChar",
-    });
-    expect(actionLine("'<,'>action:visualOtherEnd")).toEqual({
-      kind: "action",
-      id: "visualOtherEnd",
-    });
-    expect(actionLine(".,.+2alias:deleteChar")).toEqual({
-      kind: "alias",
-      id: "deleteChar",
-      count: 3,
-    });
+    expect(actionLine("action:foldOpen")).toEqual(
+      ok({
+        kind: "action",
+        id: "foldOpen",
+      }),
+    );
+    expect(actionLine(" alias:deleteChar ")).toEqual(
+      ok({
+        kind: "alias",
+        id: "deleteChar",
+      }),
+    );
+    expect(actionLine("'<,'>action:visualOtherEnd")).toEqual(
+      ok({
+        kind: "action",
+        id: "visualOtherEnd",
+      }),
+    );
+    expect(actionLine(".,.+2alias:deleteChar")).toEqual(
+      ok({
+        kind: "alias",
+        id: "deleteChar",
+        count: 3,
+      }),
+    );
   });
 
   it("refuses another range or an argument, and leaves other lines alone", () => {
-    expect(actionLine("%action:foldOpen")).toEqual({
-      error: coded("E481", "このコマンドには範囲を付けられません"),
-    });
-    expect(actionLine("action:foldOpen x")).toEqual({
-      error: coded("E488", "余分な文字があります: x"),
-    });
+    expect(actionLine("%action:foldOpen")).toEqual(
+      refused(coded("E481", "このコマンドには範囲を付けられません")),
+    );
+    expect(actionLine("action:foldOpen x")).toEqual(
+      refused(coded("E488", "余分な文字があります: x")),
+    );
     expect(actionLine("s/a/action:x/")).toBeUndefined();
     expect(actionLine("set editor.tab_width=4")).toBeUndefined();
   });

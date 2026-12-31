@@ -134,7 +134,7 @@ describe("CTRL-W ]", () => {
     expect(s.windows.size).toBe(2);
     const win = currentWindow(s);
     expect(currentBuffer(s).file?.path).toBe("/w/other.rs");
-    expect(win.cursorsByBuffer.get(win.buffer)?.cursors[0].head).toEqual({
+    expect(win.cursorsByBuffer.get(win.bufferId)?.cursors[0].head).toEqual({
       lineNumber: 4,
       column: 2,
     });

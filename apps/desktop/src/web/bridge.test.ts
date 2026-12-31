@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { CANCELLED } from "../ipc/quickPick";
 import { linesSelected } from "../model/editorFileAt";
 import { nextMoment } from "../model/waiting.testKit";
 import { agentProfileId, type AgentId } from "../model/ids";
@@ -276,7 +277,7 @@ describe("the phone's bridge", () => {
       "agent-rename",
       "issue-assignment",
     ]);
-    await bridge.closeModal(id);
+    await bridge.closeModal(id, CANCELLED);
     expect(open.map((one) => one.request.kind)).toEqual(["issue-assignment"]);
     expect(calls).toEqual([]);
     expect(desktop).toEqual([]);
@@ -747,11 +748,11 @@ describe("the person's pictures from the phone", () => {
     const [answer, instruction] = calls.slice(-2);
     expect(answer).toEqual({
       name: ORCHESTRATOR_CALLS.answerEscalation.channel,
-      args: [3, "B 案", "B 案", [{ name: "photo.jpg", bytes }]],
+      args: [anEscalationId(3), "B 案", "B 案", [{ name: "photo.jpg", bytes }]],
     });
     expect(instruction).toEqual({
       name: ORCHESTRATOR_CALLS.sendOrchestratorInstruction.channel,
-      args: [7, "見て", [{ name: "shot.png", bytes }]],
+      args: [aTaskId(7), "見て", [{ name: "shot.png", bytes }]],
     });
     // As the phone posts it.
     const back = wireParse(

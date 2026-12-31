@@ -99,12 +99,12 @@ export interface EditorMountOptions {
    * The key a window's page has: its status items (`Chrome`) and its page
    * notices (`declarePageNotices`) are registered under it.
    */
-  readonly statusKey: (window: PageId) => string;
+  readonly statusKey: (windowId: PageId) => string;
   readonly workspaceId: WorkspaceId;
   readonly pageCard?: DrawStatusPage;
   /** The slots of this Workspace's Editor windows (`watchSlots`). */
   readonly slots: (
-    listener: (window: PageId, element: HTMLElement | undefined) => void,
+    listener: (windowId: PageId, element: HTMLElement | undefined) => void,
   ) => () => void;
 }
 
@@ -195,8 +195,12 @@ export async function mountEditor(
       resolve: (key) => {
         bridge.resolveEditorNotice(key);
       },
-      declareNotices: (window, notices) => {
-        declarePageNotices(options.statusKey(window), "editor:files", notices);
+      declareNotices: (windowId, notices) => {
+        declarePageNotices(
+          options.statusKey(windowId),
+          "editor:files",
+          notices,
+        );
       },
       saveSession: (session) => {
         bridge.saveEditorSession(session);
@@ -351,8 +355,8 @@ export async function mountEditor(
   const markPages = () => {
     const { windows } = controller.session;
     const now = new Set<string>();
-    for (const [window, { buffer }] of windows) {
-      const page = options.statusKey(window);
+    for (const [windowId, { bufferId: buffer }] of windows) {
+      const page = options.statusKey(windowId);
       now.add(page);
       const git = controller.git.stateOf(buffer);
       markPage(page, {
@@ -397,7 +401,7 @@ export async function mountEditor(
   bridge.onEditorOpenInBrowser((where) => {
     const s = controller.session;
     const win = currentWindowIfAny(s);
-    const path = win && machinePath(bufferOf(s, win.buffer));
+    const path = win && machinePath(bufferOf(s, win.bufferId));
     if (path === undefined || !isHtmlFile(path)) {
       controller.runStep(failed(s, NOT_HTML));
       return;
@@ -435,22 +439,22 @@ export async function mountEditor(
     readTree();
   });
   const dropped = new Set<PageId>();
-  const offSlots = options.slots((window, element) => {
-    controller.setSlot(window, element);
-    const key = options.statusKey(window);
+  const offSlots = options.slots((windowId, element) => {
+    controller.setSlot(windowId, element);
+    const key = options.statusKey(windowId);
     if (element === undefined) {
-      dropped.delete(window);
+      dropped.delete(windowId);
       declarePageDrop(key, undefined);
     } else {
-      dropped.add(window);
+      dropped.add(windowId);
       declarePageDrop(
         key,
         editorWindowDrop(
           controller,
           tree,
-          window,
+          windowId,
           () =>
-            controller.windows.mounted.get(window)?.buffer ===
+            controller.windows.mounted.get(windowId)?.bufferId ===
             ownBuffer(controller.session, "files"),
           where.remote,
           options.workspaceId,
@@ -459,26 +463,25 @@ export async function mountEditor(
     }
     // The keyboard was placed on the window's place before its frame was there
     // (`window/keyboard.ts`).
-    const m = controller.windows.mounted.get(window);
+    const m = controller.windows.mounted.get(windowId);
     if (
       element !== undefined &&
       m !== undefined &&
-      controller.session.current === window
+      controller.session.current === windowId
     )
       controller.focus();
   });
   const answerAsk = async (ask: EditorPaneAskWire) => {
     try {
       if (ask.kind === "open") {
-        controller.openWindowFor(ask.window, {
-          ...(ask.buffer === undefined ? {} : { buffer: ask.buffer }),
+        controller.openWindowFor(ask.windowId, {
+          ...(ask.on === undefined ? {} : { on: ask.on }),
           ...(ask.fromId === undefined ? {} : { fromId: ask.fromId }),
-          ...(ask.file === undefined ? {} : { file: ask.file }),
         });
         controller.places.report();
         bridge.answerEditorPane(ask.id, { kind: "done" });
       } else if (ask.kind === "save") {
-        const left = await controller.saveFor(ask.windows);
+        const left = await controller.saveFor(ask.windowIds);
         controller.places.report();
         bridge.answerEditorPane(
           ask.id,
@@ -490,7 +493,7 @@ export async function mountEditor(
               },
         );
       } else {
-        controller.closeWindowsFor(ask.windows, ask.force);
+        controller.closeWindowsFor(ask.windowIds, ask.force);
         controller.places.report();
         bridge.answerEditorPane(ask.id, { kind: "done" });
       }
@@ -738,8 +741,8 @@ export async function mountEditor(
     offMarks();
     offFind();
     for (const page of markedPages) markPage(page, undefined);
-    for (const window of dropped)
-      declarePageDrop(options.statusKey(window), undefined);
+    for (const windowId of dropped)
+      declarePageDrop(options.statusKey(windowId), undefined);
     for (const m of controller.windows.mounted.values()) m.host.remove();
     controller.files.endFileNotices();
     chromeSlot.dispose();

@@ -44,7 +44,7 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 		place: { kind: "local" as const, path: "/w" },
 		profileId: anAgentProfileId("codex"),
 		cli: "Codex",
-		session: sessionId("0199-thread"),
+		sessionId: sessionId("0199-thread"),
 		cwd: "/w",
 		updatedAt: 5,
 	};
@@ -70,11 +70,11 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 				Promise.resolve({
 					sessions: [
 						{
-							profile: anAgentProfileId("codex"),
+							profileId: anAgentProfileId("codex"),
 							title: "Fix the reconciler",
 							detail: "Codex · main",
 							row,
-							open: open.includes(row.session),
+							open: open.includes(row.sessionId),
 						},
 					],
 					unread: [
@@ -91,7 +91,7 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 						},
 					],
 				}),
-			goTo: (session) => open.includes(session),
+			goTo: (sessionId) => open.includes(sessionId),
 			start,
 		}),
 	};
@@ -200,7 +200,10 @@ describe("an Agent as a page", () => {
 				session: row,
 				start: {
 					kind: "agent",
-					agent: { profile: anAgentProfileId("codex"), resume: "0199-thread" },
+					agent: {
+						profile: anAgentProfileId("codex"),
+						resume: "0199-thread",
+					},
 				},
 				goes: expect.any(Function) as unknown,
 			},

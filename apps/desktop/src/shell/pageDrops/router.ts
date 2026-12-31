@@ -57,7 +57,7 @@ function sayFailure(page: string, error: unknown): void {
 type Answer = DropLanding | DropRefused | undefined;
 
 export function isRefused(answer: Answer): answer is DropRefused {
-  return answer !== undefined && "refused" in answer;
+  return answer?.kind === "refused";
 }
 
 /** The page's element, or its half. */

@@ -370,7 +370,7 @@ export function causeReported(
  */
 export function causeOf(
   on: Wait,
-  leader: AgentId | undefined,
+  leaderId: AgentId | undefined,
 ): Cause | undefined {
   switch (on.kind) {
     case "no_leader":
@@ -383,7 +383,7 @@ export function causeOf(
       return on;
     case "retry": {
       const { act, card } = on.failed;
-      if (act === "words" || (act === "leader_turn" && leader === undefined))
+      if (act === "words" || (act === "leader_turn" && leaderId === undefined))
         return { kind: "no_leader" };
       if (act !== "read") return undefined;
       return card === undefined

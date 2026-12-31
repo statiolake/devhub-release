@@ -19,11 +19,13 @@ import {
 	switchedConversation,
 	failureKey,
 	statusFor,
+	droppedData,
+	runsOnSaid,
 } from "../words/agent.js";
 import { isPermission } from "../../../../model/conversationReadings.js";
 import { contextPercent, promptCacheLeft } from "../../../../model/usage.js";
 import { openAgent } from "../agents.js";
-import { claudeModel } from "../../../../model/agentModel.js";
+import { startedOn } from "../../../../model/agentModel.js";
 import { shortId, nameAndId } from "../../../../model/idNames.js";
 import type { Agent } from "../../../../model/agent.js";
 import type {
@@ -50,7 +52,7 @@ type Ports = Pick<
 	TellPorts,
 	| "conversation"
 	| "drawn"
-	| "profileModel"
+	| "profileRunsOn"
 	| "manageAgent"
 	| "orchestrator"
 	| "panes"
@@ -139,6 +141,7 @@ async function listAgents(
 			row.failure === null ? undefined : "failed",
 			`in ${row.workspace.name}`,
 			row.model === null ? undefined : `model ${row.model}`,
+			row.effort === null ? undefined : `effort ${row.effort}`,
 			row.managed ? "managed" : undefined,
 			metaWords(row.meta),
 			row.activity === null ? undefined : `— ${row.activity}`,
@@ -235,6 +238,8 @@ async function statusOf(
 	const window = usage?.contextWindow;
 	const bound = ports.orchestrator.members.taskOf(agent.id);
 	const task = bound && ports.orchestrator.board.taskRef(bound);
+	const runsOn = startedOn(profile);
+	const its = ports.profileRunsOn(profile.id);
 	return {
 		task: task ?? null,
 		id: agent.id,
@@ -244,9 +249,12 @@ async function statusOf(
 		presentation: agent.presentation,
 		meta: agent.meta,
 		managed: agent.managed,
-		model: claudeModel(profile) ?? null,
-		chosenModel: profile.chosenModel ?? null,
-		profileModel: ports.profileModel(profile.id) ?? null,
+		model: runsOn.model ?? null,
+		chosenModel: profile.chosen.model ?? null,
+		profileModel: its.model ?? null,
+		effort: runsOn.effort ?? null,
+		chosenEffort: profile.chosen.effort ?? null,
+		profileEffort: its.effort ?? null,
 		workspace: {
 			id: workspace.id,
 			name: workspace.name,
@@ -381,12 +389,12 @@ async function switchProfile(
 		message: [
 			`${agent.name} (${handle}) をプロファイル ${profile} で起動し直した`,
 			switchedConversation(switched.conversation),
-			switched.model === undefined
+			runsOnSaid(switched.runsOn) === ""
 				? ""
-				: `。モデルはプロファイルの ${switched.model}`,
-			switched.dropped === undefined
+				: `。プロファイルの${runsOnSaid(switched.runsOn)}で動く`,
+			runsOnSaid(switched.dropped) === ""
 				? ""
-				: ` (前に --model で選んだ ${switched.dropped} は引き継がない)`,
+				: ` (前に選んだ${runsOnSaid(switched.dropped)}は引き継がない)`,
 			switched.busy ? `。${status} だったので、そのターンはここで止まった` : "",
 			"。",
 		].join(""),
@@ -396,8 +404,8 @@ async function switchProfile(
 			profile,
 			busy: switched.busy,
 			conversation: switched.conversation,
-			...(switched.model === undefined ? {} : { model: switched.model }),
-			...(switched.dropped === undefined ? {} : { dropped: switched.dropped }),
+			...switched.runsOn,
+			...droppedData(switched.dropped),
 		},
 	};
 }

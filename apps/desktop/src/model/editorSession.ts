@@ -90,7 +90,7 @@ export function windowTold(
       file?.on === "toolchain"
         ? `[コンテナ] ${file.path}`
         : bufferTitle(buffer, root),
-    buffer: buffer.number,
+    bufferId: buffer.number,
     ...(buffer.modified ? { modified: true } : {}),
     ...(buffer.kind === "files" ? { files: true } : {}),
     ...(file === undefined ? {} : { file }),
@@ -104,13 +104,13 @@ export function windowTold(
  */
 export function closeLoses(
   windows: readonly EditorWindow[],
-  window: PageId,
+  windowId: PageId,
   closing: readonly PageId[],
 ): EditorWindow | undefined {
-  const one = windows.find((w) => w.id === window);
+  const one = windows.find((w) => w.id === windowId);
   if (one?.modified !== true) return undefined;
   const left = windows.some(
-    (w) => w.buffer === one.buffer && !closing.includes(w.id),
+    (w) => w.bufferId === one.bufferId && !closing.includes(w.id),
   );
   return left ? undefined : one;
 }
@@ -142,7 +142,7 @@ export interface EditorWindow {
   /** What a person calls it (`editor:3`): given once in a session. */
   readonly number: number;
   readonly label: string;
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   readonly modified?: true;
   /** Absent for a buffer of no file. */
   readonly file?: FileRef;

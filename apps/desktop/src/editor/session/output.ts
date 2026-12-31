@@ -47,12 +47,17 @@ export function showOutput(
       : undefined;
   const step =
     added === undefined ? outputNow(session, known!, now) : ok(added.session);
-  const buffer = added?.buffer ?? known!;
+  const buffer = added?.bufferId ?? known!;
   if (isShown(step.session, buffer)) return step;
   // Its lines, and the row over them that names the window: less than two of them high.
   const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 2;
   return andThen(step, (next) =>
-    splitWindow(next, { side: "down", buffer, size: lines, focus: false }),
+    splitWindow(next, {
+      side: "down",
+      on: { kind: "buffer", bufferId: buffer },
+      size: lines,
+      focus: false,
+    }),
   );
 }
 
@@ -70,12 +75,12 @@ export function refreshOutput(
 
 function outputNow(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   now: Partial<ListContent>,
 ): SessionStep {
-  const entry = session.buffers.get(buffer)!;
+  const entry = session.buffers.get(bufferId)!;
   return ok(
     withBuffer(session, { ...entry, list: { ...entry.list!, ...now } }),
-    entry.loaded ? [{ type: "listText", buffer }] : [],
+    entry.loaded ? [{ type: "listText", bufferId }] : [],
   );
 }

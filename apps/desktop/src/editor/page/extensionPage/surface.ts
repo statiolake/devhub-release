@@ -3,7 +3,7 @@
  * broker (`extensionHost/broker/pages.ts`). Pure: no DOM, no bridge.
  */
 
-import type { ExtensionKey } from "../../../model/page";
+import type { ExtensionKey } from "../../../model/extensionKey";
 import type { WindowState } from "../frames";
 import { fromBase64 } from "../../../model/base64";
 import { clipboardFailed } from "../pageClipboard";
@@ -30,7 +30,7 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { COPY_DETAIL_LABEL, type Wording } from "../../../model/notice";
 import type { PageNotice } from "../../../shell/pageNotices/registry";
-import type { QuickPickRequestWire } from "../../../ipc/quickPick";
+import type { PickAnswer, QuickPickRequestWire } from "../../../ipc/quickPick";
 import {
   type FrameTheme,
   FRAME_GONE,
@@ -548,9 +548,9 @@ export class ExtensionPage {
         })),
         own: true,
       });
-      // Cancelled is -1; a row not offered (`unavailable`) does nothing.
+      // A row not offered (`unavailable`) does nothing.
       const chosen =
-        typeof answer === "number" ? question.choices[answer] : undefined;
+        answer.kind === "row" ? question.choices[answer.index] : undefined;
       if (chosen?.effect !== undefined)
         this.#take({ state: this.#state, effects: [chosen.effect] });
     } finally {
@@ -581,7 +581,7 @@ export class PageSurface {
   /** What wanted the UI host before its port came. */
   #waiting: (() => void)[] = [];
   /** DevHub's quick pick. Set by the surface's owner, as what follows is. */
-  ask: (request: QuickPickRequestWire) => Promise<number | string> = () =>
+  ask: (request: QuickPickRequestWire) => Promise<PickAnswer> = () =>
     Promise.reject(new Error("this surface cannot ask the quick pick"));
   /** A notice of DevHub's. */
   say: (said: Wording) => void = () => {

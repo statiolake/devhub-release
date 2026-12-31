@@ -9,7 +9,7 @@
 
 import { isOneOf } from "./oneOf.js";
 import { randomHex } from "./randomHex.js";
-import type { SessionId } from "./ids.js";
+import type { SessionId, WebSessionId } from "./ids.js";
 import type { Brand } from "./brand.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { Usage } from "./usage.js";
@@ -216,7 +216,7 @@ export function userOrigin(
 /** Which entry of the transcript it is, and the call it is under: a subagent's, whose own context can be compacted too (Codex). */
 interface EntryPlace {
   readonly id: EntryId;
-  readonly parent: EntryId | null;
+  readonly parentId: EntryId | null;
 }
 
 export interface UserEntry extends EntryPlace {
@@ -332,7 +332,7 @@ export function answerLine(answer: QuestionAnswer): string {
 export interface CommandEntry {
   readonly kind: "command";
   readonly id: EntryId;
-  readonly parent: null;
+  readonly parentId: null;
   /** As typed: `/model sonnet`, `! ls`. Absent when only its output was recorded. */
   readonly line: string | undefined;
   /** What it printed, once it has; empty: it ended with nothing printed (`commandPrinted`). */
@@ -486,7 +486,7 @@ export interface ToolEntry extends EntryPlace {
 export function toolEntry(
   call: Pick<
     ToolEntry,
-    "id" | "parent" | "tool" | "title" | "input" | "status"
+    "id" | "parentId" | "tool" | "title" | "input" | "status"
   > &
     Partial<Omit<ToolEntry, "kind">>,
 ): ToolEntry {
@@ -679,7 +679,7 @@ export interface RunningTask {
   /** The CLI's words for it: the command's description, the subagent's errand. */
   readonly title: string;
   /** The call that started it, once the CLI has said which. */
-  readonly call: EntryId | undefined;
+  readonly callId: EntryId | undefined;
   /**
    * When it started, in ms since the epoch, by the CLI's own clock: the time
    * the CLI wrote on the call that started it. Undefined until that call is
@@ -693,10 +693,10 @@ export interface RunningTask {
    */
   readonly ended?: true;
   /**
-   * Whether DevHub can ask the CLI to stop it (the `stop-task` command), or,
-   * when it cannot, why not, in words for the person.
+   * Why DevHub cannot ask the CLI to stop it (the `stop-task` command), in
+   * words for the person. Absent: it can.
    */
-  readonly stoppable: true | { readonly reason: string };
+  readonly unstoppable?: string;
 }
 
 /**
@@ -708,7 +708,7 @@ export interface RunningTask {
 export interface ForegroundTask {
   readonly id: string;
   /** The call the turn is waiting on; it is running. */
-  readonly call: EntryId;
+  readonly callId: EntryId;
 }
 
 /** How grave what a notice of the conversation says is; a notice of DevHub's own has `NoticeLevel`. */
@@ -859,7 +859,7 @@ export interface SubagentInfo {
 export interface PendingRequest {
   readonly id: RequestId;
   /** The tool call the request is about, when it is about one. */
-  readonly entry: EntryId | undefined;
+  readonly entryId: EntryId | undefined;
   readonly subject: RequestSubject;
   /** What can be answered is the adapter's to decide; the page lays these out and presses one. */
   readonly choices: readonly RequestChoice[];
@@ -1576,7 +1576,15 @@ export type WaitingState =
  * Who has a held message open to change it: the window's document, or the
  * phone of a sign-in (`WebSession.id`), whose pages come and go with its line.
  */
-export type HeldEditor = "window" | `phone:${string}`;
+export type HeldEditor =
+  | { readonly kind: "window" }
+  | { readonly kind: "phone"; readonly sessionId: WebSessionId };
+
+export function sameHeldEditor(a: HeldEditor, b: HeldEditor): boolean {
+  return a.kind === "phone"
+    ? b.kind === "phone" && a.sessionId === b.sessionId
+    : a.kind === b.kind;
+}
 
 export type HeldState =
   | WaitingState
@@ -1707,12 +1715,12 @@ export type ConversationEvent =
   /** Appends to one text or thinking block of a streaming assistant entry. */
   | {
       readonly kind: "text-delta";
-      readonly entry: EntryId;
+      readonly entryId: EntryId;
       readonly block: number;
       readonly text: string;
     }
   | { readonly kind: "request-opened"; readonly request: PendingRequest }
-  | { readonly kind: "request-closed"; readonly request: RequestId }
+  | { readonly kind: "request-closed"; readonly requestId: RequestId }
   | { readonly kind: "session"; readonly session: SessionFacts }
   /**
    * `at`: the instant of the line that moved the state, in ms since the
@@ -1781,13 +1789,13 @@ export type ConversationEvent =
    * notice of DevHub's that turned out not to be so. They, and any entry under
    * them, are no longer part of the conversation.
    */
-  | { readonly kind: "retracted"; readonly entries: readonly EntryId[] }
+  | { readonly kind: "retracted"; readonly entryIds: readonly EntryId[] }
   /**
    * The Agent went on with another session of its CLI (`/resume`): every
    * entry, and the usage, belonged to the one it left. What the other session
    * holds follows as entries.
    */
-  | { readonly kind: "session-switched"; readonly session: SessionId }
+  | { readonly kind: "session-switched"; readonly sessionId: SessionId }
   /**
    * The CLI is gone, stopped to sleep, ended, or started again on the same
    * session (Restart session): the entries stay, and nothing it had going
@@ -1861,7 +1869,7 @@ export const UNREAD_TRANSCRIPT: Transcript = {
 };
 
 export function entryParent(entry: TranscriptEntry): EntryId | null {
-  return entry.kind === "turn-end" ? null : entry.parent;
+  return entry.kind === "turn-end" ? null : entry.parentId;
 }
 
 /** The ids `gone` and those of every entry under one of them (`entries`, in transcript order): an entry goes with its parent. */
@@ -1871,8 +1879,8 @@ export function withThoseUnder(
 ): ReadonlySet<EntryId> {
   const all = new Set(gone);
   for (const entry of entries) {
-    const parent = entryParent(entry);
-    if (parent !== null && all.has(parent)) all.add(entry.id);
+    const parentId = entryParent(entry);
+    if (parentId !== null && all.has(parentId)) all.add(entry.id);
   }
   return all;
 }

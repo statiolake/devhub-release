@@ -175,7 +175,7 @@ describe("a view's keys", () => {
         keys: ["<C-n>"],
         place: "normal",
         command: "motion:down",
-        source: ["keybindings", 0],
+        source: { kind: "person", row: 0 },
       }),
     ]);
     expect(said()?.[1]).toBe("<C-n>");

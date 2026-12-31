@@ -72,8 +72,8 @@ describe("an Agent asked for", () => {
 	it("on a session an open Agent is on is that Agent, gone to; none is started beside it", async () => {
 		const tried: string[] = [];
 		const { agents, model, workspace, dispatched } = world({
-			holder: (session) =>
-				session === "s-1" ? model.agents.at(-1) : undefined,
+			holder: (sessionId) =>
+				sessionId === "s-1" ? model.agents.at(-1) : undefined,
 			tryAgain: async (id) => {
 				tried.push(id);
 			},

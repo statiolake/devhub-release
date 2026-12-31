@@ -38,9 +38,9 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent new --workspace <w> --profile <p> --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
             [--task <t>]
-            [--model haiku|sonnet|opus|fable|<id>]
+            [--model <m>] [--effort <e>]
             [--branch <b> --worktree-name <folder>]
-  agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+  agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
   agent manage <a>
   agent rename <a> <name>
   agent rename <a> --clear
@@ -67,8 +67,8 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent stop <a>
   agent restart <a> [--profile <p>]
   agent resume <session> [--workspace <w>] [--profile <p>]
-               [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--name <n>] [--prompt <text>|-] [--model <m>] [--effort <e>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>] [--effort <e>]
                [--workspace <clone>]
 
 $ nonsense
@@ -279,9 +279,9 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent new --workspace <w> --profile <p> --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
             [--task <t>]
-            [--model haiku|sonnet|opus|fable|<id>]
+            [--model <m>] [--effort <e>]
             [--branch <b> --worktree-name <folder>]
-  agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+  agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
   agent manage <a>
   agent rename <a> <name>
   agent rename <a> --clear
@@ -308,8 +308,8 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent stop <a>
   agent restart <a> [--profile <p>]
   agent resume <session> [--workspace <w>] [--profile <p>]
-               [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--name <n>] [--prompt <text>|-] [--model <m>] [--effort <e>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>] [--effort <e>]
                [--workspace <clone>]
 
 $ agent x
@@ -319,9 +319,9 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent new --workspace <w> --profile <p> --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
             [--task <t>]
-            [--model haiku|sonnet|opus|fable|<id>]
+            [--model <m>] [--effort <e>]
             [--branch <b> --worktree-name <folder>]
-  agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+  agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
   agent manage <a>
   agent rename <a> <name>
   agent rename <a> --clear
@@ -348,8 +348,8 @@ refused: agent のあとには list、show、new、child、manage、rename、met
   agent stop <a>
   agent restart <a> [--profile <p>]
   agent resume <session> [--workspace <w>] [--profile <p>]
-               [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
+               [--name <n>] [--prompt <text>|-] [--model <m>] [--effort <e>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>] [--effort <e>]
                [--workspace <clone>]
 
 $ agent keep a1
@@ -414,10 +414,10 @@ $ agent new --task twelve --managed
 refused: "twelve" はタスクの id ではありません (12、#12、%12 のように)。
 
 $ agent new --model 'two words'
-refused: --model にはモデル名を渡してください: haiku、sonnet、opus、fable、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。"two words" は使えません.
+refused: --model にはモデル名を渡してください: Claude なら haiku、sonnet、opus、fable か claude-opus-5-6 のような完全なモデル id、Codex なら gpt-6.2-sol のような完全なモデル名 (1 語、128 文字まで)。"two words" は使えません。
 
 $ agent new --model ''
-refused: --model にはモデル名を渡してください: haiku、sonnet、opus、fable、または claude-opus-5-6 のような完全なモデル id (1 語、128 文字まで)。"" は使えません.
+refused: --model にはモデル名を渡してください: Claude なら haiku、sonnet、opus、fable か claude-opus-5-6 のような完全なモデル id、Codex なら gpt-6.2-sol のような完全なモデル名 (1 語、128 文字まで)。"" は使えません。
 
 $ agent new --tier high
 refused: --tier はなくなりました。プロファイルは、得手不得手とプランの残りで選んで --profile で指定してください (devhub --tell profile list)。
@@ -589,14 +589,20 @@ $ agent send a1 --meta a=b
 refused: --meta はこのコマンドには付けられません。--meta KEY=VALUE を付けるのは、始めるエージェントに印を付ける agent new、issue assign と、印で絞る agent list、session list です (動いているエージェントの印は agent meta で変えます)。task new などタスクのコマンドには要りません。リーダーの側から始めたエージェントの parent は DevHub が付けます。
 
 $ agent child --text "look at x"
-refused: "at" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+refused: "at" は余分です。文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ): devhub --tell agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
 
 $ agent child --text - --name helper --profile codex --model opus --resume s1 --background
 (stdin)
 {"command":{"background":true,"model":"opus","name":"helper","profile":"codex","resume":"s1","text":"piped","verb":"agent-child"},"json":false}
 
+$ agent child --text t --profile codex --model gpt-6.3-astra --effort low
+{"command":{"effort":"low","model":"gpt-6.3-astra","profile":"codex","text":"t","verb":"agent-child"},"json":false}
+
+$ agent new --effort High
+refused: --effort には low、medium、high のような小文字の 1 語を渡してください。"High" は使えません。
+
 $ agent child
-refused: --text に頼むことを付けてください: devhub --tell agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+refused: --text に頼むことを付けてください: devhub --tell agent child --text <t>|- [--name <n>] [--profile <p>] [--model <m>] [--effort <e>] [--resume <session>] [--background]
 
 $ agent interrupt a1
 {"command":{"agent":"a1","verb":"agent-interrupt"},"json":false}
@@ -951,7 +957,7 @@ refused: issue のあとには actions か assign を付けてください。形
                --profile <p> --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-               [--task <t>] [--offline] [--model <m>]
+               [--task <t>] [--offline] [--model <m>] [--effort <e>]
                ([] 以外は必須)
   issue assign <url> --branch <name>|--root --editor-only
                [--repo <github-url>] [--workspace <w>] [--offline]
@@ -963,7 +969,7 @@ refused: issue のあとには actions か assign を付けてください ("sho
                --profile <p> --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-               [--task <t>] [--offline] [--model <m>]
+               [--task <t>] [--offline] [--model <m>] [--effort <e>]
                ([] 以外は必須)
   issue assign <url> --branch <name>|--root --editor-only
                [--repo <github-url>] [--workspace <w>] [--offline]

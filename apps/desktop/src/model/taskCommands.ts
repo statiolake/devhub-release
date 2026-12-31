@@ -4,7 +4,7 @@
  * main alike, so the entry shown is the entry that runs, on the same task.
  */
 
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import type { Task } from "./tasks.js";
 import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
 import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
@@ -21,7 +21,7 @@ export interface TaskCommandOffer {
 
 export function taskCommandContext(
   task: Pick<Task, "number" | "issue"> & Partial<Pick<Task, "pulls">>,
-  workspace: WorkspaceId | undefined,
+  workspaceId: WorkspaceId | undefined,
 ): TaskCommandContext {
   const item = (one: GitHubItem) => ({
     repo: repositoryName(one),
@@ -31,7 +31,7 @@ export function taskCommandContext(
   return {
     task: {
       number: task.number,
-      ...(workspace === undefined ? {} : { workspace }),
+      ...(workspaceId === undefined ? {} : { workspace: workspaceId }),
       ...(task.issue === undefined ? {} : { issue: item(task.issue) }),
       prs: (task.pulls ?? []).map(item),
     },

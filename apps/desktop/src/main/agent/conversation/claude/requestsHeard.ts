@@ -25,13 +25,13 @@ export class RequestsHeard {
 	/** The request a complete block's line says; undefined: it says none. `at`: when it was read, for a line with no time of its own. */
 	answered(
 		line: Extract<ClaudeLine, { type: "assistant" }>,
-		session: SessionId | undefined,
+		sessionId: SessionId | undefined,
 		at: number | undefined,
 	): LiveRequest | undefined {
 		const when = line.timestamp ?? at;
 		const { used, model, messageId, parent } = line;
 		if (
-			session === undefined ||
+			sessionId === undefined ||
 			when === undefined ||
 			used === undefined ||
 			model === undefined ||
@@ -43,7 +43,7 @@ export class RequestsHeard {
 			key: messageId,
 			at: when,
 			model,
-			session,
+			sessionId,
 			...used,
 			...(parent === null ? {} : { subagent: parent }),
 		};

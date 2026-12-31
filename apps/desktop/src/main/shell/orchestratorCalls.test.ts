@@ -96,8 +96,8 @@ function world(ports: Partial<OrchestratorCallParts> = {}) {
 			},
 			finishedWork: {
 				taskWorktreeRoots: async () => [],
-				deleteTask: async (task: TaskId, worktree: boolean) =>
-					did("delete", task, worktree),
+				deleteTask: async (taskId: TaskId, worktree: boolean) =>
+					did("delete", taskId, worktree),
 			},
 			extensionCommands: { runTaskCommand: async () => undefined },
 			githubStatus: { standing: () => GITHUB },

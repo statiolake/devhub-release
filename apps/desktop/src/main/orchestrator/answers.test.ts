@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import type { EscalationNumber } from "../../model/orchestrationNumbers.js";
 import {
 	storedEscalation,
@@ -94,7 +95,12 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			}),
 		);
 		// Read by the screener: on the board.
-		run.store.release(one.id, "devhub", "マスターのもの", run.clock.now());
+		run.store.release(
+			one.id,
+			{ kind: "devhub" },
+			"マスターのもの",
+			run.clock.now(),
+		);
 		const toMember = () =>
 			[
 				...toldTo(run, WORKER).map((sent) => sent.text),
@@ -550,7 +556,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			),
 		);
 		const loaded = TaskStore.load(dir);
-		expect(loaded.migrated?.join(" ")).toContain("converted to version 12");
+		expect(loaded.migrated?.join(" ")).toContain("converted to version 13");
 		expect(readdirSync(dir)).toContain(`${TASKS_FILE}.v5.migrated`);
 		const second = world({ store: loaded.store });
 		await nextMoment();
@@ -814,7 +820,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
 		});
-		const one = done.escalation!;
+		const one = declaredOf(done);
 		await expect(
 			run.service.answers.give(one.id, "完了 ![](shot.png)", "完了", [shot]),
 		).rejects.toThrow(

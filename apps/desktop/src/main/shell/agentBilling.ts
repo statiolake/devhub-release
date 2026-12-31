@@ -8,7 +8,11 @@
  * machines.
  */
 
-import { API_KEY_VARIABLE } from "../../model/apiKey.js";
+import {
+	API_KEY_VARIABLE,
+	KEY_MISSING,
+	KEY_REGISTERED,
+} from "../../model/apiKey.js";
 import { CLAUDE_KEY } from "../../model/secretUse.js";
 import { readProfile } from "./usageReaders.js";
 import { withoutStop } from "../../model/cutText.js";
@@ -246,7 +250,7 @@ export class AgentBilling {
 	}
 
 	claudeAccount(agent: AgentOnProfile): string | undefined {
-		return this.claudeAccounts.managesHere(agent.profile)
+		return this.claudeAccounts.managesHere(agent.profileId)
 			? this.claudeAccounts.accountOf(agent)
 			: undefined;
 	}
@@ -262,7 +266,7 @@ export class AgentBilling {
 
 	claudeLaunchEnv(
 		agent: AgentOnProfile,
-		session: SessionId | undefined,
+		sessionId: SessionId | undefined,
 	): Readonly<Record<string, string>> | undefined {
 		return this.claudeAccounts.launchEnv(
 			{
@@ -270,7 +274,7 @@ export class AgentBilling {
 				machine: THIS_MACHINE,
 				name: this.#ports.agentDisplayName(agent.agentId),
 			},
-			session,
+			sessionId,
 		);
 	}
 
@@ -431,7 +435,7 @@ export class AgentBilling {
 		this.#ports.keyProbe.learned(
 			key,
 			error instanceof SecretMissing
-				? "missing"
+				? KEY_MISSING
 				: unreadKey(failureText(causeOf(error))),
 		);
 	}
@@ -456,14 +460,14 @@ export class AgentBilling {
 		const { keyProbe } = this.#ports;
 		const unread = (key: SecretRef): string | undefined => {
 			const state = keyProbe.state(key);
-			return typeof state === "object" ? state.unread : undefined;
+			return state?.kind === "unread" ? state.why : undefined;
 		};
 		let refused: string | undefined;
 		for (const key of this.#ports.config().claude.api_keys.map(secretRef)) {
 			if (unread(key) === undefined) continue;
 			try {
 				await this.#ports.secretResolver().resolve(key, CLAUDE_KEY);
-				keyProbe.learned(key, "registered");
+				keyProbe.learned(key, KEY_REGISTERED);
 				return;
 			} catch (error: unknown) {
 				this.#keyNotRead(key, error);

@@ -3,7 +3,7 @@
  * entries a page offers, and what an entry's subcommand runs with.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type {
 	PaletteEntryManifest,
 	FileTreeEntryManifest,

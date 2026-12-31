@@ -70,7 +70,7 @@ import {
 import type { TaskStore } from "./taskStore.js";
 import { injected } from "../../model/injectedTexts.js";
 import { Refusal } from "../../model/refusal.js";
-import type { ScreenRelease } from "../../model/screening.js";
+import { actorOf } from "../../model/screening.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { Ledger } from "./ledger.js";
@@ -239,14 +239,14 @@ export class Escalations {
 		if (checked === undefined) return { checks: [] };
 		const checks: string[] = [];
 		const task = this.ports.store.task(taskId);
-		const { subject } = checked;
+		const { cardId } = checked;
 		if (
 			task !== undefined &&
-			subject !== "" &&
-			!pullKeysOf(task).includes(subject)
+			cardId !== undefined &&
+			!pullKeysOf(task).includes(cardId)
 		)
 			checks.push(
-				`${given.subject.trim()} は ${this.ports.store.taskMark(taskId)} の PR ではありません${task.pulls.length === 0 ? " (PR がありません)" : ` (${task.pulls.map(gitHubItemUrl).join(", ")})`}。止めたい通知はこのタスクのものですか？`,
+				`${given.pull!.trim()} は ${this.ports.store.taskMark(taskId)} の PR ではありません${task.pulls.length === 0 ? " (PR がありません)" : ` (${task.pulls.map(gitHubItemUrl).join(", ")})`}。止めたい通知はこのタスクのものですか？`,
 			);
 		const what = muteWords(checked);
 		const notStanding =
@@ -385,7 +385,7 @@ export class Escalations {
 	 */
 	screen(
 		id: EscalationId,
-		given: Omit<ScreenRelease, "at"> & { readonly by: AgentId },
+		{ agentId, reason }: { readonly agentId: AgentId; readonly reason: string },
 	): Escalation {
 		this.checkNotTyping(id);
 		const store = this.ports.store;
@@ -402,12 +402,12 @@ export class Escalations {
 			);
 		const own = ownScreeningRefusal(asked);
 		if (own !== undefined) throw new EscalationError(own);
-		const why = given.reason.trim();
+		const why = reason.trim();
 		// The pre-checks were the turn's to weigh (its message said them):
 		// never a refusal.
-		const done = store.release(id, given.by, why, this.ports.now());
+		const done = store.release(id, actorOf(agentId), why, this.ports.now());
 		this.ports.host.log(
-			`[screen] ${this.ports.store.escalationMark(id)} (${this.ports.store.taskMark(asked.taskId)}): release by ${shortId(given.by)}: ${why}`,
+			`[screen] ${this.ports.store.escalationMark(id)} (${this.ports.store.taskMark(asked.taskId)}): release by ${shortId(agentId)}: ${why}`,
 		);
 		this.ports.observe();
 		return done;

@@ -162,11 +162,11 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 				accounted: () => EVERY,
 				model: () => fakeOf<AppModel>("AppModel", { agent: () => undefined }),
 				notices: noticesInto(said),
-				agentCalled: (agent) => agent,
+				agentCalled: (agentId) => agentId,
 			});
 			return {
 				refused: said[0],
-				value: held.ids().map((agent) => held.get(agent)),
+				value: held.ids().map((agentId) => held.get(agentId)),
 			};
 		},
 	],
@@ -337,8 +337,8 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 			return {
 				refused: file.refused,
 				value: Object.fromEntries(
-					[...file.value].map(([pane, { owner, granted, ...rest }]) => [
-						pane,
+					[...file.value].map(([paneId, { owner, granted, ...rest }]) => [
+						paneId,
 						{
 							...rest,
 							...(owner === undefined ? {} : { owner: ownerText(owner) }),
@@ -417,7 +417,7 @@ function agentRecords<T>(path: string, kind: AgentRecordsKind<T>): Read {
 	return {
 		refused,
 		value: Object.fromEntries(
-			records.ids().map((agent) => [agent, records.get(agent)]),
+			records.ids().map((agentId) => [agentId, records.get(agentId)]),
 		),
 	};
 }
@@ -539,12 +539,12 @@ function asIndexed(store: UsageStore, file: unknown): unknown {
 	const { owners = [] } = file as { owners?: readonly [string, unknown][] };
 	return {
 		owners: owners.map(([name]) => {
-			const [machine, cli, session] = name.split("\u0000") as [
+			const [machine, cli, sessionId] = name.split("\u0000") as [
 				SessionKey["machine"],
 				SessionKey["cli"],
 				SessionKey["session"],
 			];
-			return [name, store.ownerOf({ machine, cli, session })];
+			return [name, store.ownerOf({ machine, cli, session: sessionId })];
 		}),
 		files: [...store.requests(0, 9e15)].map((one) => ({
 			machine: one.machine,
@@ -610,6 +610,7 @@ const CALLED: Readonly<Record<string, string>> = {
 	".nextTrouble": "trouble",
 	".nextGate": "gate",
 	"escalationAnswers.escalation": "number",
+	"gui.anchored": "edge",
 	// A closed task's end (`model/archive.ts`).
 	".how": "what",
 };

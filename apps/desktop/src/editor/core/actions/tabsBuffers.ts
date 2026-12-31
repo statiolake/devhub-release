@@ -23,12 +23,11 @@ export function editFound(
 ): void {
   const { state } = ctx.session;
   // Another buffer is a jump (Vim's setpcmark): `CTRL-O` comes back.
-  if (found.error === undefined && found.buffer !== ctx.buffer.id)
-    ctx.markJump();
+  if (found.kind === "ok" && found.value !== ctx.buffer.id) ctx.markJump();
   ctx.session.apply(
-    found.error === undefined
-      ? editBuffer(state, { buffer: found.buffer })
-      : failed(state, found.error),
+    found.kind === "ok"
+      ? editBuffer(state, { bufferId: found.value })
+      : failed(state, found.refusal),
   );
 }
 

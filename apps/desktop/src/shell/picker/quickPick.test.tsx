@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { CANCELLED, lineTyped, rowPicked } from "../../ipc/quickPick";
 import { aWorkspaceId, anAgentProfileId } from "../../model/ids.testKit";
 import { sessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
@@ -44,7 +45,7 @@ describe("a choice", () => {
     expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
     fireEvent.keyDown(sheet(), { key: "ArrowDown" });
     fireEvent.keyDown(sheet(), { key: "Enter" });
-    expect(onDismiss).toHaveBeenCalledWith(1);
+    expect(onDismiss).toHaveBeenCalledWith(rowPicked(1));
   });
 
   it("is headed by its first line, with the later lines whole under the heading", () => {
@@ -71,13 +72,17 @@ describe("a choice", () => {
   });
 
   it("draws each kind of row with a glyph of its own", () => {
-    const looks = [...PAGE_KINDS, "fileTree"] as const;
+    // Whoever leads is an Agent.
+    const looks = [
+      ...PAGE_KINDS.filter((kind) => kind !== "leader"),
+      "fileTree",
+    ] as const;
     render(
       <QuickPick
         request={{
           title: "Editor",
           question: "",
-          rows: looks.map((of) => ({ of, label: of })),
+          rows: looks.map((glyph) => ({ glyph, label: glyph })),
         }}
         onDismiss={() => {}}
       />,
@@ -121,7 +126,7 @@ describe("a line to type", () => {
     expect(field).toHaveValue("describe");
     fireEvent.change(field, { target: { value: "describe2" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(onDismiss).toHaveBeenCalledWith("describe2");
+    expect(onDismiss).toHaveBeenCalledWith(lineTyped("describe2"));
     // Answered: a second Return asks nothing more.
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
@@ -141,7 +146,7 @@ describe("a line to type", () => {
       />,
     );
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
-    expect(onDismiss).toHaveBeenCalledWith();
+    expect(onDismiss).toHaveBeenCalledWith(CANCELLED);
   });
 });
 
@@ -177,7 +182,7 @@ describe("a confirmation", () => {
         <QuickPick request={closing} onDismiss={onDismiss} />,
       );
       fireEvent.keyDown(screen.getByRole("alertdialog"), { key });
-      expect(onDismiss).toHaveBeenCalledWith(1);
+      expect(onDismiss).toHaveBeenCalledWith(rowPicked(1));
       view.unmount();
     }
   });
@@ -191,7 +196,7 @@ describe("a confirmation", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
-    expect(onDismiss).toHaveBeenCalledWith(1);
+    expect(onDismiss).toHaveBeenCalledWith(rowPicked(1));
   });
 
   it("with a second way on: Return refuses, and its own button takes it", () => {
@@ -205,7 +210,7 @@ describe("a confirmation", () => {
     const onDismiss = vi.fn();
     render(<QuickPick request={beside} onDismiss={onDismiss} />);
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
-    expect(onDismiss).toHaveBeenCalledWith(2);
+    expect(onDismiss).toHaveBeenCalledWith(rowPicked(2));
     expect(screen.getByRole("button", { name: "キャンセル" })).toHaveAttribute(
       "data-kind",
       "primary",
@@ -230,7 +235,7 @@ describe("a confirmation", () => {
         screen.getAllByRole("button").map((one) => one.textContent),
       ).toEqual(["閉じる", "キャンセル", "保存して閉じる"]);
       fireEvent.keyDown(screen.getByRole("alertdialog"), { key });
-      expect(onDismiss).toHaveBeenCalledWith(row);
+      expect(onDismiss).toHaveBeenCalledWith(rowPicked(row));
       view.unmount();
     }
   });
@@ -248,7 +253,7 @@ describe("a confirmation", () => {
       />,
     );
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
-    expect(onDismiss).toHaveBeenCalledWith(0);
+    expect(onDismiss).toHaveBeenCalledWith(rowPicked(0));
   });
 
   it("stays a list with three rows, or with none that refuses", () => {
@@ -271,7 +276,7 @@ describe("its preview column", () => {
     place: { kind: "local" as const, path: "/w/api" },
     profileId: anAgentProfileId("claude"),
     cli: "Claude",
-    session: sessionId("s-1"),
+    sessionId: sessionId("s-1"),
     cwd: "/w/api",
   };
 
@@ -413,7 +418,7 @@ describe("a question that offers a Workspace's files", () => {
     expect(shown()).toEqual(["0"]);
     type("term.ts");
     fireEvent.keyDown(sheet(), { key: "Enter" });
-    expect(onDismiss).toHaveBeenCalledWith("src/term.ts");
+    expect(onDismiss).toHaveBeenCalledWith(lineTyped("src/term.ts"));
     expect(listWorkspaceFiles).toHaveBeenCalledTimes(1);
     unmount();
     expect(stopWorkspaceFiles).toHaveBeenCalledWith(id);

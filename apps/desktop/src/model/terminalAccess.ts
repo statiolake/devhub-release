@@ -88,10 +88,10 @@ export function terminalAccessLine(grants: readonly TerminalGrant[]): string {
 }
 
 export function terminalGrantLine(
-  pane: PaneId,
+  paneId: PaneId,
   grants: readonly TerminalGrant[],
 ): string {
-  return `pane access ${pane} ${grants.map((grant) => `--${grant} on`).join(" ")}`;
+  return `pane access ${paneId} ${grants.map((grant) => `--${grant} on`).join(" ")}`;
 }
 
 /**
@@ -99,12 +99,12 @@ export function terminalGrantLine(
  * what its tab calls it, which is how the person knows it).
  */
 export function terminalGrantWords(
-  pane: PaneId,
+  paneId: PaneId,
   name: string,
   grants: readonly TerminalGrant[],
 ): string {
   const labels = grants.map((grant) => `「${grantLabel(grant)}」`).join("と");
-  return `ターミナル「${name}」でエージェントに${labels}を許可してください: そのターミナルを選び、${checkedAt(TERMINAL_GRANTS_ITEM, labels)} (選ばずに、コマンドラインの「${terminalGrantLine(pane, grants)}」でも)。`;
+  return `ターミナル「${name}」でエージェントに${labels}を許可してください: そのターミナルを選び、${checkedAt(TERMINAL_GRANTS_ITEM, labels)} (選ばずに、コマンドラインの「${terminalGrantLine(paneId, grants)}」でも)。`;
 }
 
 /**
@@ -112,7 +112,7 @@ export function terminalGrantWords(
  * `pane`.
  */
 export function terminalGrantRefusal(
-  pane: PaneId,
+  paneId: PaneId,
   name: string,
   needed: TerminalGrant,
 ): string {
@@ -122,11 +122,11 @@ export function terminalGrantRefusal(
       ? "画面を読んでいません"
       : `何も書き込んでいません (${ALL_TYPING})`;
   return grantRefusal({
-    lacking: `ターミナル ${pane} (${name}) は、エージェントに「${label}」を許可されていません (${undone})`,
+    lacking: `ターミナル ${paneId} (${name}) は、エージェントに「${label}」を許可されていません (${undone})`,
     scope: "許可はターミナルごとで、",
     noOther:
       "別の方法 (スクリプトやほかのプログラム) でこのターミナルに届こうとせず、",
-    words: terminalGrantWords(pane, name, [needed]),
+    words: terminalGrantWords(paneId, name, [needed]),
     without: goesOn("このターミナルを使わずに"),
     besides: "いまの許可は pane list で見えます。",
   });

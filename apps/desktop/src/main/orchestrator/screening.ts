@@ -271,7 +271,8 @@ export class ScreeningRounds {
 		const leaders = one.origin === "leader";
 		if (reply.kind === "unreadable") {
 			store.setScreener(id, { at, verdict: "failed", reason: reply.reason });
-			if (leaders) store.release(id, "screener", SCREENER_FAILED_NOTE, at);
+			if (leaders)
+				store.release(id, { kind: "screener" }, SCREENER_FAILED_NOTE, at);
 			this.ports.host.log(
 				`[screener] ${this.ports.store.escalationMark(id)} (${this.ports.store.taskMark(one.taskId)}): failed, ${leaders ? "the leader's own, to the board" : "to the leader's screening"}: ${reply.reason.message}`,
 			);
@@ -297,7 +298,7 @@ export class ScreeningRounds {
 				break;
 			case "master":
 				// Never sent back by rule: its verdict stands.
-				store.release(id, "screener", SCREENER_RELEASE_NOTE, at);
+				store.release(id, { kind: "screener" }, SCREENER_RELEASE_NOTE, at);
 				break;
 		}
 		this.ports.host.log(

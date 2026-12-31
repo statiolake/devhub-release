@@ -168,7 +168,7 @@ function planChanged(
 				: [],
 		),
 	];
-	const gates: readonly GateId[] =
+	const gateIds: readonly GateId[] =
 		card.onlySays === true
 			? [
 					...taken.flatMap(({ from, to }) => [from, to]),
@@ -179,22 +179,22 @@ function planChanged(
 			: subjectsOf(ports, command).gates;
 	if (
 		orders.length === 0 &&
-		gates.length === 0 &&
+		gateIds.length === 0 &&
 		typedSubjects(command).gates.length === 0
 	)
 		return undefined;
 	return [
 		...ports.orchestrator.gates
 			.all()
-			.filter((gate) => gates.includes(gate.id))
+			.filter((gate) => gateIds.includes(gate.id))
 			.map((gate) => {
 				const ref = gateRef(gate.id);
-				const tasks = [...now.succs(ref), ...now.preds(ref)]
+				const taskIds = [...now.succs(ref), ...now.preds(ref)]
 					.filter(isTaskRef)
 					.map((one) => one.id);
 				return {
-					words: `${gateMark(gate.number)} (${tasks.map((id) => now.mark(taskRef(id))).join("、")})`,
-					tasks,
+					words: `${gateMark(gate.number)} (${taskIds.map((id) => now.mark(taskRef(id))).join("、")})`,
+					tasks: taskIds,
 				};
 			}),
 		...orders,
@@ -267,7 +267,8 @@ function subject(
 	if (plan !== undefined) {
 		const own = taskOf(ports, call.caller?.agentId);
 		const others = plan.filter(
-			({ tasks }) => tasks.length === 0 || tasks.some((task) => task !== own),
+			({ tasks }) =>
+				tasks.length === 0 || tasks.some((taskId) => taskId !== own),
 		);
 		// A gate that is not there is the verb's own to refuse.
 		return others.length === 0
@@ -341,8 +342,8 @@ function sameTask(
 	one: AgentId | undefined,
 	other: AgentId | undefined,
 ): boolean {
-	const task = taskOf(ports, one);
-	return task !== undefined && task === taskOf(ports, other);
+	const taskId = taskOf(ports, one);
+	return taskId !== undefined && taskId === taskOf(ports, other);
 }
 
 function openWorkspace(call: TellCall, name: string) {
@@ -379,7 +380,7 @@ export class HostConsents {
 				? `${host} のプログラム`
 				: `${host} のエージェント ${asked.agent}`;
 		const answer = await this.questions.put({
-			who,
+			who: { kind: "named", name: who },
 			act: undefined,
 			what: `${asked.command} (${asked.about})`,
 			title: `${host} からの操作の確認`,

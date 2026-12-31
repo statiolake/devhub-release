@@ -1,4 +1,4 @@
-import type { StartModel } from "./agentModel.js";
+import type { StartRunsOn } from "./agentModel.js";
 import type { SessionId } from "./ids.js";
 import type { Making } from "./making.js";
 
@@ -24,7 +24,8 @@ export type AgentLaunch = Making<{
   readonly blank?: true;
 }>;
 
-export interface OverProfile {
+/** With the model and effort it runs on over its profile's own. */
+export interface OverProfile extends StartRunsOn {
   /**
    * Arguments after the profile's own, for this Agent only: what a person
    * typed after `--` on the `devhub` command line. A page has nowhere to
@@ -37,8 +38,6 @@ export interface OverProfile {
    * alone.
    */
   readonly resume?: SessionId;
-  /** The model the Agent runs on, over its profile's own: a Claude profile only. */
-  readonly model?: StartModel;
 }
 
 /**

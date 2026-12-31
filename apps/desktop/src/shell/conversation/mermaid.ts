@@ -40,9 +40,12 @@ export interface MermaidAsk {
   readonly theme: DiagramTheme;
 }
 export interface MermaidAnswer {
+  readonly kind: "answer";
   readonly id: number;
   readonly result: MermaidSvg;
 }
+
+export type FrameSaid = { readonly kind: "ready" } | MermaidAnswer;
 
 /** Past this, a drawing that has not come back is said to have failed, the frame's own loading counted. */
 const FRAME_PATIENCE_MS = 30_000;
@@ -76,7 +79,7 @@ export function frameDrawer(): Drawer {
     window.addEventListener("message", (event: MessageEvent) => {
       const data = fromTheFrame(event, frame.contentWindow);
       if (data === undefined) return;
-      if ("ready" in data) {
+      if (data.kind === "ready") {
         loaded = true;
         resolve();
         return;
@@ -119,11 +122,11 @@ export function frameDrawer(): Drawer {
 export function fromTheFrame(
   event: Pick<MessageEvent, "source" | "origin" | "data">,
   frame: Window | null,
-): { readonly ready: true } | MermaidAnswer | undefined {
+): FrameSaid | undefined {
   if (frame === null || event.source !== frame) return undefined;
   if (event.origin !== DIAGRAMS_ORIGIN)
     throw new Error(`the diagrams frame spoke from ${event.origin}`);
-  return event.data as { readonly ready: true } | MermaidAnswer;
+  return event.data as FrameSaid;
 }
 
 /** The frame's answer, as the shape it must have: anything else is a fault. */

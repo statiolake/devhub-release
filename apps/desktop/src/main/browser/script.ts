@@ -1,3 +1,4 @@
+import { ok } from "../../model/result.js";
 /**
  * `devhub --tell browser run <script.js|->`: an Agent's script against a
  * Playwright-like API, run in DevHub (`docs/browser.md`, "How Agents drive it: a script").
@@ -148,7 +149,7 @@ export interface ScriptRun {
 	/** Stop it now: its page goes, mid-statement. */
 	stop(why: string): void;
 	/** Tell the script of a tab that opened from another (`page.on('popup')`). */
-	popup(page: PageId, opener: PageId): void;
+	popup(pageId: PageId, openerId: PageId): void;
 }
 
 /** Run a script's text in a page of its own (`openPage`), against `port`. */
@@ -249,8 +250,8 @@ export function startScript(
 	return {
 		done,
 		stop,
-		popup: (popup, opener) =>
-			post({ kind: "popup", page: popup, opener, tabs: port.tabs() }),
+		popup: (popup, openerId) =>
+			post({ kind: "popup", page: popup, opener: openerId, tabs: port.tabs() }),
 	};
 }
 
@@ -419,7 +420,7 @@ const GROUP = "devhub-script";
  */
 class ScriptHost implements ScriptPort {
 	private readonly clients = new Map<PageId, MuxClient>();
-	private currentTab: PageId | undefined;
+	private currentTabId: PageId | undefined;
 	stopped: string | undefined;
 
 	constructor(
@@ -437,7 +438,7 @@ class ScriptHost implements ScriptPort {
 		} catch {
 			current = undefined;
 		}
-		this.currentTab = current?.id;
+		this.currentTabId = current?.id;
 	}
 
 	tabs(): readonly ScriptTab[] {
@@ -451,7 +452,7 @@ class ScriptHost implements ScriptPort {
 	}
 
 	current(): PageId | undefined {
-		return this.currentTab;
+		return this.currentTabId;
 	}
 
 	dispose(): void {
@@ -746,6 +747,7 @@ class ScriptHost implements ScriptPort {
 					tab,
 					client,
 					{
+						kind: "expression",
 						expression:
 							isFunction === true
 								? `(${code})(${hasArg === true ? JSON.stringify(arg) : ""})`
@@ -777,7 +779,7 @@ class ScriptHost implements ScriptPort {
 			case "bringToFront": {
 				this.browser.activate(tab.id);
 				await this.driver.prepare(tab, true);
-				this.currentTab = tab.id;
+				this.currentTabId = tab.id;
 				return null;
 			}
 			case "close": {
@@ -836,15 +838,15 @@ class ScriptHost implements ScriptPort {
 		client: MuxClient,
 		asked: readonly LocatorStep[],
 	): Promise<Resolved> {
-		const steps = tab.mux.guard.locked() ? wholeSteps(asked) : asked;
-		if ("refused" in steps) throw new NotAllowed(steps.refused);
-		for (const step of steps)
+		const steps = tab.mux.guard.locked() ? wholeSteps(asked) : ok(asked);
+		if (steps.kind === "refused") throw new NotAllowed(steps.refusal);
+		for (const step of steps.value)
 			if (step.kind === "css" && ENGINE.test(step.selector ?? ""))
 				throw new Refusal(
 					`${JSON.stringify(step.selector)}: DevHub のブラウザの locator() は CSS だけを取る。ほかの探し方は getByRole・getByText・getByLabel。`,
 				);
 		const result = (await client.send("Runtime.evaluate", {
-			expression: `(${RESOLVE})(${JSON.stringify(steps)})`,
+			expression: `(${RESOLVE})(${JSON.stringify(steps.value)})`,
 			objectGroup: GROUP,
 		})) as EvaluateResult & { result: { objectId?: string } };
 		if (

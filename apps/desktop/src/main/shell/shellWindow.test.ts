@@ -1,3 +1,4 @@
+import { CANCELLED, rowPicked } from "../../ipc/quickPick.js";
 import { NO_PAGES } from "../../model/workspacePages.js";
 import { single, putInNewTab } from "../../model/layoutTree.js";
 import { aNewPane, laidWith, pageOfPane } from "../../model/layout.testKit.js";
@@ -299,12 +300,12 @@ describe("the keyboard in the window's document", () => {
 	});
 
 	it("gives the keys to an Editor window's pane, before and after its page is made", () => {
-		const window = pageOfPane("p1");
+		const windowId = pageOfPane("p1");
 		shell.syncTrees([
 			{
 				editorKey: "/a",
 				workspaceId: W,
-				...laidWith(single(aNewPane("p1")), { [window]: { kind: "editor" } }),
+				...laidWith(single(aNewPane("p1")), { [windowId]: { kind: "editor" } }),
 			},
 		]);
 		shell.setLayoutState({
@@ -316,7 +317,7 @@ describe("the keyboard in the window's document", () => {
 			kind: "page",
 			workspaceId: W,
 			paneId: "p1",
-			page: { id: window, content: { kind: "editor" } },
+			page: { id: windowId, content: { kind: "editor" } },
 		};
 		expect(lastPlacement(shell)?.identity).toEqual(pane);
 		shell.syncEditorViews([W]);
@@ -417,7 +418,7 @@ describe("the keyboard in the window's document", () => {
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "picker" });
 		showSidebar(shell);
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "picker" });
-		shell.modals.closeModal(id);
+		shell.modals.closeModal(id, CANCELLED);
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "sidebar" });
 	});
 
@@ -466,13 +467,13 @@ describe("the keyboard in the window's document", () => {
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "picker" });
 	});
 
-	it("answers a choice with what was chosen, and -1 when dismissed", async () => {
+	it("answers a choice with what was chosen, and none when dismissed", async () => {
 		const chosen = shell.modals.choose({
 			kind: "recently-closed",
 			rows: [],
 		});
 		const [first] = shell.modals.openModals();
-		shell.modals.closeModal(first!.id, 2);
+		shell.modals.closeModal(first!.id, rowPicked(2));
 		expect(await chosen).toBe(2);
 
 		const dismissed = shell.modals.choose({
@@ -480,8 +481,8 @@ describe("the keyboard in the window's document", () => {
 			rows: [],
 		});
 		const [second] = shell.modals.openModals();
-		shell.modals.closeModal(second!.id);
-		expect(await dismissed).toBe(-1);
+		shell.modals.closeModal(second!.id, CANCELLED);
+		expect(await dismissed).toBeUndefined();
 	});
 
 	it("lets the window go without throwing", () => {

@@ -810,8 +810,9 @@ describe("the グラフ tab", () => {
     expect(moveOrchestratorTask).not.toHaveBeenCalled();
 
     fireEvent.keyDown(root, { altKey: true, key: "ArrowUp" });
-    expect(moveOrchestratorTask).toHaveBeenCalledExactlyOnceWith(2, {
-      before: 1,
+    expect(moveOrchestratorTask).toHaveBeenCalledExactlyOnceWith(aTaskId(2), {
+      kind: "before",
+      taskId: aTaskId(1),
     });
     fireEvent.click(root);
     expect(root).toHaveAttribute("aria-expanded", "true");

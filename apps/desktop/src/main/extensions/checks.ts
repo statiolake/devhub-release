@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { ExtensionConfig } from "../../model/configTables/extensions.js";
 import {
 	checkHostGrants,

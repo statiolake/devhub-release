@@ -181,7 +181,7 @@ describe("each Agent's grants", () => {
 			settings: { browser: ["private"], programs: [] },
 		});
 		fakeBrowser(host, aWorkspaceId("w1"));
-		const agent = anAgentId("a1");
+		const agentId = anAgentId("a1");
 		const comesIn = (url: string) =>
 			new Promise<boolean>((resolve) => {
 				const socket = new WebSocket(url);
@@ -192,12 +192,12 @@ describe("each Agent's grants", () => {
 					resolve(false);
 				});
 			});
-		const before = await host.agents.endpoint.endpointFor(agent);
+		const before = await host.agents.endpoint.endpointFor(agentId);
 		expect(await comesIn(before)).toBe(true);
-		host.agents.setGrant(agent, "private", false);
-		host.agents.setGrant(agent, "private", true);
+		host.agents.setGrant(agentId, "private", false);
+		host.agents.setGrant(agentId, "private", true);
 		expect(await comesIn(before)).toBe(false);
-		expect(await comesIn(await host.agents.endpoint.endpointFor(agent))).toBe(
+		expect(await comesIn(await host.agents.endpoint.endpointFor(agentId))).toBe(
 			true,
 		);
 		host.agents.endpoint.close();

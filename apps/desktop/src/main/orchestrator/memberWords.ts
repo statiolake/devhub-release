@@ -42,7 +42,7 @@ import {
 } from "../../model/taskPresence.js";
 import type { MemberRunField } from "../../model/taskMoment.js";
 import { MemberRuns } from "./runBackground.js";
-import type { WriteAt } from "./handover.js";
+import type { Handed } from "./runBackground.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import type { OrchestratorEvent } from "./events.js";
@@ -288,8 +288,8 @@ export class MemberWords {
 			(message.origin !== "person-words" &&
 				this.ports.directTalk().isDirectTalk(agentId)) ||
 			stale();
-		const send = (): Promise<boolean | WriteAt> => {
-			if (notNow()) return Promise.resolve(false);
+		const send = (): Promise<Handed> => {
+			if (notNow()) return Promise.resolve({ kind: "nothing" });
 			// A member stopped by a failure takes nothing until it gets going
 			// again (`MemberStops.kinds`): the words are not queued where they
 			// would wait for ever, and go on the pass after it does. (The
@@ -304,7 +304,7 @@ export class MemberWords {
 				this.ports.host.log(
 					`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
 				);
-				return Promise.resolve(false);
+				return Promise.resolve({ kind: "nothing" });
 			}
 			const noLonger = new AbortController();
 			const outcome = this.ports.host.deliver(
@@ -314,7 +314,7 @@ export class MemberWords {
 			);
 			if (outcome instanceof Promise) this.#waiting.set(noLonger, notNow);
 			return Promise.resolve(outcome).then(
-				(took): boolean | WriteAt => {
+				(took): Handed => {
 					this.#waiting.delete(noLonger);
 					if (took.kind === "failed") {
 						this.ports.acts.actFailed(
@@ -326,11 +326,11 @@ export class MemberWords {
 							`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} not taken (the agent ended first)`,
 						);
 						this.ports.publish();
-						return false;
+						return { kind: "nothing" };
 					}
 					// Taken back here: they stay what they were on the task.
 					if (took.kind === "withdrawn" && noLonger.signal.aborted)
-						return false;
+						return { kind: "nothing" };
 					if (took.kind === "withdrawn") {
 						// The person took them out of the member's conversation: said
 						// again, they would only be taken out again.
@@ -339,17 +339,20 @@ export class MemberWords {
 						);
 						delivered();
 						this.ports.publish();
-						return false;
+						return { kind: "nothing" };
 					}
 					delivered();
 					this.ports.acts.actWorked(id, "send");
 					this.ports.publish();
-					return { agent: agentId, written: took.written };
+					return {
+						kind: "written",
+						at: { agentId, written: took.written },
+					};
 				},
-				(error: unknown): boolean => {
+				(error: unknown): Handed => {
 					this.#waiting.delete(noLonger);
 					this.ports.acts.actFailed(id, "send", reasonOf(error));
-					return false;
+					return { kind: "nothing" };
 				},
 			);
 		};
@@ -385,19 +388,19 @@ export class MemberWords {
 			label,
 			() =>
 				stale() || goneOn()
-					? Promise.resolve(false)
+					? Promise.resolve({ kind: "nothing" })
 					: this.#runStart(id, "agent-resume", () =>
 							this.ports.host.resumeMember({
 								agentId,
 								text: message.text,
 								pictures: message.pictures,
 							}),
-						).then((ok) => {
-							if (ok) {
+						).then((handed) => {
+							if (handed.kind === "started") {
 								delivered();
 								this.ports.acts.actWorked(id, "send");
 							}
-							return ok;
+							return handed;
 						}),
 			"start",
 		);
@@ -413,20 +416,20 @@ export class MemberWords {
 	 * `run_background` for a start the leader typed (`StartCommand`): the task is
 	 * 処理中 from now on, whether a slot is free or not.
 	 */
-	runBackground(task: TaskId, start: StartCommand): void {
-		this.ports.endings().taking(task);
-		const refused = this.startRefusal(task);
+	runBackground(taskId: TaskId, start: StartCommand): void {
+		this.ports.endings().taking(taskId);
+		const refused = this.startRefusal(taskId);
 		if (refused !== undefined) throw new Refusal(refused);
 		this.ports.runs.accept(
-			task,
+			taskId,
 			start.command.verb,
 			() =>
-				this.#runStart(task, start.command.verb, () =>
-					this.ports.host.runStart(task, start),
+				this.#runStart(taskId, start.command.verb, () =>
+					this.ports.host.runStart(taskId, start),
 				),
 			"start",
 			{
-				workspace: start.prepared?.workspaceId,
+				workspaceId: start.prepared?.workspaceId,
 			},
 		);
 		this.ports.publish();
@@ -439,11 +442,11 @@ export class MemberWords {
 	 * the loop's `start_member` never stands while it holds (the loop reads
 	 * the task as working, `MemberRuns.working`).
 	 */
-	startRefusal(task: TaskId): string | undefined {
-		const other = this.ports.runs.inFlightStart(task);
+	startRefusal(taskId: TaskId): string | undefined {
+		const other = this.ports.runs.inFlightStart(taskId);
 		return other === undefined
 			? undefined
-			: `${this.ports.store.taskMark(task)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(this.ports.store.requireTask(task).number)})。別のものを始める前に、待つか止めてください。`;
+			: `${this.ports.store.taskMark(taskId)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(this.ports.store.requireTask(taskId).number)})。別のものを始める前に、待つか止めてください。`;
 	}
 
 	/**
@@ -454,13 +457,13 @@ export class MemberWords {
 		id: TaskId,
 		what: string,
 		start: () => Promise<string>,
-	): Promise<boolean> {
+	): Promise<Handed> {
 		try {
 			const reply = await start();
 			this.ports.host.log(
 				`[run.start] ${this.ports.store.taskMark(id)}: ${what}: ${firstSaid(reply)}`,
 			);
-			return true;
+			return { kind: "started" };
 		} catch (error: unknown) {
 			const reason = reasonOf(error);
 			this.ports.host.log(
@@ -470,7 +473,7 @@ export class MemberWords {
 			if (this.ports.store.task(id) !== undefined)
 				this.ports.ledger().startFailed(id, what, reason);
 			this.ports.observe();
-			return false;
+			return { kind: "nothing" };
 		}
 	}
 
@@ -527,16 +530,16 @@ export class MemberWords {
 	extensionRecipient(
 		agentId: AgentId,
 	):
-		| { readonly task: TaskId; readonly id?: AgentId; readonly name?: string }
+		| { readonly taskId: TaskId; readonly id?: AgentId; readonly name?: string }
 		| undefined {
 		const task = this.ports.members.taskOf(agentId);
 		if (task === undefined) return undefined;
 		const holder = this.ports.members.holderOf(task, this.ports.host.agents());
 		const record = recordOf(holder);
-		if (record === undefined) return { task: task.id };
+		if (record === undefined) return { taskId: task.id };
 		return "agent" in holder
-			? { task: task.id, id: holder.agent.id, name: holder.agent.name }
-			: { task: task.id, name: record.name };
+			? { taskId: task.id, id: holder.agent.id, name: holder.agent.name }
+			: { taskId: task.id, name: record.name };
 	}
 
 	/**
@@ -548,7 +551,7 @@ export class MemberWords {
 	sendFromExtension(agentId: AgentId, text: string): boolean {
 		const recipient = this.extensionRecipient(agentId);
 		if (recipient === undefined) return false;
-		this.instruct(recipient.task, text);
+		this.instruct(recipient.taskId, text);
 		return true;
 	}
 
@@ -644,18 +647,20 @@ export class MemberWords {
 	instructAgent(
 		agentId: AgentId,
 		text: string,
-	): { readonly task: TaskId; readonly reach: TaskHolder["kind"] } | undefined {
+	):
+		| { readonly taskId: TaskId; readonly reach: TaskHolder["kind"] }
+		| undefined {
 		const held = this.ports.members.taskHeldBy(agentId);
 		return held === undefined
 			? undefined
-			: { task: held.task, reach: this.instructMember(held.task, text) };
+			: { taskId: held.taskId, reach: this.instructMember(held.taskId, text) };
 	}
 
 	/** Whether agent `agentId` is open task `id`'s member, one words reach: never where none is named. */
 	holds(id: TaskId, agentId: AgentId | undefined): boolean {
 		if (agentId === undefined) return false;
 		const held = this.ports.members.taskHeldBy(agentId);
-		return held?.task === id && held.as === "member";
+		return held?.taskId === id && held.as === "member";
 	}
 
 	/**

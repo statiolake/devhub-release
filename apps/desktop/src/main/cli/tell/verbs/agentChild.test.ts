@@ -40,6 +40,36 @@ describe("agent child", () => {
 		expect(ports.childrenTold).toEqual([]);
 	});
 
+	it("runs on what is chosen for it, else on its parent's own, and on nothing that cannot be", async () => {
+		const { ports, service, by } = family();
+		ports.runsOver = () => ({ model: "haiku", effort: "high" });
+		const ask = (...flags: string[]) =>
+			viaSocket(
+				service,
+				["agent", "child", "--text", "look", "--background", ...flags],
+				by(),
+			);
+		await ask("--effort", "low");
+		await ask(
+			...["--profile", "codex", "--model", "gpt-6.3-astra", "--effort", "low"],
+		);
+		expect(ports.childrenAsked).toMatchObject([
+			{
+				model: { name: "haiku", chosen: false },
+				effort: { name: "low", chosen: true },
+			},
+			{
+				profileId: "codex",
+				model: { name: "gpt-6.3-astra", chosen: true },
+				effort: { name: "low", chosen: true },
+			},
+		]);
+		await expect(ask("--profile", "codex", "--model", "opus")).rejects.toThrow(
+			"モデル opus は Claude Code のものなので",
+		);
+		expect(ports.childrenAsked).toHaveLength(2);
+	});
+
 	it("has the answer sent as a message when it is asked for so, or its command is stopped", async () => {
 		const { ports, service, parent, by } = family();
 		await viaSocket(

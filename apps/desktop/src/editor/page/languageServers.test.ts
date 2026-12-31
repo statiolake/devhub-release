@@ -1,5 +1,6 @@
 /** The page's side of the LSP client: a server's messages, and its edit given to the applier. */
 
+import { CANCELLED } from "../../ipc/quickPick";
 import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
@@ -23,7 +24,7 @@ const portsOf = (
     lspInfo: () => {
       throw new Error("not asked");
     },
-    ask: () => Promise.resolve(-1),
+    ask: () => Promise.resolve(CANCELLED),
     focus: () => undefined,
     applyEdit: () => Promise.resolve(undefined),
     openLink: () => Promise.resolve(),

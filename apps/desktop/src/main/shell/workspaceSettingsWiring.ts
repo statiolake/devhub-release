@@ -78,16 +78,19 @@ export function wireWorkspaceSettings(
 				return {
 					folder,
 					machine,
-					toolchain:
+					container:
 						toolchain === undefined
 							? {
-									unknown: `${joined(machinePrefix(machine.names), "コンテナが")}開いていないため、その中のプログラムの場所は調べられません`,
+									kind: "unknown",
+									why: `${joined(machinePrefix(machine.names), "コンテナが")}開いていないため、その中のプログラムの場所は調べられません`,
 								}
 							: there === undefined
 								? {
-										unknown: `${folder} はコンテナにマウントされていません${machineNote(toolchain.names)}`,
+										kind: "unknown",
+										why: `${folder} はコンテナにマウントされていません${machineNote(toolchain.names)}`,
 									}
 								: {
+										kind: "open",
 										runtime: toolchain,
 										folder: there,
 										paths: toolchain.paths,
@@ -120,16 +123,16 @@ export function wireWorkspaceSettings(
 		said: (scope, problems) => {
 			if (scope !== null)
 				failedPackages.of(
-					scope.workspace,
+					scope.workspaceId,
 					problems.filter((one) => one.kind === "package"),
 				);
-			const key = `settings-tree:${scope?.workspace ?? ""}`;
+			const key = `settings-tree:${scope?.workspaceId ?? ""}`;
 			// The store knows the folder only once it has read, and a host's servers can
 			// be judged before that.
 			const words = settingsCondition(
 				scope === null
 					? undefined
-					: (folderOf(scope.workspace) ?? scope.folder),
+					: (folderOf(scope.workspaceId) ?? scope.folder),
 				problems.filter((one) => one.kind !== "package"),
 			);
 			if (words === undefined) notices.resolve(key);

@@ -75,19 +75,19 @@ describe("Run in Background through a real host", () => {
 			(transcript) => transcript.foregroundTasks.length === 1,
 		);
 		expect(conversation.reading().transcript.foregroundTasks).toEqual([
-			{ id: "b7", call: BUILD },
+			{ id: "b7", callId: BUILD },
 		]);
 		expect(build(conversation.reading().transcript).status).toBe("running");
 
 		// The fake exits if the line DevHub writes is not the fixture's.
-		await conversation.command({ kind: "background", call: BUILD });
+		await conversation.command({ kind: "background", callId: BUILD });
 		await until(conversation, idle);
 		const after = conversation.reading().transcript;
 		expect(after.foregroundTasks).toEqual([]);
 		expect(build(after).status).toBe("succeeded");
 		expect(workState(build(after))).toBe("running");
 		expect(after.backgroundTasks).toMatchObject([
-			{ id: "b7", kind: "shell", title: "Build the app", call: BUILD },
+			{ id: "b7", kind: "shell", title: "Build the app", callId: BUILD },
 		]);
 		const said = after.entries.flatMap((entry) =>
 			entry.kind === "assistant"

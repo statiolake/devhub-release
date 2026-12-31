@@ -13,7 +13,6 @@
   max-width: calc(100% - var(--subagent-conversation-least));
   flex: none;
   flex-direction: column;
-  padding-top: var(--handle-line);
   border-left: var(--hairline) solid var(--line-soft);
   background: var(--surface);
 }
@@ -89,10 +88,19 @@
   padding: var(--space-3) var(--space-4) var(--space-5);
 }
 
-/* It ends before the pane's handle. */
+/* The header at the page's top is on the pane's handle's line and ends before
+   it: the maximized one, and the column's first, after the column's edge. */
 .conversation-subagent-pane[data-place="maximized"]
-  .conversation-subagent-pane-header {
+  > .conversation-subagent-pane-header,
+.conversation-sash[data-axis="row"]
+  + .conversation-subagent-pane
+  > .conversation-subagent-pane-header {
+  min-height: var(--handle-line);
   padding-inline-end: var(--handle-room);
+}
+
+.conversation-subagent-pane[data-place="maximized"]
+  > .conversation-subagent-pane-header {
   border-bottom: var(--hairline) solid var(--line-soft);
 }
 

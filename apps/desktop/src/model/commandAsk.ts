@@ -6,7 +6,7 @@
  */
 
 import { jsonIn } from "./jsonValue.js";
-import { withArgument } from "./agentModel.js";
+import { withArgument } from "./cliDefaults.js";
 import { argumentValue, CLAUDE_SETTINGS } from "./cliDefaults.js";
 import type { AgentProfileKind } from "./agentProfile.js";
 import { isTable } from "./tomlValue.js";

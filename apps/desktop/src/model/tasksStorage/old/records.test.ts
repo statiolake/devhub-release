@@ -1,4 +1,4 @@
-import { archiveByIds, migrateTasksV11 } from "./version11.js";
+import { archiveV11, migrateTasksV11 } from "./version11.js";
 import {
   storedTask,
   kitIdOf,
@@ -138,7 +138,10 @@ describe("a record no version number tells of, in a file of version 11 (todaysFo
     ).toEqual([
       { origin: "devhub" },
       { origin: "member", raisedBy: W, screening: {} },
-      { origin: "leader", screening: { released: passed } },
+      {
+        origin: "leader",
+        screening: { released: { ...passed, by: { kind: "devhub" } } },
+      },
       { origin: "devhub" },
     ]);
     expect(said).toEqual([]);
@@ -166,7 +169,11 @@ describe("a record no version number tells of, in a file of version 11 (todaysFo
       })),
     ).toEqual([
       { draft: {}, raisedBy: W, screening: {} },
-      { screening: { released: screened } },
+      {
+        screening: {
+          released: { ...screened, by: { kind: "agent", agentId: AGENT } },
+        },
+      },
       { screening: {} },
     ]);
     expect(file.escalations[0]).not.toHaveProperty("screened");
@@ -317,14 +324,14 @@ describe("a record no version number tells of, in a file of version 11 (todaysFo
     expect(said).toEqual([]);
   });
 
-  it("a record of the archive is turned by the same rule (archiveByIds), and one that does not read still says what closed", () => {
+  it("a record of the archive is turned by the same rule (archiveV11), and one that does not read still says what closed", () => {
     const line = (kind: "task" | "escalation", record: unknown) =>
       JSON.stringify({
         ...{ kind, id: 4, taskId: 1, title: "q", at: 9, record },
         ...(kind === "task" ? { how: "完了" } : { state: "answered" }),
       });
     const of = (text: string) => {
-      const { records, unread } = readArchive(archiveByIds(text, kitIdOf));
+      const { records, unread } = readArchive(archiveV11(text, kitIdOf));
       expect(unread).toBe(0);
       return [...records.values()][0];
     };

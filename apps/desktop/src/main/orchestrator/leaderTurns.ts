@@ -487,10 +487,10 @@ export class LeaderTurns {
 		},
 	): void {
 		const at = this.ports.now();
-		const tasks = new Set(acts.tasks ?? []);
+		const taskIds = new Set(acts.tasks ?? []);
 		for (const agent of acts.agents ?? []) {
 			const typed = parseMarkedTaskNumber(agent);
-			const task = this.ports.store.tasks().find(
+			const taskId = this.ports.store.tasks().find(
 				typed !== undefined
 					? (one) => one.number === typed
 					: (one) =>
@@ -501,9 +501,9 @@ export class LeaderTurns {
 								(bound) => bound.name === agent,
 							).length > 0,
 			)?.id;
-			if (task !== undefined) tasks.add(task);
+			if (taskId !== undefined) taskIds.add(taskId);
 		}
-		for (const id of tasks) this.#handledAt.tasks.set(id, at);
+		for (const id of taskIds) this.#handledAt.tasks.set(id, at);
 		for (const id of acts.escalations ?? [])
 			this.#handledAt.escalations.set(id, at);
 	}

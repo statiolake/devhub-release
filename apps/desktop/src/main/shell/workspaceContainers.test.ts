@@ -3,6 +3,7 @@
  * `runtime/devcontainer.test.ts`'s.
  */
 
+import { rowPicked } from "../../ipc/quickPick.js";
 import { reachLines } from "../../model/reachLines.js";
 import type { TrustBecause } from "../../model/trust.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -201,7 +202,7 @@ describe("the first build of a dev container", () => {
 		});
 		return answers;
 	};
-	const first = () => Promise.resolve(0);
+	const first = () => Promise.resolve(rowPicked(0));
 
 	it("says what it runs and reaches in a trusted folder, with no question more", async () => {
 		const answers = building(REACHES);

@@ -12,7 +12,7 @@
 
 import { openingWait } from "../../model/workspaceOpeningWords";
 import {
-  type IssueAgentAssignment,
+  type IssueAssignment,
   type AssignmentBranchWire,
   type FoundClones,
   type FoundFolders,
@@ -181,7 +181,10 @@ function issueUrlStep(services: FlowServices): WizardStep {
 }
 
 /** The Issue, and what the agent is to do with it. */
-type Work = Pick<IssueAgentAssignment, "item" | "actionId">;
+type Work = Pick<
+  Extract<IssueAssignment, { kind: "agent" }>,
+  "item" | "actionId"
+>;
 
 /**
  * Which clone of the repository, asked only when there is more than one: one
@@ -670,7 +673,9 @@ async function prepareFolder(
   return agentStep(services, work, folder);
 }
 
-const EDITOR_ONLY = Symbol("editor-only");
+type StepAnswer =
+  | { readonly kind: "editor" }
+  | { readonly kind: "agent"; readonly choice: AgentChoice };
 
 /**
  * Which agent works on it, in the folder the branch question settled on. A
@@ -685,36 +690,36 @@ function agentStep(
 ): WizardStep {
   const { item } = work;
   return async (input) => {
-    const agent = await input.sheet<AgentChoice | typeof EDITOR_ONLY>(
-      (controls) => (
-        <FolderAgentPicker
-          title={`${issueName(item)} のエージェント`}
-          place={folder}
-          step={controls.step}
-          failure={controls.failure}
-          onOpenEditor={() => controls.answer(EDITOR_ONLY)}
-          onChoose={controls.answer}
-          onCancel={controls.back}
-        />
-      ),
-    );
-    if (agent === EDITOR_ONLY) {
+    const answer = await input.sheet<StepAnswer>((controls) => (
+      <FolderAgentPicker
+        title={`${issueName(item)} のエージェント`}
+        place={folder}
+        step={controls.step}
+        failure={controls.failure}
+        onOpenEditor={() => controls.answer({ kind: "editor" })}
+        onChoose={(choice) => controls.answer({ kind: "agent", choice })}
+        onCancel={controls.back}
+      />
+    ));
+    if (answer.kind === "editor") {
       await input.working(openingWait(issueName(item)), () =>
         services.assignIssue({
+          kind: "editor",
           item,
           place: folder,
-          editorOnly: true,
         }),
       );
       return undefined;
     }
+    const { choice } = answer;
     await input.working(`${issueName(item)} のエージェントを起動中…`, () =>
       services.assignIssue({
+        kind: "agent",
         item,
         place: folder,
-        profileId: agent.profileId,
+        profileId: choice.profileId,
         actionId: work.actionId,
-        ...(agent.resume === undefined ? {} : { resume: agent.resume }),
+        ...(choice.resume === undefined ? {} : { resume: choice.resume }),
       }),
     );
     return undefined;

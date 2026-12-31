@@ -46,7 +46,7 @@ describe("a launch and Claude accounts", () => {
 		expect(billing.claudeAccounts.isOut("claude")).toBe(true);
 
 		billing.claudeLaunchEnv(
-			{ agentId: AGENT, profile: anAgentProfileId("claude") },
+			{ agentId: AGENT, profileId: anAgentProfileId("claude") },
 			undefined,
 		);
 		finish();
@@ -54,7 +54,7 @@ describe("a launch and Claude accounts", () => {
 		expect(
 			billing.claudeAccount({
 				agentId: AGENT,
-				profile: anAgentProfileId("claude"),
+				profileId: anAgentProfileId("claude"),
 			}),
 		).toBe("claude-b");
 		billing.observeBilling(

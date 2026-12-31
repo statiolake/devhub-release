@@ -35,7 +35,7 @@ import { DomainError } from "./domainError.js";
 import { failureText } from "./failure.js";
 import { scrubSecrets } from "./secretShapes.js";
 import { isAgentProfileId } from "./ids.js";
-import { isModelName } from "./agentModel.js";
+import { isEffortName, isModelName } from "./agentModel.js";
 
 export type StateErrorCode =
   | "STATE_IO"
@@ -492,6 +492,7 @@ export const storedAgentName: Read<string> = (where, value, mends) => {
 export const profileId = checked(text, isAgentProfileId, "a profile id");
 
 export const modelName = checked(text, isModelName, "a model's name");
+export const effortName = checked(text, isEffortName, "an effort's name");
 
 /** What the model's own reading makes of it; `undefined` refuses it. */
 export function readAs<T>(

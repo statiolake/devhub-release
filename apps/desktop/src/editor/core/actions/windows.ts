@@ -10,7 +10,7 @@
  * are not numbered.
  */
 
-import type { BufferId } from "../types";
+import type { BufferStart } from "../../../model/editorIds";
 import type { LayoutDirection } from "../../../model/layoutPlaces";
 import {
   closeWindow,
@@ -28,7 +28,7 @@ function focus(ctx: ChangeContext, target: Relative | LayoutDirection): void {
 }
 
 function onPlace(ctx: ChangeContext, verb: string, ...words: string[]): void {
-  const { state, window } = ctx.session;
+  const { state, windowId: window } = ctx.session;
   ctx.session.apply(paneCommand(state, verb, paneOf(window), ...words));
 }
 
@@ -80,12 +80,12 @@ export const bottomWindow = defineAction({
 function split(
   ctx: ChangeContext,
   side: LayoutDirection,
-  buffer?: BufferId | "new",
+  on?: BufferStart,
 ): void {
   ctx.session.apply(
     splitWindow(ctx.session.state, {
       side,
-      ...(buffer === undefined ? {} : { buffer }),
+      ...(on === undefined ? {} : { on }),
       ...(ctx.count === undefined ? {} : { size: ctx.count }),
     }),
   );
@@ -115,7 +115,7 @@ export const newWindow = defineAction({
   english: "New Window",
   keys: [],
   apart: true,
-  run: (ctx) => split(ctx, "down", "new"),
+  run: (ctx) => split(ctx, "down", { kind: "new" }),
 });
 
 export const closeThisWindow = defineAction({

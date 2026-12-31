@@ -26,7 +26,7 @@ const REWIND_HERE = "ここまで巻き戻す";
 const COPY_MESSAGE = "メッセージをコピー";
 
 /** What a message DevHub sent for the person says above it. */
-const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
+export const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   person: undefined,
   injection: "テンプレートから送信",
   command: "devhub コマンドで送信",
@@ -46,15 +46,14 @@ const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
 };
 
 export function PersonBubble({
-  origin,
+  note,
   children,
 }: {
-  /** Where it came from, or the line to say over it (a group's addressees). */
-  readonly origin: SentOrigin | { readonly note: string };
+  /** The line said over it: where it came from (`ORIGIN_NOTES`), a group's addressees. */
+  readonly note: string | undefined;
   /** What the bubble holds; none draws no bubble. */
   readonly children: ReactNode;
 }) {
-  const note = typeof origin === "string" ? ORIGIN_NOTES[origin] : origin.note;
   return (
     <>
       {note === undefined ? null : (
@@ -121,7 +120,7 @@ function AnswerGiven({ answer }: { readonly answer: QuestionAnswer }) {
 export function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
   return (
     <div className="conversation-user" data-origin="person">
-      <PersonBubble origin="person">
+      <PersonBubble note={ORIGIN_NOTES.person}>
         {entry.answers.map((answer, index) => (
           <div key={index} className="conversation-answer">
             <div className="conversation-answer-question">
@@ -228,7 +227,7 @@ function PersonMessageView({
       data-origin={origin}
       data-confirming={(confirming && rewindable) || undefined}
     >
-      <PersonBubble origin={origin}>
+      <PersonBubble note={ORIGIN_NOTES[origin]}>
         {entry.text !== "" ? <SkillText text={entry.text} /> : null}
       </PersonBubble>
       <ImageStrip images={entry.images} />
@@ -283,7 +282,7 @@ export function SendingView({ message }: { readonly message: SendingMessage }) {
         title="送信中…"
         aria-busy="true"
       >
-        <PersonBubble origin={message.origin}>
+        <PersonBubble note={ORIGIN_NOTES[message.origin]}>
           {message.text !== "" ? message.text : null}
         </PersonBubble>
         <ImageStrip images={message.images} />

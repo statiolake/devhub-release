@@ -61,8 +61,12 @@ export const buffer = defineEx({
 });
 
 function step(ctx: ExContext, sign: 1 | -1, arg: string): void {
-  const count = numberArgument(ctx, arg) ?? 1;
-  if (count === "refused") return;
+  const typed = numberArgument(arg);
+  if (typed.kind === "refused") {
+    ctx.error(typed.refusal);
+    return;
+  }
+  const count = typed.value ?? 1;
   if (count === 0) {
     ctx.error(vimError.count);
     return;
@@ -175,13 +179,13 @@ function remove(ctx: ExContext, wipe: boolean): void {
   for (const name of targets) {
     result = andThen(result, (s) => {
       const found = findBuffer(s, name);
-      return found.error === undefined
+      return found.kind === "ok"
         ? deleteBuffers(s, {
-            buffers: [found.buffer],
+            buffers: [found.value],
             force: ctx.command.bang,
             wipe,
           })
-        : failed(s, found.error);
+        : failed(s, found.refusal);
     });
   }
   ctx.session.apply(result);

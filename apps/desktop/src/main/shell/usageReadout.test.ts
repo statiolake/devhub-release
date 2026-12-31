@@ -86,7 +86,7 @@ describe("Claude's API part", () => {
 		await vi.waitFor(() => {
 			expect(redrawSettings).toHaveBeenCalled();
 		});
-		expect(usage.keyState()).toBe("registered");
+		expect(usage.keyState()).toEqual({ kind: "registered" });
 		expect(claude()).toMatchObject({
 			api: { kind: "spend", spendUsd: 0, limitUsd: 20 },
 		});
@@ -101,13 +101,13 @@ describe("Claude's API part", () => {
 		);
 		usage.keyState();
 		await vi.waitFor(() => {
-			expect(usage.keyState()).toBe("registered");
+			expect(usage.keyState()).toEqual({ kind: "registered" });
 		});
 		there = false;
 		redrawSettings.mockClear();
 		usage.secretsChanged();
 		await vi.waitFor(() => {
-			expect(usage.keyState()).toBe("missing");
+			expect(usage.keyState()).toEqual({ kind: "missing" });
 			expect(redrawSettings).toHaveBeenCalled();
 		});
 	});

@@ -104,7 +104,7 @@ export interface SettingsTrustHost
 	readonly untrusted: WorkspaceSettings["untrusted"];
 	onUntrustedChanged(listener: () => void): () => void;
 	/** Trust what `workspace`'s files wait for, when it is still `unit`. */
-	trustWaiting(workspace: WorkspaceId, unit: TrustUnit): void;
+	trustWaiting(workspaceId: WorkspaceId, unit: TrustUnit): void;
 	readonly gitFolders: GitTrusts["list"];
 	onGitFoldersChanged(listener: () => void): () => void;
 }
@@ -423,8 +423,8 @@ function registerIpc(): void {
 			browse: (machine, path) => requireTrust().browse(machine, path),
 			trustParent: (machine, path) => requireTrust().trustParent(machine, path),
 			onUntrusted: () => requireTrust().untrusted(),
-			trustWaiting: (workspace, unit) =>
-				requireTrust().trustWaiting(workspace, unit),
+			trustWaiting: (workspaceId, unit) =>
+				requireTrust().trustWaiting(workspaceId, unit),
 			onGitFolders: () => requireTrust().gitFolders(),
 			askGitFolder: (machine, folder) =>
 				requireTrust().askGitFolder(machine, folder),

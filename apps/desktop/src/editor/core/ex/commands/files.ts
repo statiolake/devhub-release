@@ -66,8 +66,8 @@ function nameEnv(ctx: ExContext): NameEnv {
 
 function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
   const file = resolveFileName(arg, nameEnv(ctx));
-  if (!("error" in file)) return file;
-  ctx.error(file.error);
+  if (file.kind === "ok") return file.value;
+  ctx.error(file.refusal);
   return undefined;
 }
 
@@ -179,7 +179,7 @@ function write(ctx: ExContext, command: ExCommand): void {
     ok(state, [
       {
         type: "writeFile",
-        buffer: entry.number,
+        bufferId: entry.number,
         path,
         ...(partial ? { spans } : {}),
         append,
@@ -266,7 +266,7 @@ export const saveAs = defineEx({
       ok(state, [
         {
           type: "writeFile",
-          buffer: ctx.buffer.id,
+          bufferId: ctx.buffer.id,
           path,
           append: false,
           force: command.bang,
@@ -321,7 +321,9 @@ export const read = defineEx({
     }
     const after = exSpans(ctx, command, ".").map((span) => span.end);
     ctx.session.apply(
-      ok(state, [{ type: "readFileInto", buffer: ctx.buffer.id, path, after }]),
+      ok(state, [
+        { type: "readFileInto", bufferId: ctx.buffer.id, path, after },
+      ]),
     );
   },
 });
@@ -334,7 +336,7 @@ function reedit(
 ): void {
   ctx.session.apply(
     reloadOwnFile(state, {
-      buffer: ctx.buffer.id,
+      bufferId: ctx.buffer.id,
       force: command.bang,
       ...(encoding === undefined ? {} : { encoding }),
     }),
@@ -411,7 +413,7 @@ export const enew = defineEx({
     const here = bufferOf(state, ctx.buffer.id);
     if (isBlankUntitled(here)) return;
     const added = addUntitled(state);
-    ctx.session.apply(editBuffer(added.session, { buffer: added.buffer }));
+    ctx.session.apply(editBuffer(added.session, { bufferId: added.bufferId }));
   },
 });
 

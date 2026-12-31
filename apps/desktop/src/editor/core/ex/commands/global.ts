@@ -116,11 +116,12 @@ function run(
     return;
   }
   const { command } = parsed;
-  const wanted = takePattern(ctx, parsed);
-  if ("error" in wanted) {
-    ctx.error(wanted.error);
+  const checked = takePattern(ctx, parsed);
+  if (checked.kind === "refused") {
+    ctx.error(checked.refusal);
     return;
   }
+  const wanted = checked.value;
   const { pattern, typed, noSmartcase } = wanted;
   const substitute = ctx.get(lastSubstitute);
   ctx.set(lastSubstitute, {

@@ -29,8 +29,8 @@ describe("session windows: made for a place (the Editor's port)", () => {
   it("a window on a new empty buffer when nothing is named, not current until the tree says", () => {
     const made = openWindow(emptySession("/work").session, aWindow(1), {});
     expect(made.effects).toEqual([
-      { type: "loadBuffer", buffer: 1 },
-      { type: "openWindow", window: aWindow(1) },
+      { type: "loadBuffer", bufferId: 1 },
+      { type: "openWindow", windowId: aWindow(1) },
     ]);
     const s = must(made);
     expect(s.current).toBeUndefined();
@@ -43,11 +43,11 @@ describe("session windows: made for a place (the Editor's port)", () => {
     s = noteCursors(s, aWindow(1), oneCaret(AT));
     const made = openWindow(s, aWindow(2), { from: aWindow(1) });
     expect(made.effects).toEqual([
-      { type: "openWindow", window: aWindow(2), from: aWindow(1) },
+      { type: "openWindow", windowId: aWindow(2), from: aWindow(1) },
     ]);
     const t = must(made);
     expect(t.windows.get(aWindow(2))).toMatchObject({
-      buffer: 2,
+      bufferId: 2,
       alternate: 1,
     });
     expect(
@@ -60,10 +60,13 @@ describe("session windows: made for a place (the Editor's port)", () => {
     let s = must(openPath(oneWindow(), { file: machineFile("a") }));
     s = must(openPath(s, { file: machineFile("b") }));
     s = withBuffer(s, { ...bufferOf(s, 1), listed: false });
-    const made = openWindow(s, aWindow(2), { buffer: 1, from: aWindow(1) });
+    const made = openWindow(s, aWindow(2), {
+      on: { kind: "buffer", bufferId: 1 },
+      from: aWindow(1),
+    });
     const t = must(made);
     expect(t.windows.get(aWindow(2))).toMatchObject({
-      buffer: 1,
+      bufferId: 1,
       alternate: 2,
     });
     expect(bufferOf(t, 1).listed).toBe(true);
@@ -79,9 +82,13 @@ describe("session windows: what is asked of the tree", () => {
         words: splitWords("up", 1),
       },
     ]);
-    const fresh = splitWindow(s, { side: "left", buffer: "new", size: 12 });
+    const fresh = splitWindow(s, {
+      side: "left",
+      on: { kind: "new" },
+      size: 12,
+    });
     expect(fresh.effects).toEqual([
-      { type: "loadBuffer", buffer: 2 },
+      { type: "loadBuffer", bufferId: 2 },
       {
         type: "pane",
         words: splitWords("left", 2, ["--focus", "--size", "12"]),
@@ -93,8 +100,8 @@ describe("session windows: what is asked of the tree", () => {
   });
 
   it(":tabnew: a new tab of the tree with a window on a new buffer", () => {
-    expect(tabWindow(oneWindow(), { buffer: "new" }).effects).toEqual([
-      { type: "loadBuffer", buffer: 2 },
+    expect(tabWindow(oneWindow(), { on: { kind: "new" } }).effects).toEqual([
+      { type: "loadBuffer", bufferId: 2 },
       {
         type: "pane",
         words: ["tab", "new", "--kind", "editor", "--buffer", "2", "--focus"],
@@ -117,7 +124,7 @@ describe("session windows: what is asked of the tree", () => {
     expect(closeWindow(s).effects).toEqual([
       {
         type: "afterWrites",
-        then: { kind: "closeWindow", window: aWindow(1), force: false },
+        then: { kind: "closeWindow", windowId: aWindow(1), force: false },
       },
     ]);
   });
@@ -146,9 +153,11 @@ describe("session windows: ended with their places", () => {
   it("the windows go and their buffers stay, hidden and modified; a closed current window leaves none current", () => {
     let s = must(openPath(oneWindow(), { file: machineFile("a") }));
     s = setModified(s, 1, true);
-    s = must(openWindow(s, aWindow(2), { buffer: "new" }));
+    s = must(openWindow(s, aWindow(2), { on: { kind: "new" } }));
     const step = closeWindows(s, [aWindow(1)], false);
-    expect(step.effects).toEqual([{ type: "closeWindow", window: aWindow(1) }]);
+    expect(step.effects).toEqual([
+      { type: "closeWindow", windowId: aWindow(1) },
+    ]);
     const t = must(step);
     expect([...t.windows.keys()]).toEqual([aWindow(2)]);
     expect(t.current).toBeUndefined();
@@ -163,13 +172,15 @@ describe("session windows: ended with their places", () => {
     s = setModified(s, 1, true);
     s = must(openWindow(s, aWindow(2), { from: aWindow(1) })); // 2 on a too
     let step = closeWindows(s, [aWindow(2)], true);
-    expect(step.effects).toEqual([{ type: "closeWindow", window: aWindow(2) }]);
+    expect(step.effects).toEqual([
+      { type: "closeWindow", windowId: aWindow(2) },
+    ]);
     expect(isModified(bufferOf(must(step), 1))).toBe(true);
     step = closeWindows(s, [aWindow(1), aWindow(2)], true);
     expect(step.effects).toEqual([
-      { type: "closeWindow", window: aWindow(1) },
-      { type: "closeWindow", window: aWindow(2) },
-      { type: "unloadBuffer", buffer: 1, discard: true },
+      { type: "closeWindow", windowId: aWindow(1) },
+      { type: "closeWindow", windowId: aWindow(2) },
+      { type: "unloadBuffer", bufferId: 1, discard: true },
     ]);
     expect(bufferOf(must(step), 1)).toMatchObject({
       loaded: false,

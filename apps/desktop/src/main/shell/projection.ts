@@ -126,10 +126,10 @@ export class Projection {
 		const fallback = this.#ports.services.billing.apiFallback;
 		const accounts = this.#ports.services.billing.claudeAccounts;
 		const movedTo = (agentId: AgentId): string | undefined => {
-			const profile = this.#profileIdOf(agentId);
-			return profile === undefined
+			const profileId = this.#profileIdOf(agentId);
+			return profileId === undefined
 				? undefined
-				: accounts.movedTo({ agentId, profile });
+				: accounts.movedTo({ agentId, profileId });
 		};
 		const via = (agentId: AgentId) =>
 			apiBillingOf(fallback.onApi(agentId) ?? false, this.#profileOf(agentId));

@@ -91,9 +91,9 @@ process.stdin.on("data", (chunk) => {
 		const size = pending.readUInt32BE(0);
 		const frame = JSON.parse(pending.subarray(4, 4 + size).toString("utf8"));
 		pending = pending.subarray(4 + size);
-		if (frame.end) continue;
-		if (frame.message === "end") send({ port: frame.port, end: true });
-		else send({ port: frame.port, message: { echo: frame.message } });
+		if (frame.kind === "end") continue;
+		if (frame.message === "end") send({ kind: "end", port: frame.port });
+		else send({ kind: "message", port: frame.port, message: { echo: frame.message } });
 	}
 });
 process.stdin.on("end", () => process.stdout.end(() => process.exit(0)));

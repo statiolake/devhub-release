@@ -1,3 +1,4 @@
+import { CANCELLED, type PickAnswer, rowPicked } from "../../ipc/quickPick.js";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -83,7 +84,10 @@ function fakeWindow() {
 
 function host(
 	filePath: string | undefined,
-	{ there = [], answers = [] }: { there?: string[]; answers?: number[] } = {},
+	{
+		there = [],
+		answers = [],
+	}: { there?: string[]; answers?: PickAnswer[] } = {},
 ) {
 	const asked: string[] = [];
 	const { window, state } = fakeWindow();
@@ -100,7 +104,7 @@ function host(
 			exists: async (path: string) => there.includes(path),
 			ask: async ({ question }: { readonly question: string }) => {
 				asked.push(question);
-				return answers.shift() ?? -1;
+				return answers.shift() ?? CANCELLED;
 			},
 			showSaveDialog: vi.fn(async (options: Electron.SaveDialogOptions) => {
 				dialogs.push(options);
@@ -223,13 +227,16 @@ describe("saving slides as images", () => {
 	it("asks before it writes over files the save dialog was not asked about, saying how many", async () => {
 		const there = ["/tmp/out/deck-01.png", "/tmp/out/deck-02.png"];
 		const slides = { images: [PNG, PNG, PNG], name: "a" };
-		const yes = host("/tmp/out/deck.png", { there, answers: [0] });
+		const yes = host("/tmp/out/deck.png", { there, answers: [rowPicked(0)] });
 		expect(await saveSlideImages(yes.host, slides)).toHaveLength(3);
 		expect(yes.asked).toEqual([
 			"「deck-01.png」など 2 個のファイルがすでにあります。置き換えますか？",
 		]);
 		// The dialog comes again after a refusal, and is given up.
-		const no = host("/tmp/out/deck.png", { there, answers: [1, -1] });
+		const no = host("/tmp/out/deck.png", {
+			there,
+			answers: [rowPicked(1), CANCELLED],
+		});
 		expect(await saveSlideImages(no.host, slides)).toEqual([]);
 		expect(no.dialogs).toHaveLength(2);
 		expect(no.files.size).toBe(0);

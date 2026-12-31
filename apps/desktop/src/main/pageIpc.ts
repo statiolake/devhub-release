@@ -9,7 +9,7 @@
 
 import { ok, refused } from "../model/result.js";
 import { isDevhubPage } from "../model/origins.js";
-import type { WebSessionId } from "./web/webSessions.js";
+import type { WebSessionId } from "../model/ids.js";
 import {
 	type Asker,
 	type Family,
@@ -394,7 +394,8 @@ export function pageIpc(): PageIpc {
 		lateForRegion,
 		saidAsQuit,
 		(channel, given, serve) =>
-			!isStateChannel(channel) && startGate.hold({ channel, given }, serve),
+			!isStateChannel(channel) &&
+			startGate.hold({ kind: "call", channel, given }, serve),
 	);
 	return shared;
 }

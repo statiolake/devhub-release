@@ -14,6 +14,7 @@ import { mkdirSync, realpathSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, expect } from "vitest";
 import { AgentSessions } from "../../src/main/agent/sessions";
+import { agentOfPty } from "../../src/main/pty/ptyServer";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
 import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { localRuntime } from "../../src/main/runtime/registry";
@@ -108,9 +109,7 @@ describe(
       expect((await sessions.list(REMOTE)).map((one) => one.agentId)).toEqual([
         agentId,
       ]);
-      expect((await test.runtime.ptyList()).map((one) => one.id)).toEqual([
-        agentId,
-      ]);
+      expect((await test.runtime.ptyList()).map(agentOfPty)).toEqual([agentId]);
       expect(sessionNames(test.socket)).toEqual([PTY_SESSION]);
     });
   },
@@ -145,18 +144,25 @@ describe(
         const start = test.tmuxRuns();
         const round = await sessions.list(THIS_MACHINE);
         expect(test.tmuxRuns() - start).toBe(1);
-        return round.map((one) => one.agentId).sort();
+        return round;
       };
-      expect(await live()).toEqual([...agentIds].sort());
+      const before = await live();
+      expect(before.map((one) => one.agentId).sort()).toEqual(
+        [...agentIds].sort(),
+      );
 
       // Killed from another terminal: the listing is the only thing that says
       // this Agent has ended.
       tmuxOutside(test.socket, [
         "kill-window",
         "-t",
-        ptyWindowTarget(aPtyId(agentIds[1] as string)),
+        ptyWindowTarget(
+          before.find((one) => one.agentId === agentIds[1])!.ptyId,
+        ),
       ]);
-      expect(await live()).toEqual([agentIds[0], agentIds[2]].sort());
+      expect((await live()).map((one) => one.agentId).sort()).toEqual(
+        [agentIds[0], agentIds[2]].sort(),
+      );
     });
 
     /**
@@ -452,30 +458,26 @@ describe(
         runs: "cli",
       });
 
-      expect(await sessions.list(THIS_MACHINE)).toEqual([
-        { agentId, workspaceId, runs: "cli", title: "" },
-      ]);
-      const window = (await listAgents(test.runtime)).find(
-        (candidate) => candidate.id === aPtyId(agentId),
-      );
+      const [window] = await listAgents(test.runtime);
       expect(window).toMatchObject({
-        owner: OWNER,
+        devhub: OWNER,
         workspaceId,
-        kind: "agent",
+        owner: { kind: "agent", agentId },
       });
+      const ptyId = window!.id;
+      expect(await sessions.list(THIS_MACHINE)).toEqual([
+        { agentId, ptyId, workspaceId, runs: "cli", title: "" },
+      ]);
 
       // The Agent's process, not its window. C-c is a signal only once the
       // command has the pane's terminal as its own (tmux names it then): typed
       // before, on a loaded machine, it is input nobody reads, and the command
       // runs on.
-      await untilRunning(test.socket, ptyWindowTarget(aPtyId(agentId)), [
-        "sh",
-        "sleep",
-      ]);
+      await untilRunning(test.socket, ptyWindowTarget(ptyId), ["sh", "sleep"]);
       tmuxOutside(test.socket, [
         "send-keys",
         "-t",
-        ptyWindowTarget(aPtyId(agentId)),
+        ptyWindowTarget(ptyId),
         "C-c",
       ]);
       await untilGone(sessions, agentId);

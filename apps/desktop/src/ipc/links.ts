@@ -147,7 +147,7 @@ export const LINK_CALLS = family("links", {
 		phone: "acts",
 	}),
 	/** The open Agent running `session` (`onlyNamed`), or `null`. */
-	devhubSessionAgent: call<(session: SessionId) => AgentId | null>({
+	devhubSessionAgent: call<(sessionId: SessionId) => AgentId | null>({
 		heard: takes(["session", session]),
 		phone: "reads",
 	}),

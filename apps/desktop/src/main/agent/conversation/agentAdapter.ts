@@ -7,7 +7,7 @@
 import type { AsideOutcome } from "../../../model/aside.js";
 import type { AsideFork, SessionForkPorts } from "./aside.js";
 import { claudeAside } from "./claude/asideFork.js";
-import { claudeStarted } from "../../../model/cliDefaults.js";
+import { startedOn } from "../../../model/agentModel.js";
 import type {
 	AgentProfile,
 	AcpKind,
@@ -31,7 +31,7 @@ export type AdapterSpec =
 			 * requests: none repeats across restarts.
 			 */
 			readonly bootId: string;
-			/** The model and effort its command line names (`claudeStarted`). */
+			/** The model and effort its command line names (`startedOn`). */
 			readonly started: SessionRuns;
 	  }
 	| ({ readonly kind: "codex" } & Pick<
@@ -58,7 +58,7 @@ export function adapterSpec(
 	const { bootId, cwd, clientVersion, startModes } = context;
 	switch (kind) {
 		case "claude":
-			return { kind, bootId, started: claudeStarted(profile.args) };
+			return { kind, bootId, started: startedOn({ kind, args: profile.args }) };
 		case "codex": {
 			const { resumeThreadId, forkThreadId } = codexStructuredArgs(
 				profile.args,

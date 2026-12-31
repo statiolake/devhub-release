@@ -114,7 +114,7 @@ describe("resuming the agent that did a task's work", () => {
 	const live = {
 		id: anAgentId("dddd4444-0000-4000-8000-000000000000"),
 		name: "128 login fix",
-		session: sessionId("c1aa-0001"),
+		sessionId: sessionId("c1aa-0001"),
 	};
 
 	/** Task 1, linked to the Issue (`issue: false`: to none), its agent stopped on a session. */
@@ -470,7 +470,7 @@ describe("resuming the agent that did a task's work", () => {
 			"プロファイルを替えるには devhub --tell agent restart aaaa1111 --profile <プロファイル>",
 		);
 		expect(open.message).toContain(
-			"モデルを替えるには devhub --tell agent stop aaaa1111 で止めてから、devhub --tell agent resume aaaa1111 --model <モデル> で再開する",
+			"モデルや effort を替えるには devhub --tell agent stop aaaa1111 で止めてから、devhub --tell agent resume aaaa1111 --model <モデル> --effort <effort> で再開する",
 		);
 		const other = setup();
 		worked(other.ports);
@@ -569,9 +569,7 @@ describe("resuming the agent that did a task's work", () => {
 				],
 				self,
 			),
-		).rejects.toThrow(
-			/--model を付けられるのは Claude のプロファイルだけです。'codex'/u,
-		);
+		).rejects.toThrow(/モデル haiku は Claude Code のものなので/u);
 		expect(
 			codex.ports.calls.filter((call) => call.startsWith("resume")),
 		).toEqual([]);
@@ -580,7 +578,10 @@ describe("resuming the agent that did a task's work", () => {
 	it("resumes a session under the --profile it names on that profile's model, saying the one it ran on is not carried over", async () => {
 		const { service, ports } = setup();
 		ports.past.set("claude", [{ ...PAST.claude![0]!, model: "haiku" }]);
-		ports.switchedModels.set("claude", "opus");
+		ports.switchedTo.set("claude", {
+			model: { name: "opus", chosen: false },
+			effort: { name: "medium", chosen: false },
+		});
 		const answer = await viaSocket(
 			service,
 			[
@@ -596,12 +597,12 @@ describe("resuming the agent that did a task's work", () => {
 			self,
 		);
 		expect(ports.calls).toContain(
-			"resume f0000000-0000-4000-8000-000000000001 claude c1aa-0001 model opus (carried on)",
+			"resume f0000000-0000-4000-8000-000000000001 claude c1aa-0001 model opus (carried on) effort medium (carried on)",
 		);
 		expect(answer.message).toContain(
-			"セッションが動いていたモデル haiku は引き継がず、プロファイル claude のモデル opus で動きます。",
+			"セッションが動いていたモデル haiku は引き継がず、プロファイル claude のもので動きます。",
 		);
-		expect(answer.data).toMatchObject({ dropped: "haiku" });
+		expect(answer.data).toMatchObject({ dropped: { model: "haiku" } });
 		const kept = setup();
 		kept.ports.past.set("claude", [{ ...PAST.claude![0]!, model: "haiku" }]);
 		await viaSocket(
@@ -625,7 +626,9 @@ describe("resuming the agent that did a task's work", () => {
 		worked(ports);
 		folderBack(ports, "haiku");
 		withWorkProfile(ports);
-		ports.switchedModels.set("claude-work", "sonnet");
+		ports.switchedTo.set("claude-work", {
+			model: { name: "sonnet", chosen: false },
+		});
 		await viaSocket(
 			service,
 			["--json", "agent", "restart", "%1", "--profile", "claude-work"],
@@ -643,7 +646,7 @@ describe("agent resume %T", () => {
 		const was = {
 			id: anAgentId("dddd4444-0000-4000-8000-000000000000"),
 			name: "128 login fix",
-			session: sessionId("c1aa-0001"),
+			sessionId: sessionId("c1aa-0001"),
 		};
 		ports.service.tasks.bindTask(task.id, was.id);
 		observeAll(ports, [agentAs(was)], BRANCHED);
@@ -679,7 +682,7 @@ describe("agent resume %T", () => {
 		const was = {
 			id: anAgentId("dddd4444-0000-4000-8000-000000000000"),
 			name: "128 login fix",
-			session: sessionId("c1aa-0001"),
+			sessionId: sessionId("c1aa-0001"),
 		};
 		ports.service.tasks.bindTask(task.id, was.id);
 		observeAll(ports, [agentAs(was)], {

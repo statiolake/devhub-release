@@ -50,8 +50,8 @@ describe("the pages an address offers", () => {
 	vi.spyOn(host["ports"], "closedPages").mockReturnValue(
 		["https://d.test/", "https://b.test/"].map(page),
 	);
-	const offered = (tab: PageId) =>
-		host["knownAddresses"](aWorkspaceId("w1"), tab).map((one) => [
+	const offered = (tabId: PageId) =>
+		host["knownAddresses"](aWorkspaceId("w1"), tabId).map((one) => [
 			one.url,
 			one.from,
 		]);

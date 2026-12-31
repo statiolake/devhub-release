@@ -174,8 +174,8 @@ function world(ports: Partial<CliOpensPorts> = {}) {
 		openLink: async (url, target) => {
 			links.push({ url, target });
 		},
-		openFromConversation: async (agent, path, _selection, over) => {
-			told.push({ agentId: agent, path, over: over === true });
+		openFromConversation: async (agentId, path, _selection, over) => {
+			told.push({ agentId, path, over: over === true });
 		},
 		checkLinked: (machine, path) =>
 			checkLinkedFile(runtimeById(machine), path, "this Mac"),
@@ -499,7 +499,7 @@ describe("asked for in one of DevHub's terminals", () => {
 					kind: "new",
 					start: {
 						kind: "editor",
-						editor: { file: { path: file, line: 2, column: 1 } },
+						editor: { on: { kind: "file", path: file, line: 2, column: 1 } },
 					},
 				},
 			},
@@ -525,7 +525,7 @@ describe("asked for in one of DevHub's terminals", () => {
 				onto: "pane-1",
 				what: {
 					kind: "new",
-					start: { kind: "editor", editor: { buffer: "new" } },
+					start: { kind: "editor", editor: { on: { kind: "new" } } },
 				},
 			},
 		]);
@@ -625,7 +625,7 @@ describe("a link in a terminal's output", () => {
 					kind: "new",
 					start: {
 						kind: "editor",
-						editor: { file: { path: file, line: 4, column: 2 } },
+						editor: { on: { kind: "file", path: file, line: 4, column: 2 } },
 					},
 				},
 			},
@@ -643,11 +643,11 @@ describe("a link in a terminal's output", () => {
 
 		expect(await opens.terminalFile(second, "main.ts")).toMatchObject({
 			file: join(other, "main.ts"),
-			surface: { pane: "pane-2", cwd: other },
+			surface: { paneId: "pane-2", cwd: other },
 		});
 		expect(
 			await opens.terminalFile(pageSurfaceKey(PAGE), "main.ts"),
-		).toMatchObject({ file, surface: { pane: "pane-1" } });
+		).toMatchObject({ file, surface: { paneId: "pane-1" } });
 
 		await opens.openTerminalLink(
 			second,

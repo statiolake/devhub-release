@@ -154,8 +154,8 @@ export const PageApp = memo(function PageApp({
         return instance === undefined ? null : (
           <PageHostProvider instance={instance}>
             <BrowserPage
-              tab={pageId}
-              pane={view.pane}
+              tabId={pageId}
+              paneId={view.pane}
               focused={focused}
               slot={slot}
             />
@@ -173,7 +173,7 @@ export const PageApp = memo(function PageApp({
           <>
             <TerminalStatus
               workspaceId={workspaceId}
-              page={pageId}
+              pageId={pageId}
               title={view.title ?? "ターミナル"}
               broadcast={view.broadcast}
               stop={() => {
@@ -309,23 +309,23 @@ function HeldLeader({ visible }: { readonly visible: boolean }) {
   const board = useAgentsPart("board");
   const view = useModel(["snapshot"], ({ snapshot }) => {
     if (snapshot === undefined) return undefined;
-    const leader = snapshot.orchestratorAgentId;
+    const leaderId = snapshot.orchestratorAgentId;
     return {
-      leader,
-      presentation: agentById(snapshot, leader)?.presentation ?? "tui",
+      leader: leaderId,
+      presentation: agentById(snapshot, leaderId)?.presentation ?? "tui",
     };
   });
-  const leader = view?.leader;
+  const leaderId = view?.leader;
   const holds = useMemo(
-    (): readonly AgentId[] => (leader === undefined ? [] : [leader]),
-    [leader],
+    (): readonly AgentId[] => (leaderId === undefined ? [] : [leaderId]),
+    [leaderId],
   );
   if (view === undefined) return null;
-  if (leader === undefined) return <OrchestratorStart board={board} />;
+  if (leaderId === undefined) return <OrchestratorStart board={board} />;
   return (
     <AgentPane
-      activeKey={visible ? agentSurfaceKey(leader) : undefined}
-      page={agentSurfaceKey(leader)}
+      activeKey={visible ? agentSurfaceKey(leaderId) : undefined}
+      page={agentSurfaceKey(leaderId)}
       presentation={view.presentation}
       holds={holds}
     />
@@ -334,7 +334,7 @@ function HeldLeader({ visible }: { readonly visible: boolean }) {
 
 function TerminalStatus({
   workspaceId,
-  page,
+  pageId: page,
   title,
   broadcast,
   stop,
@@ -342,7 +342,7 @@ function TerminalStatus({
   resetGrants,
 }: {
   readonly workspaceId: WorkspaceId;
-  readonly page: PageId;
+  readonly pageId: PageId;
   readonly title: string;
   readonly broadcast: boolean;
   readonly stop: () => void;

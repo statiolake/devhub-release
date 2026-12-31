@@ -116,24 +116,31 @@ describe("per-host grants", () => {
       place: PartPlace,
       approved: readonly Capability[] = [capability],
     ) => accessOf("machine", machine, approved, capability, place, grants);
-    expect(on("clipboard.read", { kind: "local" })).toBe("granted");
-    expect(on("ui.read", remote)).toBe("granted");
-    expect(on("clipboard.read", remote)).toEqual({
-      hostsLine: `"other" = ["clipboard.read"]`,
+    expect(on("clipboard.read", { kind: "local" })).toEqual({
+      kind: "granted",
     });
-    expect(on("clipboard.read", { kind: "remote", hostKey: "build-box" })).toBe(
-      "granted",
-    );
+    expect(on("ui.read", remote)).toEqual({ kind: "granted" });
+    expect(on("clipboard.read", remote)).toEqual({
+      kind: "byHostsLine",
+      line: `"other" = ["clipboard.read"]`,
+    });
+    expect(
+      on("clipboard.read", { kind: "remote", hostKey: "build-box" }),
+    ).toEqual({ kind: "granted" });
     // Not declared, or not approved: nothing grants it.
-    expect(on("terminal", { kind: "local" })).toBe("undeclared");
-    expect(on("clipboard.read", { kind: "local" }, [])).toBe("unapproved");
+    expect(on("terminal", { kind: "local" })).toEqual({ kind: "undeclared" });
+    expect(on("clipboard.read", { kind: "local" }, [])).toEqual({
+      kind: "unapproved",
+    });
   });
 
   it("has a capability of this machine's alone nowhere else, whatever is approved and granted", () => {
     const grants = new Map([["build-box", ["page"] as const]]);
     const on = (place: PartPlace) =>
       accessOf("ui", manifest.parts.ui, ["page"], "page", place, grants);
-    expect(on({ kind: "local" })).toBe("granted");
-    expect(on({ kind: "remote", hostKey: "build-box" })).toBe("notThere");
+    expect(on({ kind: "local" })).toEqual({ kind: "granted" });
+    expect(on({ kind: "remote", hostKey: "build-box" })).toEqual({
+      kind: "notThere",
+    });
   });
 });

@@ -691,10 +691,10 @@ export function createWebBridge(options: {
         "入力内容を破棄する前に、デスクトップで確認します。",
         orchestrator.dropOrchestratorFork(key),
       ),
-    deleteOrchestratorTask: (task, worktree) =>
+    deleteOrchestratorTask: (taskId, worktree) =>
       mayAskOnDesktop(
         "タスクを削除する前に、デスクトップで確認します。",
-        orchestrator.deleteOrchestratorTask(task, worktree),
+        orchestrator.deleteOrchestratorTask(taskId, worktree),
       ),
     ...links,
     openOrchestratorFile: (path, range) =>

@@ -1,8 +1,9 @@
+import { runsOnOf } from "../../../../model/agentModel.js";
 import { ISSUES_TASK_BY_ASSIGN } from "../../../../model/verbCards.js";
 import { type GitHubItem, gitHubItemUrl } from "../../../../model/github.js";
 import {
 	issueLinksIn,
-	onModel,
+	runsOnWords,
 	checkGivenMeta,
 	PROMPT_WHEN_READY,
 } from "../words/agent.js";
@@ -36,7 +37,7 @@ import {
 	startableProfile,
 	requiredManaged,
 	requiredFollowed,
-	modelFits,
+	runsOnFits,
 } from "../startProfile.js";
 import { memberProblem } from "../words/task.js";
 import { refuseMissing } from "../missing.js";
@@ -245,7 +246,7 @@ async function newAgent(
 	requiredManaged(call, command.managed, profile, command.task, missing);
 	if (command.prompt !== undefined)
 		requiredFollowed(profile, "--prompt", missing);
-	modelFits(profile, command.model, missing);
+	runsOnFits(ports, profile, command, missing);
 	const task = command.task === undefined ? undefined : call.task(command.task);
 	const waits = waitSaid(ports, call, task);
 	if (task !== undefined)
@@ -288,7 +289,7 @@ async function newAgent(
 			const agentId = await ports.createAgent(
 				workspace.id,
 				profile!.id,
-				command.model,
+				runsOnOf(command),
 				command.name,
 				context,
 				asker?.held,
@@ -306,12 +307,13 @@ async function newAgent(
 			text: call.bySpeaker(command.prompt, agentId),
 		});
 	return {
-		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${onModel(command.model)}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.number)} に付けました`}${command.prompt === undefined ? "" : `。${PROMPT_WHEN_READY}`}。${waits}`,
+		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${runsOnWords(command)}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.number)} に付けました`}${command.prompt === undefined ? "" : `。${PROMPT_WHEN_READY}`}。${waits}`,
 		data: {
 			agentId,
 			workspaceId: workspace.id,
 			profile: profile!.id,
 			model: command.model ?? profile!.model ?? null,
+			effort: command.effort ?? profile!.effort ?? null,
 			managed,
 			task: bound?.id ?? null,
 		},

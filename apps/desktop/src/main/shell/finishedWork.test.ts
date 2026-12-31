@@ -3,6 +3,7 @@
  * (`taskDeletion`, `autoClose`, `unheldWorkspaces`).
  */
 
+import { rowPicked } from "../../ipc/quickPick.js";
 import { DELETE_A_KEPT_WORKTREE } from "../../model/worktrees.js";
 import { hushed } from "../../model/console.testKit.js";
 import { command as git } from "./gitRepository.testKit.js";
@@ -139,7 +140,7 @@ function world(
 	});
 	const { questions, drawn } = questionsFor((question) =>
 		Promise.resolve(
-			question.rows.findIndex((row) => row.label === options.picks),
+			rowPicked(question.rows.findIndex((row) => row.label === options.picks)),
 		),
 	);
 	const work = new FinishedWork({
@@ -175,7 +176,7 @@ function world(
 					root === worktree,
 			}),
 		unsaved: (id) => (id === String(TREE) ? (options.unsaved?.() ?? []) : []),
-		openedBy: (pane) => options.openers?.[pane],
+		openedBy: (paneId) => options.openers?.[paneId],
 		gitCommand: () => Promise.resolve(git),
 		acts: {
 			closeAgent: (id) => {

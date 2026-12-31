@@ -5,7 +5,7 @@
  * may be closed meanwhile.
  */
 
-import { byExtension, type ExtensionKey } from "../model/page";
+import { byExtension, type ExtensionKey } from "../model/extensionKey";
 import { EXTENSIONS } from "../model/configTables/extensions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { AskButton } from "../shell/components/AskButton";

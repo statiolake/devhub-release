@@ -14,7 +14,7 @@ describe("a browser tab's container, by name", () => {
     const agents: BrowserContainer = {
       kind: "secret",
       number: 3,
-      of: { agent: anAgentId("agent-1"), name: "admin" },
+      of: { agentId: anAgentId("agent-1"), name: "admin" },
     };
     expect(containerLabel(agents, "Claude").short).toBe("Claude:admin");
     expect(containerLabel(agents, "Reviewer").short).toBe("Reviewer:admin");

@@ -2,10 +2,6 @@
  * Dragging a row to somewhere else in the Sidebar: which row is under the
  * pointer, which half of it, and therefore which gap it means. Where a row may
  * go is `model/workspaceOrder.ts`'s, for the pointer and the keyboard alike.
- *
- * A list of n rows has n+1 gaps: a gap is "in front of this row", and the
- * bottom of the list is `undefined`, as `placeWorkspace` and `placeAgent` take
- * it.
  */
 
 import type { UserIntent } from "../../../model/intents";
@@ -20,13 +16,14 @@ import {
 } from "../../../model/sidebarOrder";
 import { type AppSnapshotWire } from "../../../ipc/appShell";
 import {
+  gapBefore,
   moveAgent,
   moveWorkspace,
   placeAgent,
   placeWorkspace,
   siblingsOf,
   type MoveDirection,
-  type RowId,
+  type Gap,
 } from "../../../model/workspaceOrder";
 
 /**
@@ -40,6 +37,12 @@ export type DragSource =
       readonly id: AgentId;
       readonly workspaceId: WorkspaceId;
     };
+
+/** A row, as a place to drop another. */
+export type Row = DragSource;
+
+export const sameRow = (one: Row, other: Row): boolean =>
+  one.kind === other.kind && one.id === other.id;
 
 function agentsOf(
   snapshot: AppSnapshotWire,
@@ -71,28 +74,21 @@ function agentLaneOf(
 export function dropLane(
   snapshot: AppSnapshotWire,
   source: DragSource,
-): readonly RowId[] {
-  if (source.kind === "agent") return agentLaneOf(snapshot, source);
+): readonly Row[] {
+  if (source.kind === "agent")
+    return agentLaneOf(snapshot, source).map((id) => ({
+      kind: "agent",
+      id,
+      workspaceId: source.workspaceId,
+    }));
   return siblingsOf(
     sidebarWorkspaces(snapshot).rows,
     (workspace) => workspace.groupKey,
     source.id,
-  ).map((workspace) => workspace.id);
+  ).map(({ id }) => ({ kind: "workspace", id }));
 }
 
 export type RowHalf = "top" | "bottom";
-
-/** `"none"` is a row that is not a place this may be dropped. */
-export function gapUnder(
-  lane: readonly RowId[],
-  rowId: RowId,
-  half: RowHalf,
-): RowId | undefined | "none" {
-  const at = lane.indexOf(rowId);
-  if (at < 0) return "none";
-  if (half === "top") return rowId;
-  return at + 1 < lane.length ? lane[at + 1] : undefined;
-}
 
 /**
  * Which gap the pointer means over *any* row, forgiving where the group rules
@@ -107,39 +103,37 @@ export function gapUnder(
  * - Scratch, above every other row, is the start of the list for a row that
  *   moves among the top-level rows.
  *
- * Anything else is `"none"`: a group is never split and an Agent never leaves
+ * Anything else is no gap: a group is never split and an Agent never leaves
  * its Workspace.
  */
 export function gapOver(
   snapshot: AppSnapshotWire,
   source: DragSource,
-  lane: readonly RowId[],
-  rowId: RowId,
+  lane: readonly Row[],
+  over: Row,
   half: RowHalf,
-): RowId | undefined | "none" {
-  if (lane.includes(rowId)) return gapUnder(lane, rowId, half);
-  if (lane.length === 0) return "none";
-  if (source.kind === "agent") {
-    return rowId === source.workspaceId ? lane[0] : "none";
-  }
+): Gap<Row> | undefined {
+  const within = lane.findIndex((row) => sameRow(row, over));
+  if (within >= 0) return gapBefore(lane[half === "top" ? within : within + 1]);
+  const first = lane[0];
+  if (first === undefined) return undefined;
+  const start: Gap<Row> = { kind: "before", row: first };
+  if (source.kind === "agent")
+    return over.id === source.workspaceId ? start : undefined;
   const rows = sidebarWorkspaces(snapshot).rows;
-  if (rowId === snapshot.scratchWorkspaceId) {
-    return lane[0] === rows[0]?.id ? lane[0] : "none";
-  }
-  const at = rows.findIndex((row) => row.id === rowId);
-  const target = rows[at];
-  if (target === undefined) return "none";
-  const groupOf = (id: RowId) => rows.find((row) => row.id === id)?.groupKey;
-  const group = target.groupKey;
-  const kin = lane.filter((id) => groupOf(id) === group);
-  if (kin.length === 0) return "none";
-  const indexOf = (id: RowId) => rows.findIndex((row) => row.id === id);
-  const before = kin.filter((id) => indexOf(id) < at);
-  if (before.length === 0) return kin[0];
+  const indexOf = ({ id }: Row) => rows.findIndex((row) => row.id === id);
+  if (over.id === snapshot.scratchWorkspaceId)
+    return indexOf(first) === 0 ? start : undefined;
+  const at = indexOf(over);
+  const group = rows[at]?.groupKey;
+  if (group === undefined) return undefined;
+  const kin = lane.filter((row) => rows[indexOf(row)]?.groupKey === group);
+  if (kin.length === 0) return undefined;
+  const above = kin.findLast((row) => indexOf(row) < at);
   // After the group whose head is above this row: the next row of the lane.
-  const head = before.at(-1)!;
-  const next = lane.indexOf(head) + 1;
-  return next < lane.length ? lane[next] : undefined;
+  return gapBefore(
+    above === undefined ? kin[0] : lane[lane.indexOf(above) + 1],
+  );
 }
 
 /**
@@ -149,13 +143,12 @@ export function gapOver(
  * and above it the start.
  */
 export function gapAtY(
-  lane: readonly { readonly id: RowId; readonly rect: DOMRect }[],
+  lane: readonly { readonly row: Row; readonly rect: DOMRect }[],
   clientY: number,
-): RowId | undefined {
-  for (const { id, rect } of lane) {
-    if (halfOf(rect, clientY) === "top") return id;
-  }
-  return undefined;
+): Gap<Row> {
+  return gapBefore(
+    lane.find(({ rect }) => halfOf(rect, clientY) === "top")?.row,
+  );
 }
 
 /**
@@ -200,6 +193,16 @@ const workspacesReordered = (
 ): Reordering | undefined =>
   order === undefined ? undefined : { kind: "reorder_workspaces", order };
 
+/** `gap` among the rows `idOf` knows; undefined where its row is none of them. */
+function gapAmong<Id>(
+  gap: Gap<Row>,
+  idOf: (row: Row) => Id | undefined,
+): Gap<Id> | undefined {
+  if (gap.kind === "end") return gap;
+  const id = idOf(gap.row);
+  return id === undefined ? undefined : { kind: "before", row: id };
+}
+
 /**
  * Nothing for a row let go in the gap it was already in: an intent would put a
  * revision on the wire for a gesture that changed nothing.
@@ -207,22 +210,30 @@ const workspacesReordered = (
 export function dropIntent(
   snapshot: AppSnapshotWire,
   source: DragSource,
-  before: RowId | undefined,
+  gap: Gap<Row>,
 ): Reordering | undefined {
   if (source.kind === "agent") {
+    const at = gapAmong(gap, (row) =>
+      row.kind === "agent" ? row.id : undefined,
+    );
+    if (at === undefined) return undefined;
     const order = placeAgent(
       agentsOf(snapshot, source.workspaceId),
       agentLaneOf(snapshot, source),
       source.id,
-      before,
+      at,
     );
     return agentsReordered(source.workspaceId, order);
   }
+  const at = gapAmong(gap, (row) =>
+    row.kind === "workspace" ? row.id : undefined,
+  );
+  if (at === undefined) return undefined;
   const order = placeWorkspace(
     sidebarWorkspaces(snapshot).rows,
     (workspace) => workspace.groupKey,
     source.id,
-    before,
+    at,
   );
   return workspacesReordered(order);
 }

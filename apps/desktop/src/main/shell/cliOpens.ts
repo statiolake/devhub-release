@@ -113,7 +113,7 @@ export interface CliOpensPorts extends Omit<PanesWaitPorts, "layout"> {
 interface TerminalSurface {
 	readonly workspace: Workspace;
 	readonly machine: MachineId;
-	readonly pane: PaneId | undefined;
+	readonly paneId: PaneId | undefined;
 	readonly cwd: string | undefined;
 	readonly agentId?: AgentId;
 }
@@ -146,7 +146,7 @@ export class CliOpens {
 			new PanesWait(this.#ports, "空のエディタを開く", asker),
 			machine,
 			request.tty,
-			{ buffer: "new" },
+			{ on: { kind: "new" } },
 			request.terminalMarkerPath,
 		);
 		if (over !== undefined)
@@ -178,12 +178,12 @@ export class CliOpens {
 			start: { kind: "editor", editor },
 		});
 		if (marker === undefined) return {};
-		const window = paneShown(
+		const windowId = paneShown(
 			layout.pages(terminal.workspaceId).layout,
 			paneId,
 		)?.pageId;
-		if (window !== undefined)
-			this.#pageWaits.wait(terminal.workspaceId, window, { marker, machine });
+		if (windowId !== undefined)
+			this.#pageWaits.wait(terminal.workspaceId, windowId, { marker, machine });
 		return { waiting: true };
 	}
 
@@ -231,10 +231,7 @@ export class CliOpens {
 			machine,
 			request.tty,
 			{
-				file: {
-					path: target.path,
-					...position,
-				},
+				on: { kind: "file", path: target.path, ...position },
 			},
 			waitMarkerPath ?? request.terminalMarkerPath,
 		);
@@ -297,7 +294,7 @@ export class CliOpens {
 			return {
 				workspace,
 				machine: this.#ports.agentMachine(agentId),
-				pane: await paneOfAgent(this.#ports.layout(), workspace.id, agentId),
+				paneId: await paneOfAgent(this.#ports.layout(), workspace.id, agentId),
 				cwd: this.#ports.conversationFolders(agentId)[0],
 				agentId,
 			};
@@ -306,7 +303,7 @@ export class CliOpens {
 		const workspace = pageId && model.workspaceWithPage(pageId);
 		if (workspace === undefined) return undefined;
 		let program: PaneProgram | undefined;
-		const pane = await this.#ports
+		const paneId = await this.#ports
 			.layout()
 			.holder(workspace.id, "terminal", (shown) => {
 				if (shown.page.id !== pageId) return false;
@@ -318,7 +315,7 @@ export class CliOpens {
 		return {
 			workspace,
 			machine: workspace.machine,
-			pane,
+			paneId,
 			cwd: at.cwd ?? workspace.root,
 		};
 	}
@@ -363,11 +360,11 @@ export class CliOpens {
 				over && page.kind === "web"
 					? await this.terminalSurface(surfaceKey)
 					: undefined;
-			if (surface?.pane === undefined) {
+			if (surface?.paneId === undefined) {
 				await this.#ports.openLink(link.url, this.#linkTarget(surfaceKey));
 				return;
 			}
-			await this.#ports.layout().push(surface.workspace.id, surface.pane, {
+			await this.#ports.layout().push(surface.workspace.id, surface.paneId, {
 				kind: "new",
 				start: { kind: "browser", url: link.url },
 			});
@@ -390,12 +387,12 @@ export class CliOpens {
 			);
 			return;
 		}
-		if (over && surface.pane !== undefined) {
-			await this.#ports.layout().push(surface.workspace.id, surface.pane, {
+		if (over && surface.paneId !== undefined) {
+			await this.#ports.layout().push(surface.workspace.id, surface.paneId, {
 				kind: "new",
 				start: {
 					kind: "editor",
-					editor: { file: { path: file, ...selection } },
+					editor: { on: { kind: "file", path: file, ...selection } },
 				},
 			});
 			return;
@@ -623,9 +620,10 @@ export function answerTerminalLinks(
 			(await opens.terminalFile(surfaceKey, path)) !== undefined,
 		terminalIssueContext: async (surfaceKey) => {
 			const { workspaces } = repositories();
-			const workspace = (await opens.terminalSurface(surfaceKey))?.workspace.id;
+			const workspaceId = (await opens.terminalSurface(surfaceKey))?.workspace
+				.id;
 			return {
-				current: repositoryOf({ workspaces }, workspace)?.issueRepository,
+				current: repositoryOf({ workspaces }, workspaceId)?.issueRepository,
 				known: knownRepositories(workspaces),
 			};
 		},

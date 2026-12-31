@@ -33,7 +33,7 @@ function historyDirectionFor(
 	return undefined;
 }
 
-const PAGE: KeySurface = { url: "https://example.com/docs" };
+const PAGE: KeySurface = { kind: "page", url: "https://example.com/docs" };
 
 function stroke(key: string, overrides: Partial<KeyInput> = {}): KeyInput {
 	return aKeyInput({
@@ -126,18 +126,23 @@ describe("where input makes a place for Back and Forward", () => {
 			"task-manager.html",
 			"token-manager.html",
 		]) {
-			expect(isDestinationSurface({ url: `${SHELL_ORIGIN}/${page}` })).toBe(
-				false,
-			);
+			expect(
+				isDestinationSurface({ kind: "page", url: `${SHELL_ORIGIN}/${page}` }),
+			).toBe(false);
 		}
 	});
 
 	it("is not a Web Inspector or a blank page", () => {
 		expect(
-			isDestinationSurface({ url: "devtools://devtools/bundled/x.html" }),
+			isDestinationSurface({
+				kind: "page",
+				url: "devtools://devtools/bundled/x.html",
+			}),
 		).toBe(false);
-		expect(isDestinationSurface({ url: "" })).toBe(false);
-		expect(isDestinationSurface({ url: "about:blank" })).toBe(false);
+		expect(isDestinationSurface({ kind: "page", url: "" })).toBe(false);
+		expect(isDestinationSurface({ kind: "page", url: "about:blank" })).toBe(
+			false,
+		);
 	});
 });
 

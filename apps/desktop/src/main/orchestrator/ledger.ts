@@ -266,7 +266,7 @@ export class Ledger {
 		store.unmute(task.id, (one) => ended.includes(one));
 		for (const one of ended)
 			this.ports.host.log(
-				`[suppress] ${taskMark(task.number)}: the mute of ${one.event}${one.subject === "" ? "" : ` on ${one.subject}`} is over: its condition was read false (muted by ${store.raisedMark(one.by)})`,
+				`[suppress] ${taskMark(task.number)}: the mute of ${one.event}${one.cardId === undefined ? "" : ` on ${one.cardId}`} is over: its condition was read false (muted by ${store.raisedMark(one.by)})`,
 			);
 	}
 

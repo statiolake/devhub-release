@@ -13,7 +13,7 @@ import type { Mounted } from "./editorWindows";
 import type { Loaded } from "./loaded";
 
 interface KeptView {
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   readonly gen: number;
   readonly state: monaco.editor.ICodeEditorViewState | null;
 }
@@ -24,26 +24,26 @@ export class WindowViews {
   private readonly restored = new Map<PageId, EditorViewWire>();
 
   constructor(before: EditorStartWire["views"]) {
-    for (const view of before ?? []) this.restored.set(view.window, view);
+    for (const view of before ?? []) this.restored.set(view.windowId, view);
   }
 
   keep(m: Mounted): void {
-    this.kept.set(m.window, viewOf(m));
+    this.kept.set(m.windowId, viewOf(m));
   }
 
   /** `shown`: the editor of `from`, while it has one. */
-  copy(from: PageId, window: PageId, shown: Mounted | undefined): void {
+  copy(from: PageId, windowId: PageId, shown: Mounted | undefined): void {
     const view = shown ? viewOf(shown) : this.kept.get(from);
-    if (view) this.kept.set(window, view);
+    if (view) this.kept.set(windowId, view);
   }
 
-  closed(window: PageId): void {
-    this.kept.delete(window);
+  closed(windowId: PageId): void {
+    this.kept.delete(windowId);
   }
 
-  wiped(buffer: BufferId): void {
-    for (const [window, kept] of this.kept)
-      if (kept.buffer === buffer) this.kept.delete(window);
+  wiped(bufferId: BufferId): void {
+    for (const [windowId, kept] of this.kept)
+      if (kept.bufferId === bufferId) this.kept.delete(windowId);
   }
 
   /**
@@ -51,19 +51,19 @@ export class WindowViews {
    * (`keepRestoredScroll`).
    */
   take(
-    window: PageId,
+    windowId: PageId,
     loaded: Loaded,
     editor: monaco.editor.IStandaloneCodeEditor,
   ): monaco.editor.ICodeEditorViewState | undefined {
-    const kept = this.kept.get(window);
-    const restored = this.restored.get(window);
-    this.kept.delete(window);
-    this.restored.delete(window);
-    if (kept && kept.buffer === loaded.number && kept.gen === loaded.gen) {
+    const kept = this.kept.get(windowId);
+    const restored = this.restored.get(windowId);
+    this.kept.delete(windowId);
+    this.restored.delete(windowId);
+    if (kept && kept.bufferId === loaded.number && kept.gen === loaded.gen) {
       editor.restoreViewState(kept.state);
       return undefined;
     }
-    if (restored?.buffer !== loaded.number) return undefined;
+    if (restored?.bufferId !== loaded.number) return undefined;
     const state = restored.state as monaco.editor.ICodeEditorViewState;
     editor.restoreViewState(state);
     return state;
@@ -75,21 +75,26 @@ export class WindowViews {
    */
   all(mounted: ReadonlyMap<PageId, Mounted>): EditorViewWire[] {
     const views = new Map<PageId, EditorViewWire>();
-    for (const [window, restored] of this.restored) views.set(window, restored);
-    for (const [window, kept] of this.kept)
+    for (const [windowId, restored] of this.restored)
+      views.set(windowId, restored);
+    for (const [windowId, kept] of this.kept)
       if (kept.state !== null)
-        views.set(window, { window, buffer: kept.buffer, state: kept.state });
-    for (const [window, m] of mounted) {
+        views.set(windowId, {
+          windowId,
+          bufferId: kept.bufferId,
+          state: kept.state,
+        });
+    for (const [windowId, m] of mounted) {
       const state = viewStateNow(m.editor);
       if (state !== null)
-        views.set(window, { window, buffer: m.buffer, state });
+        views.set(windowId, { windowId, bufferId: m.bufferId, state });
     }
     return [...views.values()];
   }
 }
 
 const viewOf = (m: Mounted): KeptView => ({
-  buffer: m.buffer,
+  bufferId: m.bufferId,
   gen: m.gen,
   state: m.editor.saveViewState(),
 });

@@ -38,7 +38,7 @@ const KEY = "sk-ant-api03-SECRETVALUE";
 
 const facts: ApiLineFacts = {
   enabled: true,
-  key: "registered",
+  key: { kind: "registered" },
   source: secretRef(DEFAULT_API_KEY),
   limitUsd: 100,
   credit: {
@@ -133,8 +133,8 @@ describe("the API part of the Usage popup", () => {
   it("says each state in a short supplement", () => {
     const say = (more: Partial<ApiLineFacts>) =>
       apiSupplement(apiUsageLine({ ...facts, ...more })!);
-    expect(say({ key: "missing" })).toBe("使用不可 · API キーが必要");
-    expect(say({ key: { unread: "locked" } })).toBe(
+    expect(say({ key: { kind: "missing" } })).toBe("使用不可 · API キーが必要");
+    expect(say({ key: { kind: "unread", why: "locked" } })).toBe(
       "使用不可 · API キーを読めない",
     );
     expect(say({ limitUsd: 0 })).toBe("上限に到達 · 月間上限 $0");
@@ -228,12 +228,12 @@ describe("the API part of the Usage popup", () => {
   it("offers to register the key it needs, by a button the keyboard reaches", () => {
     const line = apiUsageLine({
       ...facts,
-      key: "missing",
+      key: { kind: "missing" },
       source: secretRef("devhub://work/anthropic-api-key"),
     })!;
     expect(line).toEqual({
       kind: "no-api-key",
-      register: "devhub://work/anthropic-api-key",
+      remedy: { kind: "register", at: "devhub://work/anthropic-api-key" },
     });
     const { container } = popup([apiMeter(line)]);
     const button = screen.getByRole("button", { name: REGISTER_SECRET });
@@ -248,11 +248,17 @@ describe("the API part of the Usage popup", () => {
   it("registers under DevHub's own name when the settings name no key", () => {
     expect(
       apiUsageLine({ ...facts, key: undefined, source: undefined }),
-    ).toEqual({ kind: "no-api-key", register: DEFAULT_API_KEY });
+    ).toEqual({
+      kind: "no-api-key",
+      remedy: { kind: "register", at: DEFAULT_API_KEY },
+    });
   });
 
   it("says why one that may be there cannot be read, with the button that reads it once more", () => {
-    const line = apiUsageLine({ ...facts, key: { unread: "it is locked" } })!;
+    const line = apiUsageLine({
+      ...facts,
+      key: { kind: "unread", why: "it is locked" },
+    })!;
     popup([apiMeter(line)]);
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: RETRY_LABEL }));
@@ -267,7 +273,7 @@ describe("the API part of the Usage popup", () => {
 
   it("never carries a key value, in any state", () => {
     const states = [
-      apiUsageLine({ ...facts, key: "missing" }),
+      apiUsageLine({ ...facts, key: { kind: "missing" } }),
       apiUsageLine({ ...facts, limitUsd: 0 }),
       apiUsageLine(facts),
       apiUsageLine({

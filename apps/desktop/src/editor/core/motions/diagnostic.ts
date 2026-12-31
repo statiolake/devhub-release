@@ -12,7 +12,7 @@ import type { MotionContext } from "../context";
 import { clampPos } from "../cursors";
 import type { Diagnostic } from "../../../model/languageRequests";
 import { serves } from "../languageFeatures";
-import { defineMotion } from "../registry";
+import { defineMotion, landsOn } from "../registry";
 import { comparePos, posEquals, rangeStart } from "../types";
 import { stopFrom } from "../stops";
 import type { Pos } from "../types";
@@ -63,7 +63,7 @@ function relative(id: string, keys: readonly string[], direction: 1 | -1) {
     run(ctx, cursor, count) {
       const list = stops(ctx);
       if (list === undefined) return undefined;
-      return stopFrom(list, cursor.head, direction, count, comparePos);
+      return landsOn(stopFrom(list, cursor.head, direction, count, comparePos));
     },
   });
 }
@@ -78,7 +78,7 @@ function end(id: string, key: string, last: boolean) {
     run(ctx) {
       const list = stops(ctx);
       if (list === undefined) return undefined;
-      return last ? list[list.length - 1] : list[0];
+      return landsOn(last ? list[list.length - 1] : list[0]);
     },
   });
 }

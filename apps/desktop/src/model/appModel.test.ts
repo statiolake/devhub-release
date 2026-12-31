@@ -1809,7 +1809,7 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     const tabOfA = () => tabWith(model.layout(WS_A), paneOfA())!.id;
     const first = paneOfA();
     const firstTab = tabOfA();
-    model.setOrchestratorRoot("/dev/elsewhere");
+    model.setOrchestrator({ root: "/dev/elsewhere" });
     arrange(
       model,
       WS_A,
@@ -1819,8 +1819,8 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     );
     // The leader for a while, on the Orchestrator row; then an Agent of its
     // Workspace again, in a tab of its own. The tab it was in is still there.
-    model.setOrchestratorAgent(AG_A);
-    model.setOrchestratorAgent(undefined);
+    model.setOrchestrator({ root: "/dev/elsewhere", agentId: AG_A });
+    model.setOrchestrator({ root: "/dev/elsewhere" });
     expect(tabOfA()).not.toBe(firstTab);
     expect(model.layout(WS_A)!.tabs[0]!.id).toBe(firstTab);
     model.selectContext(agentA, "explicit");
@@ -1836,17 +1836,17 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 
 describe("an Agent's pane in its Workspace's tree", () => {
   /** The tab of its own the Agent's pane is, by its place; -1: it has none. */
-  const agentPlace = (model: AppModel, agent: AgentId) => {
+  const agentPlace = (model: AppModel, agentId: AgentId) => {
     const pages = model.pages(WS_A);
     const index = pages.layout!.tabs.findIndex(
       ({ root }) =>
-        root.kind === "pane" && agentIn(pages, root.id, undefined) === agent,
+        root.kind === "pane" && agentIn(pages, root.id, undefined) === agentId,
     );
     return { index, id: pages.layout!.tabs[index]?.root.id };
   };
-  const paneOf = (model: AppModel, agent: AgentId): PaneId => {
+  const paneOf = (model: AppModel, agentId: AgentId): PaneId => {
     const pages = model.pages(WS_A);
-    return paneHolding(pages.layout, pageOfAgent(pages, agent)!.id)!.id;
+    return paneHolding(pages.layout, pageOfAgent(pages, agentId)!.id)!.id;
   };
 
   it("takes a new Agent in as a tab of its own, given the keys", () => {
@@ -1946,7 +1946,7 @@ describe("an Agent's pane in its Workspace's tree", () => {
     addRunningAgent(model, WS_A, AG_B, codex);
     model.agentExited(AG_B);
     expect(shownIn(model, WS_A)).toEqual([AG_A]);
-    model.setOrchestratorAgent(AG_A);
+    model.setOrchestrator({ root: "/orchestrator", agentId: AG_A });
     // One tab, locked and first: the board, and the leader's pane.
     const led = model.layout(WS_A)!;
     expect(led.tabs).toHaveLength(1);
@@ -1983,8 +1983,8 @@ describe("an Agent's pane in its Workspace's tree", () => {
     );
     // No longer the orchestrator's: taken back in by its Workspace's tree,
     // which has no locked tab any more.
-    model.setOrchestratorRoot("/dev/elsewhere");
-    model.setOrchestratorAgent(undefined);
+    model.setOrchestrator({ root: "/dev/elsewhere", agentId: AG_A });
+    model.setOrchestrator({ root: "/dev/elsewhere" });
     const after = model.layout(WS_A)!;
     expect(after.tabs.some((tab) => tab.locked === true)).toBe(false);
     expect(agentPlace(model, AG_A).index).toBe(0);
@@ -1993,8 +1993,8 @@ describe("an Agent's pane in its Workspace's tree", () => {
   it("keeps the widths of the saved locked tab at a start, before and after it is told where the Orchestrator is", () => {
     const saved = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(saved, WS_A, AG_A, codex);
-    saved.setOrchestratorRoot("/dev/a");
-    saved.setOrchestratorAgent(AG_A);
+    saved.setOrchestrator({ root: "/dev/a" });
+    saved.setOrchestrator({ root: "/dev/a", agentId: AG_A });
     const layout = saved.layout(WS_A)!;
     const root = layout.tabs[0]!.root;
     if (root.kind !== "split") throw new Error("the locked tab is two panes");
@@ -2023,32 +2023,35 @@ describe("an Agent's pane in its Workspace's tree", () => {
         : [];
     };
     expect(widths()).toEqual([1.5, 3.5]);
-    model.setOrchestratorRoot("/dev/a");
+    // It leads from another folder than the settings'.
+    model.setOrchestrator({ root: "/dev/elsewhere", agentId: AG_A });
     expect(widths()).toEqual([1.5, 3.5]);
-    model.setOrchestratorAgent(AG_A);
-    expect(widths()).toEqual([1.5, 3.5]);
+    expect(model.pages(WS_A)).toEqual({
+      ...saved.pages(WS_A),
+      layout: dragged,
+    });
   });
 
   it("keeps the locked tab on the Workspace at the orchestrator's folder with no leader: the leader's pane holds no Agent", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    model.setOrchestratorRoot("/dev/a");
+    model.setOrchestrator({ root: "/dev/a" });
     const layout = model.layout(WS_A)!;
     expect(layout.tabs[0]!.locked).toBe(true);
     // The Agent that was there keeps its own tab, after it.
     expect(shownIn(model, WS_A)).toEqual(["board", "leader", AG_A]);
     expect(placeOnScreen(layout)).toBe(1);
     // A leader assigned: the same pane shows it, and its own tab goes.
-    const pane = allPanes(layout)[1]!.id;
+    const paneId = allPanes(layout)[1]!.id;
     const leading = () =>
-      agentIn(model.pages(WS_A), pane, model.orchestratorAgentId);
+      agentIn(model.pages(WS_A), paneId, model.orchestratorAgentId);
     expect(leading()).toBeUndefined();
-    model.setOrchestratorAgent(AG_A);
+    model.setOrchestrator({ root: "/dev/a", agentId: AG_A });
     expect(shownIn(model, WS_A)).toEqual(["board", "leader"]);
     expect(leading()).toBe(AG_A);
     // The folder moved away: an ordinary Workspace again once no leader is its.
-    model.setOrchestratorAgent(undefined);
-    model.setOrchestratorRoot("/dev/elsewhere");
+    model.setOrchestrator({ root: "/dev/a" });
+    model.setOrchestrator({ root: "/dev/elsewhere" });
     expect(model.layout(WS_A)!.tabs.some((tab) => tab.locked === true)).toBe(
       false,
     );

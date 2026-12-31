@@ -3,7 +3,7 @@
  * (`docs/extensions.md`, "Packaging, versions, updates").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { forgetApprovalTitle } from "../../model/commands.js";
 import { isSha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";

@@ -18,8 +18,11 @@ const { editingCommandFor, EDITING_COMMAND_GROUPS } = await import(
 	"./editingCommands.js"
 );
 
-const SETTINGS: KeySurface = { url: "devhub-app://shell/settings.html" };
-const PAGE: KeySurface = { url: "https://example.com/" };
+const SETTINGS: KeySurface = {
+	kind: "page",
+	url: "devhub-app://shell/settings.html",
+};
+const PAGE: KeySurface = { kind: "page", url: "https://example.com/" };
 
 function stroke(key: string, modifiers: Partial<KeyInput> = {}): KeyInput {
 	return aKeyInput({
@@ -93,11 +96,13 @@ describe("the keys DevHub does not claim", () => {
 	it("leaves a surface DevHub did not serve alone", () => {
 		expect(
 			editingCommandFor(
-				{ url: "devtools://devtools/bundled/x.html" },
+				{ kind: "page", url: "devtools://devtools/bundled/x.html" },
 				stroke("a"),
 			),
 		).toBeUndefined();
-		expect(editingCommandFor({ url: "" }, stroke("a"))).toBeUndefined();
+		expect(
+			editingCommandFor({ kind: "page", url: "" }, stroke("a")),
+		).toBeUndefined();
 	});
 
 	it("matches modifiers exactly", () => {

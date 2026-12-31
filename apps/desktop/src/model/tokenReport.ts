@@ -59,9 +59,9 @@ export interface SessionOwner {
 
 export function ownerRole(
   agent: { readonly id?: AgentId; readonly managed: boolean },
-  orchestrator: AgentId | undefined,
+  orchestratorId: AgentId | undefined,
 ): SessionOwner["role"] {
-  if (agent.id !== undefined && agent.id === orchestrator)
+  if (agent.id !== undefined && agent.id === orchestratorId)
     return "orchestrator";
   return agent.managed ? "worker" : "unmanaged";
 }

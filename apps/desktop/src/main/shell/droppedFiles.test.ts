@@ -1,3 +1,4 @@
+import { rowPicked } from "../../ipc/quickPick.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	sshHost,
@@ -23,7 +24,9 @@ function ports(
 	asked: readonly QuickPickRequestWire[];
 	copied: (readonly string[])[];
 } {
-	const { questions, drawn } = questionsFor(() => Promise.resolve(answer));
+	const { questions, drawn } = questionsFor(() =>
+		Promise.resolve(rowPicked(answer)),
+	);
 	const copied: (readonly string[])[] = [];
 	return {
 		asked: drawn,

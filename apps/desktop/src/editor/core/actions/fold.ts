@@ -248,7 +248,7 @@ function foldMotion(
         if (next === undefined) break;
         at = next;
       }
-      return at === undefined ? undefined : lineStart(at);
+      return at === undefined ? undefined : { pos: lineStart(at) };
     },
   });
 }

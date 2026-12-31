@@ -307,8 +307,10 @@ function agent(on: With) {
 			return api === true;
 		},
 		claudeAccount: () => account,
-		claudeLaunchEnv: (agent, session) => {
-			did.push(`account of ${agent.profile} for ${session ?? "a new session"}`);
+		claudeLaunchEnv: (agent, sessionId) => {
+			did.push(
+				`account of ${agent.profileId} for ${sessionId ?? "a new session"}`,
+			);
 			account = next ?? account;
 			return accountEnv();
 		},
@@ -449,7 +451,7 @@ async function roads(on: With) {
 			.asides()
 			.then((asides) =>
 				asides.fork({
-					session: SESSION,
+					sessionId: SESSION,
 					message: "why?",
 					model: undefined,
 					effort: undefined,
@@ -1035,7 +1037,7 @@ describe("what a GUI Agent's CLI is started as", () => {
 		const asides = await one.asides();
 		await expect(
 			asides.fork({
-				session: SESSION,
+				sessionId: SESSION,
 				message: "why?",
 				model: undefined,
 				effort: undefined,

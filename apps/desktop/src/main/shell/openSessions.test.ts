@@ -101,7 +101,7 @@ describe("what an Agent leaves as it closes", () => {
 			readBack: async () => ({ sessionId: SESSION, carries: ["line"] }),
 		});
 		expect(await sessions.leaving(AGENT)).toEqual({
-			session: SESSION,
+			sessionId: SESSION,
 			carries: ["line"],
 		});
 	});
@@ -112,7 +112,7 @@ describe("what an Agent leaves as it closes", () => {
 			readBack: () => Promise.reject(new Error("too slow")),
 		});
 		expect(await failing.sessions.leaving(AGENT)).toEqual({
-			session: "known",
+			sessionId: "known",
 			carries: [],
 			unread: true,
 		});
@@ -122,7 +122,7 @@ describe("what an Agent leaves as it closes", () => {
 	it("is nothing of a CLI whose sessions are not gone on with", async () => {
 		const { sessions } = world(session, { kind: "custom" });
 		expect(await sessions.leaving(AGENT)).toEqual({
-			session: undefined,
+			sessionId: undefined,
 			carries: [],
 		});
 	});

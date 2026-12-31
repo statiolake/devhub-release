@@ -86,19 +86,19 @@ function useThreadActions(
       readEmbedFile: (path) => bridge.readEscalationEmbed(path),
       embedSignature: (path) => bridge.escalationEmbedSignature(path),
       openFile: (path, range) => {
-        const workspace = workspaceHolding(places.workspaces, path);
-        if (workspace !== undefined)
-          return bridge.openLinkedFile(workspace, path, range);
+        const workspaceId = workspaceHolding(places.workspaces, path);
+        if (workspaceId !== undefined)
+          return bridge.openLinkedFile(workspaceId, path, range);
         return bridge.openOrchestratorFile(path, range);
       },
       // In the browser of the open Workspace that holds it, else the
       // Orchestrator row's.
       openFileIn: (path, where) => {
-        const workspace = workspaceHolding(places.workspaces, path);
+        const workspaceId = workspaceHolding(places.workspaces, path);
         return bridge.openFileInBrowser(
           path,
           where,
-          workspace === undefined ? undefined : { workspaceId: workspace },
+          workspaceId === undefined ? undefined : { workspaceId },
         );
       },
       reportFailure,

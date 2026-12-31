@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { CANCELLED } from "../../ipc/quickPick";
 import type { ChildIdentity } from "../../model/windowLayout";
 import {
   aWorkspaceId,
@@ -45,7 +46,7 @@ const BRIDGE = fakeOf<PageHostBridge>("PageHostBridge", {
     hostState = listener;
     return () => undefined;
   },
-  askPage: () => Promise.resolve(-1),
+  askPage: () => Promise.resolve(CANCELLED),
   tellPage: () => Promise.resolve(),
   writeClipboard: () => Promise.resolve(),
   frames: {
@@ -351,7 +352,7 @@ describe("an extension's page in a pane", () => {
     const asked: QuickPickRequestWire[] = [];
     pageHostSurface(AREA).ask = (request: QuickPickRequestWire) => {
       asked.push(request);
-      return Promise.resolve(-1);
+      return Promise.resolve(CANCELLED);
     };
     draw(
       <ExtensionPageFrame

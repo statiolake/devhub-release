@@ -130,33 +130,37 @@ export function notGivenWords(
     : `GitHub の検索が返さなかった項目 ${String(github.notGiven)} 件 (前に読めたものはそのときの内容、ほかは未読。1 回の検索が返すのは 1,000 件まで。タスクにリンクすれば読む)`;
 }
 
+type NextPoll =
+  | { readonly kind: "at"; readonly at: number }
+  | { readonly kind: "atOnce" };
+
 /**
  * The last and the next poll, as the GitHub card and `orchestrator
  * status` say them: the last request's send time and how it went, and when
  * the next is to be sent — never shown before the last: while one is out,
- * or when the next follows it at once, "right after this one".
+ * or when the next follows it at once, `atOnce`.
  */
 export function pollTimes(
   github: Pick<GitHubStanding, "state" | "lastAt" | "lastOutcome" | "nextAt">,
 ): {
   readonly last?: Omit<FreshnessRound, "problem">;
-  readonly next?: number | "right after this one";
+  readonly next?: NextPoll;
 } {
   const { lastAt, lastOutcome, nextAt } = github;
   const last =
     lastAt === undefined
       ? undefined
       : { at: lastAt, outcome: lastOutcome ?? "ok" };
-  const next =
+  const next: NextPoll | undefined =
     github.state !== "active"
       ? undefined
       : lastOutcome === "in_flight"
-        ? ("right after this one" as const)
+        ? { kind: "atOnce" }
         : nextAt === undefined
           ? undefined
           : lastAt !== undefined && nextAt <= lastAt
-            ? ("right after this one" as const)
-            : nextAt;
+            ? { kind: "atOnce" }
+            : { kind: "at", at: nextAt };
   return {
     ...(last === undefined ? {} : { last }),
     ...(next === undefined ? {} : { next }),

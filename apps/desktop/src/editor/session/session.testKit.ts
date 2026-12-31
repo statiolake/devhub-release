@@ -4,8 +4,8 @@ import type { Session } from "./model";
 
 export function setModified(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   modified: boolean,
 ): Session {
-  return updateBuffer(session, buffer, { text: { modified } });
+  return updateBuffer(session, bufferId, { text: { modified } });
 }

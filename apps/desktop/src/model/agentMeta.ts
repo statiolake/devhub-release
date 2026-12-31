@@ -6,6 +6,7 @@
  * value one line of text, and an Agent carries a bounded number of them.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import { Refusal } from "./refusal.js";
 import { lineProblem } from "./textLimits.js";
 
@@ -79,11 +80,14 @@ export const pairsOf = (meta: AgentMeta): readonly AgentMetaPair[] =>
   Object.entries(meta).map(([key, value]) => ({ key, value }));
 
 /** `KEY=VALUE`, as `--meta` takes it: the first `=` splits. */
-export function parseMetaPair(text: string): AgentMetaPair | string {
+export function parseMetaPair(text: string): Result<AgentMetaPair> {
   const at = text.indexOf("=");
   if (at <= 0)
-    return `--meta には KEY=VALUE を渡してください (${JSON.stringify(text)} ではなく)。`;
+    return refused(
+      `--meta には KEY=VALUE を渡してください (${JSON.stringify(text)} ではなく)。`,
+    );
   const key = text.slice(0, at);
   const value = text.slice(at + 1);
-  return metaKeyProblem(key) ?? metaValueProblem(value) ?? { key, value };
+  const problem = metaKeyProblem(key) ?? metaValueProblem(value);
+  return problem === undefined ? ok({ key, value }) : refused(problem);
 }

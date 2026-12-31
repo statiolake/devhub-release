@@ -35,17 +35,14 @@ export type SmartButtonsEdge = "top" | "side";
  * its right edge), `along` pixels in from its right (top) or bottom (side).
  */
 export interface SmartButtonsAnchored {
-  readonly anchored: SmartButtonsEdge;
+  readonly kind: "anchored";
+  readonly edge: SmartButtonsEdge;
   readonly along: number;
 }
 
-export type SmartButtonsSpot = SmartButtonsOffset | SmartButtonsAnchored;
-
-export function isAnchoredSpot(
-  spot: SmartButtonsSpot,
-): spot is SmartButtonsAnchored {
-  return "anchored" in spot;
-}
+export type SmartButtonsSpot =
+  | (SmartButtonsOffset & { readonly kind: "free" })
+  | SmartButtonsAnchored;
 
 export interface SmartButtonsPlacement {
   readonly gui?: SmartButtonsSpot;
@@ -67,28 +64,25 @@ export function isSmartButtonsOffset(value: SmartButtonsOffset): boolean {
 }
 
 export function isSmartButtonsSpot(value: SmartButtonsSpot): boolean {
-  if (isAnchoredSpot(value)) {
-    return (
-      (value.anchored === "top" || value.anchored === "side") &&
-      isPixels(value.along) &&
-      Object.keys(value).length === 2
-    );
-  }
-  return isSmartButtonsOffset(value);
+  return value.kind === "anchored"
+    ? (value.edge === "top" || value.edge === "side") && isPixels(value.along)
+    : isSmartButtonsOffset(value);
 }
 
 /** A spot as a page or the state file says it; undefined where it is none. */
 export function smartButtonsSpot(given: unknown): SmartButtonsSpot | undefined {
   if (typeof given !== "object" || given === null) return undefined;
-  const spot = copySpot(given as SmartButtonsSpot);
+  const said = given as SmartButtonsSpot;
+  if (said.kind !== "anchored" && said.kind !== "free") return undefined;
+  const spot = copySpot(said);
   return isSmartButtonsSpot(spot) ? spot : undefined;
 }
 
 /** Nothing but the spot's own fields (for the wire and the file). */
 export function copySpot(spot: SmartButtonsSpot): SmartButtonsSpot {
-  return isAnchoredSpot(spot)
-    ? { anchored: spot.anchored, along: spot.along }
-    : { right: spot.right, bottom: spot.bottom };
+  return spot.kind === "anchored"
+    ? { kind: "anchored", edge: spot.edge, along: spot.along }
+    : { kind: "free", right: spot.right, bottom: spot.bottom };
 }
 
 export function sameSpot(
@@ -96,15 +90,9 @@ export function sameSpot(
   b: SmartButtonsSpot | undefined,
 ): boolean {
   if (a === undefined || b === undefined) return a === b;
-  if (isAnchoredSpot(a) || isAnchoredSpot(b)) {
-    return (
-      isAnchoredSpot(a) &&
-      isAnchoredSpot(b) &&
-      a.anchored === b.anchored &&
-      a.along === b.along
-    );
-  }
-  return a.right === b.right && a.bottom === b.bottom;
+  return a.kind === "anchored"
+    ? b.kind === "anchored" && a.edge === b.edge && a.along === b.along
+    : b.kind === "free" && a.right === b.right && a.bottom === b.bottom;
 }
 
 /**
@@ -168,7 +156,7 @@ export function anchoredOffset(
   { pane, anchor, box }: SmartButtonsMeasured,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
-  if (spot.anchored === "top") {
+  if (spot.edge === "top") {
     return {
       right: Math.round(pane.right - anchor.right + spot.along),
       bottom: Math.round(pane.bottom - anchor.top + spacing.gap),
@@ -186,7 +174,9 @@ export function spotOffset(
   measured: SmartButtonsMeasured,
   spacing: SmartButtonsSpacing,
 ): SmartButtonsOffset {
-  return isAnchoredSpot(spot) ? anchoredOffset(spot, measured, spacing) : spot;
+  return spot.kind === "anchored"
+    ? anchoredOffset(spot, measured, spacing)
+    : spot;
 }
 
 /**
@@ -198,7 +188,7 @@ export function restingSpot(
   spot: SmartButtonsSpot,
   { pane, anchor, box }: SmartButtonsMeasured,
 ): SmartButtonsSpot {
-  if (isAnchoredSpot(spot)) return spot;
+  if (spot.kind === "anchored") return spot;
   const at = clampOffset(spot, pane, box);
   const right = pane.right - at.right;
   const bottom = pane.bottom - at.bottom;
@@ -208,7 +198,8 @@ export function restingSpot(
   );
   return over
     ? {
-        anchored: "top",
+        kind: "anchored",
+        edge: "top",
         along: Math.max(Math.round(anchor.right - right), 0),
       }
     : spot;
@@ -217,7 +208,7 @@ export function restingSpot(
 export function defaultSpot(
   spacing: SmartButtonsSpacing,
 ): SmartButtonsAnchored {
-  return { anchored: "top", along: spacing.inset };
+  return { kind: "anchored", edge: "top", along: spacing.inset };
 }
 
 /**
@@ -246,11 +237,19 @@ export function snapSpot(
   const toSide = Math.abs(boxLeft - (anchor.right + spacing.gap));
   const top = across && toTop <= SMART_BUTTONS_SNAP ? toTop : Infinity;
   const side = upDown && toSide <= SMART_BUTTONS_SNAP ? toSide : Infinity;
-  if (top === Infinity && side === Infinity) return offset;
+  if (top === Infinity && side === Infinity) return { kind: "free", ...offset };
   const along = (value: number) =>
     clamp(Math.round(value), 0, SMART_BUTTONS_MAX_OFFSET);
   if (top <= side) {
-    return { anchored: "top", along: along(anchor.right - boxRight) };
+    return {
+      kind: "anchored",
+      edge: "top",
+      along: along(anchor.right - boxRight),
+    };
   }
-  return { anchored: "side", along: along(anchor.bottom - boxBottom) };
+  return {
+    kind: "anchored",
+    edge: "side",
+    along: along(anchor.bottom - boxBottom),
+  };
 }

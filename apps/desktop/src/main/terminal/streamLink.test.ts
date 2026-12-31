@@ -70,10 +70,14 @@ describe("a stream's link", () => {
 		ports.get(2)?.send({ a: 1 });
 		ports.get(1)?.send("b");
 		expect(stdin.frames).toEqual([
-			{ port: 2, message: { a: 1 } },
-			{ port: 1, message: "b" },
+			{ kind: "message", port: 2, message: { a: 1 } },
+			{ kind: "message", port: 1, message: "b" },
 		]);
-		const bytes = encodeLinkFrame({ port: 1, message: [true] });
+		const bytes = encodeLinkFrame({
+			kind: "message",
+			port: 1,
+			message: [true],
+		});
 		link.received(bytes.subarray(0, 5));
 		expect(ports.get(1)?.posted).toEqual([]);
 		link.received(bytes.subarray(5));
@@ -83,19 +87,21 @@ describe("a stream's link", () => {
 	it("says a port's close here as its end, and ends stdin once every port is closed", () => {
 		const { link, ports, stdin } = linked([1, 2]);
 		ports.get(1)?.port.close();
-		expect(stdin.frames).toEqual([{ port: 1, end: true }]);
+		expect(stdin.frames).toEqual([{ kind: "end", port: 1 }]);
 		expect(stdin.ended()).toBe(false);
 		// The program's end of port 2.
-		link.received(encodeLinkFrame({ port: 2, end: true }));
+		link.received(encodeLinkFrame({ kind: "end", port: 2 }));
 		expect(ports.get(2)?.closed()).toBe(true);
-		expect(stdin.frames).toEqual([{ port: 1, end: true }]);
+		expect(stdin.frames).toEqual([{ kind: "end", port: 1 }]);
 		expect(stdin.ended()).toBe(true);
 	});
 
 	it("drops a frame for a port closed here, which crossed its end", () => {
 		const { link, ports, faults } = linked([1, 2]);
 		ports.get(1)?.port.close();
-		link.received(encodeLinkFrame({ port: 1, message: "late" }));
+		link.received(
+			encodeLinkFrame({ kind: "message", port: 1, message: "late" }),
+		);
 		expect(ports.get(1)?.posted).toEqual([]);
 		expect(faults).toEqual([]);
 	});
@@ -111,7 +117,7 @@ describe("a stream's link", () => {
 
 	it("is a fault when the program names a port the link does not have", () => {
 		const { link, ports, faults } = linked([1]);
-		link.received(encodeLinkFrame({ port: 9, message: 1 }));
+		link.received(encodeLinkFrame({ kind: "message", port: 9, message: 1 }));
 		expect(faults).toEqual([
 			"the program wrote to link port 9, which the link does not have",
 		]);
@@ -127,7 +133,9 @@ describe("a stream's link", () => {
 
 	it("says when stdout ended inside a frame, for the stream to weigh", () => {
 		const { link, faults, ports } = linked([1]);
-		link.received(encodeLinkFrame({ port: 1, message: 1 }).subarray(0, 7));
+		link.received(
+			encodeLinkFrame({ kind: "message", port: 1, message: 1 }).subarray(0, 7),
+		);
 		expect(link.finished()).toBe(
 			"the program's stdout ended inside a link frame (7 bytes of it)",
 		);

@@ -140,7 +140,7 @@ describe("an Agent shown in another's conversation", () => {
             {
               ...agent("fork-of-1", "gui"),
               drawn: { status: "working", unread: undefined },
-              parent: "gui-1",
+              parentId: "gui-1",
             } as AgentWire,
           ],
         },

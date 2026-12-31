@@ -11,8 +11,8 @@ import { isPlainChar } from "../../model/vimKeys";
  * it, and `.` does the key again.
  */
 export type InsertLogItem =
-  | { readonly key: Key; readonly typed?: string }
-  | { readonly commit: string };
+  | { readonly kind: "key"; readonly key: Key; readonly typed?: string }
+  | { readonly kind: "commit"; readonly text: string };
 
 export interface ChangeRecord {
   readonly command: Command;
@@ -31,7 +31,7 @@ export function withCount(command: Command, count: number): Command {
 export function insertedText(log: readonly InsertLogItem[]): string {
   let text = "";
   for (const item of log) {
-    if ("commit" in item) text += item.commit;
+    if (item.kind === "commit") text += item.text;
     else if (item.typed !== undefined) text += item.typed;
     else if (item.key === "<CR>") text += "\n";
     else if (item.key === "<Tab>") text += "\t";

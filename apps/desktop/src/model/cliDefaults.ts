@@ -7,12 +7,7 @@
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
 import { hasWords } from "./hasWords.js";
 import { isOneOf } from "./oneOf.js";
-import {
-  SETTING_NAMES,
-  type SettingName,
-  type SessionRuns,
-  RUNS_ON,
-} from "./conversation.js";
+import { SETTING_NAMES, type SettingName, RUNS_ON } from "./conversation.js";
 import { parseTomlValue } from "./tomlSource.js";
 import { asString } from "./record.js";
 
@@ -326,6 +321,44 @@ export const CODEX_KEYS = {
   sandbox: "sandbox_mode",
 } as const;
 
+/**
+ * `args` with `value` as the one `flag` in them, where the last of it stood
+ * (after a `--` it would be no flag); at the end when there was none.
+ */
+export function withArgument(
+  args: readonly string[],
+  flag: string,
+  value: string,
+): readonly string[] {
+  const { args: rest, at } = withoutFlag(args, flag);
+  return [...rest.slice(0, at), flag, value, ...rest.slice(at)];
+}
+
+/** Before what `args` it goes with: a global option, read before the subcommand. */
+const codexOverride = (key: string, value: string): readonly string[] => [
+  CODEX_OVERRIDE,
+  `${key}=${JSON.stringify(value)}`,
+];
+
+/** `args` starting `cli` on `value`, whatever they named for `which`. */
+export function withRunsOn(
+  cli: CliName,
+  args: readonly string[],
+  which: (typeof RUNS_ON)[number],
+  value: string,
+): readonly string[] {
+  if (cli === "claude") return withArgument(args, CLAUDE_FLAGS[which], value);
+  const key = CODEX_KEYS[which];
+  const flags = which === "model" ? CODEX_MODEL_FLAGS : [];
+  return [
+    ...codexOverride(key, value),
+    ...flags.reduce<readonly string[]>(
+      (kept, flag) => withoutFlag(kept, flag).args,
+      withoutOverride(args, key),
+    ),
+  ];
+}
+
 /** Codex's flags that set its approval policy or its sandbox, or both. */
 const CODEX_MODE_FLAGS = [
   "-a",
@@ -399,10 +432,8 @@ function codexModeOverrides(id: string): readonly string[] {
   if (mode === undefined)
     throw new Error(`${JSON.stringify(id)} is not one of Codex's modes`);
   return [
-    CODEX_OVERRIDE,
-    `${CODEX_KEYS.approval}=${JSON.stringify(mode.approvalPolicy)}`,
-    CODEX_OVERRIDE,
-    `${CODEX_KEYS.sandbox}=${JSON.stringify(mode.sandbox)}`,
+    ...codexOverride(CODEX_KEYS.approval, mode.approvalPolicy),
+    ...codexOverride(CODEX_KEYS.sandbox, mode.sandbox),
   ];
 }
 
@@ -436,9 +467,7 @@ export function withCliDefaults(
   const overrides = RUNS_ON.flatMap((which) => {
     if (overrideValue(args, CODEX_KEYS[which]) !== undefined) return [];
     const value = namedOnCommandLine(cli, args, which) ?? start[which];
-    return value === undefined
-      ? []
-      : [CODEX_OVERRIDE, `${CODEX_KEYS[which]}=${JSON.stringify(value)}`];
+    return value === undefined ? [] : codexOverride(CODEX_KEYS[which], value);
   });
   const mode =
     namedOnCommandLine(cli, args, "mode") === undefined
@@ -480,13 +509,4 @@ export function cliDefaultsOf(
 
 export function savedIn(cli: CliName): string {
   return `DevHub の ${SETTINGS_FILE_NAME} の [agents.${cli}]`;
-}
-
-export function claudeStarted(args: readonly string[]): SessionRuns {
-  const model = namedOnCommandLine("claude", args, "model");
-  const effort = namedOnCommandLine("claude", args, "effort");
-  return {
-    ...(model === undefined ? {} : { model }),
-    ...(effort === undefined ? {} : { effort }),
-  };
 }

@@ -119,9 +119,9 @@ describe("what a command is resolved by", () => {
 describe("a place somebody did something in", () => {
 	it("enters the history, and the Sidebar is none", () => {
 		const { host, did } = world();
-		host.interacted({ region: "sidebar" });
+		host.interacted({ kind: "document", region: "sidebar" });
 		expect(did).toEqual([]);
-		host.interacted({ region: "terminal" });
+		host.interacted({ kind: "document", region: "terminal" });
 		expect(did).toEqual(["noteInteraction"]);
 	});
 });

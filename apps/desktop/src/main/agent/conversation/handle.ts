@@ -75,7 +75,10 @@ export interface ConversationHandle {
 	showSignIn(signIn: McpSignIn | undefined): Promise<void>;
 	cancelLimitResume(): Promise<void>;
 	loop(request: LoopRequest, by: LoopSetter): Promise<void>;
-	resumeSession(session: SessionId, history: readonly string[]): Promise<void>;
+	resumeSession(
+		sessionId: SessionId,
+		history: readonly string[],
+	): Promise<void>;
 	restart(options?: RestartOptions): Promise<void>;
 	configure(which: SettingName, id: string): Promise<void>;
 	/** Ask a question on the side: its id, once it is asked (`AgentConversation.aside`). */

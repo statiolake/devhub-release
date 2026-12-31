@@ -10,7 +10,7 @@ function entries(count: number, under = 0): TranscriptEntry[] {
     ...Array.from({ length: under }, (_each, each) =>
       anAssistantEntry({
         id: entryId(`a${String(index)}.${String(each)}`),
-        parent: entryId(`a${String(index)}`),
+        parentId: entryId(`a${String(index)}`),
       }),
     ),
   ]).flat();
@@ -30,7 +30,7 @@ describe("the end of a conversation", () => {
     const begins = endBegins(all, undefined);
     expect(all[begins]).toMatchObject({
       id: `a${String(300 - END_ENTRIES)}`,
-      parent: null,
+      parentId: null,
     });
   });
 

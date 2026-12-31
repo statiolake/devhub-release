@@ -103,7 +103,7 @@ In `core/languageFeatures.ts`:
 
 ### Async results
 
-`ChangeContext.awaitResult(pending, then, { deadlineMs })` makes a
+`ChangeContext.awaitResult(pending, then, { deadline })` makes a
 command wait; it is false (with the error below) where it may not.
 `then(ctx, value)` runs as a command of its own on the text as it is
 then, as `ask`'s answers do, and may wait again. Its precedents are
@@ -159,7 +159,7 @@ timers) and `allPending` (several requests as one); the fakes are in
 
 **A deferred motion.** `MotionResult.defer: Pending<JumpLocation>` is allowed
 only with no operator and outside visual mode (the executor throws otherwise,
-as for `MotionResult.buffer`; `pos` is not read). The executor awaits it
+as for `MotionResult.bufferId`; `pos` is not read). The executor awaits it
 (`DEADLINE_MS.short`) and jumps with one cursor: the jump list, and
 `jumpToBuffer` for another buffer or file. `JumpLocation` (`pending.ts`) is
 `{ pos, file?: FileRef, buffer? }`: the motion maps a `Location` to it (its
@@ -1333,9 +1333,9 @@ Rename, and the two seams code actions share:
   Then `rename` at the original position (long deadline) and
   `ctx.edits.apply(edit, ctx)`; the three waits are one command and one undo
   step.
-- **A wait for a person.** `awaitResult(..., { deadlineMs: "person" })`
+- **A wait for a person.** `awaitResult(..., { deadline: { kind: "person" } })`
   (`Engine.suspendForResult`): no deadline timer and no busy status; keys
-  typed meanwhile are held as for any wait. Never a large `deadlineMs`
+  typed meanwhile are held as for any wait. Never a long `deadline`
   (timers over 2^31-1 ms fire at once).
 - **A wait that ignores the text.**
   `awaitResult(..., { ignoreChanges: true })` skips the check that the buffer
@@ -1364,7 +1364,7 @@ question, rows })` and `input({ title, question, default })` as
   offered the action: `PageHosts.request` tags every `CodeAction` with its
   `server` while merging and `executeCommand`'s `at` names it (a server that
   does not serve the buffer is an error).
-- The command's wait is `{ deadlineMs: DEADLINE_MS.long, ignoreChanges:
+- The command's wait is `{ deadline: { kind: "after", ms: DEADLINE_MS.long }, ignoreChanges:
 true }`: the server's `workspace/applyEdit` arriving meanwhile is applied
   on the page's path as an undo step of its own, and moves the buffer
   without failing the command. `codeAction/resolve` is not built: the client

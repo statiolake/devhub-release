@@ -3,7 +3,7 @@
  * (`trust/folderTrust.ts`).
  */
 
-import { withArgument } from "../../model/agentModel.js";
+import { withArgument } from "../../model/cliDefaults.js";
 import { inlineSettings } from "../../model/commandAsk.js";
 import { jsonIn } from "../../model/jsonValue.js";
 import type { AgentProfile } from "../../model/agentProfile.js";

@@ -179,8 +179,8 @@ export function launcherPackage(
 	args: readonly string[],
 ): LauncherPackage | undefined {
 	const found = runnerOf([command, ...args]);
-	if (found === undefined || found.runs === "project") return undefined;
-	const { runs: runner, rest: words } = found;
+	if (found?.runner === undefined) return undefined;
+	const { runner, rest: words } = found;
 	const named: Record<string, string> = {};
 	const flags: string[] = [];
 	let positional: string | undefined;

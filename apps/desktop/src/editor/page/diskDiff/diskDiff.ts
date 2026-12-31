@@ -5,7 +5,7 @@
  * from another window) and ends with the question it answers.
  */
 
-import type { ExtensionKey } from "../../../model/page";
+import type { ExtensionKey } from "../../../model/extensionKey";
 import type { ShownBuffer } from "../editorWindows";
 import { stopFrom } from "../../core/stops";
 import type { KeyedEntry } from "../../core/keymapTables";
@@ -103,7 +103,7 @@ export class DiskDiff {
 
   over(shown: ShownBuffer): ExtensionPage | undefined {
     const c = this.compared;
-    return c?.window === shown.window && c.buffer === shown.buffer
+    return c?.windowId === shown.windowId && c.bufferId === shown.bufferId
       ? c.page
       : undefined;
   }
@@ -120,36 +120,36 @@ export class DiskDiff {
 
   private get current(): ExtensionPage | undefined {
     const win = currentWindowIfAny(this.controller.session);
-    return win && this.over({ window: win.id, buffer: win.buffer });
+    return win && this.over({ windowId: win.id, bufferId: win.bufferId });
   }
 
   /** Over the window that shows it, the current one first. */
-  async show(buffer: BufferId): Promise<void> {
+  async show(bufferId: BufferId): Promise<void> {
     const { controller } = this;
-    const hash = controller.files.conflictOf(buffer);
+    const hash = controller.files.conflictOf(bufferId);
     if (hash === undefined) return;
-    const disk = await controller.files.diskText(buffer);
-    if (disk === undefined || controller.files.conflictOf(buffer) !== hash)
+    const disk = await controller.files.diskText(bufferId);
+    if (disk === undefined || controller.files.conflictOf(bufferId) !== hash)
       return;
     const current = currentWindowIfAny(controller.session);
-    const window =
-      current?.buffer === buffer
+    const windowId =
+      current?.bufferId === bufferId
         ? current.id
-        : (windowShowing(controller.session, buffer) ?? current?.id);
-    if (window === undefined) return;
+        : (windowShowing(controller.session, bufferId) ?? current?.id);
+    if (windowId === undefined) return;
     // The view is read-only: its keys are normal mode's.
-    if (window === current?.id) controller.toNormal();
-    if (controller.session.windows.get(window)?.buffer !== buffer)
+    if (windowId === current?.id) controller.toNormal();
+    if (controller.session.windows.get(windowId)?.bufferId !== bufferId)
       await controller.runStep(
-        editBuffer(controller.session, { buffer, window }),
+        editBuffer(controller.session, { bufferId, windowId }),
       );
-    const model = controller.modelOf(buffer);
+    const model = controller.modelOf(bufferId);
     if (model === undefined) return;
     this.end();
     this.compared = {
-      buffer,
-      window,
-      page: this.surface.open(`disk:${String(buffer)}`, OWNER),
+      bufferId,
+      windowId,
+      page: this.surface.open(`disk:${String(bufferId)}`, OWNER),
       disk,
       hash,
       typed: model.onDidChangeContent(() => {
@@ -179,14 +179,14 @@ export class DiskDiff {
     const c = this.compared;
     if (c === undefined) return;
     const { files, session } = this.controller;
-    const hash = files.conflictOf(c.buffer);
-    if (hash === undefined || !session.windows.has(c.window)) {
+    const hash = files.conflictOf(c.bufferId);
+    if (hash === undefined || !session.windows.has(c.windowId)) {
       this.end();
       return;
     }
     if (hash === c.hash) return;
     c.hash = hash;
-    void files.diskText(c.buffer).then((disk) => {
+    void files.diskText(c.bufferId).then((disk) => {
       // The answer to an earlier change may come after a later one's.
       if (this.compared !== c || c.hash !== hash || disk === undefined) return;
       c.disk = disk;
@@ -223,7 +223,7 @@ export class DiskDiff {
 
   private draw(): void {
     const c = this.compared;
-    const model = c && this.controller.modelOf(c.buffer);
+    const model = c && this.controller.modelOf(c.bufferId);
     if (c === undefined || model === undefined) return;
     const regions: PageNode[] = [
       {
@@ -256,7 +256,7 @@ export class DiskDiff {
   }
 
   private answers(c: Compared) {
-    return this.controller.files.conflictAnswers(c.buffer);
+    return this.controller.files.conflictAnswers(c.bufferId);
   }
 
   private act(name: string, item: ActionItem): void {
@@ -291,7 +291,7 @@ export class DiskDiff {
     by: 1 | -1,
     at: Pick<ViewPos, "line" | "side">,
   ): void {
-    const mine = this.controller.modelOf(c.buffer)?.getValue();
+    const mine = this.controller.modelOf(c.bufferId)?.getValue();
     if (mine === undefined) return;
     const [here, there] = at.side === "old" ? [mine, c.disk] : [c.disk, mine];
     const lines = lineChanges(splitLines(here), splitLines(there)).map(lineOf);

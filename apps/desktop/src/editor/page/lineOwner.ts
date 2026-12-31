@@ -5,7 +5,7 @@
  * current window and hands it the keys first.
  */
 
-import type { ExtensionKey } from "../../model/page";
+import type { ExtensionKey } from "../../model/extensionKey";
 import { ownWindow } from "../session/ownBuffers";
 import { exCommandLine } from "../core/actions/cmdline";
 import { oneNormalCommand } from "../core/insert/keys";
@@ -142,14 +142,14 @@ export interface LineOwnerTarget
   shellWaiting(): Mounted | undefined;
   readonly nameOf: EditorController["nameOf"];
   /** Whether it was written; why not is said. */
-  save(buffer: BufferId): Promise<boolean>;
+  save(bufferId: BufferId): Promise<boolean>;
   readonly highlightHost: PageChromeTarget["highlightHost"];
   readonly serverNames: PageHosts["serverNames"];
   showOutput(output: CommandOutput, about: BufferId): void;
   readonly sayAtCursor: PageFloat["sayAtCursor"];
   readonly askUnsaved: BufferFiles["askUnsaved"];
   /** `window` is the current one from now on. */
-  goTo(window: PageId): void;
+  goTo(windowId: PageId): void;
   reportRaw(what: string, failure: unknown): void;
   redraw(): void;
   changed(): void;
@@ -312,8 +312,8 @@ export class LineOwner implements LineTarget {
     const read = readExLine(line, registry);
     if (read.kind === "ex")
       return read.commands.every((one) => one.error === undefined);
-    if (read.kind === "devhub" || "error" in read.action) return false;
-    return registry.findNamed(read.action) !== undefined;
+    if (read.kind === "devhub" || read.action.kind === "refused") return false;
+    return registry.findNamed(read.action.value) !== undefined;
   }
 
   focus(): void {
@@ -380,7 +380,7 @@ export class LineOwner implements LineTarget {
       this.reopenLine(":", { text: line, reason: answer.reason });
       return;
     }
-    this.editor.showOutput(answer, this.editor.current().buffer);
+    this.editor.showOutput(answer, this.editor.current().bufferId);
   }
 
   private overTree(): boolean {
@@ -503,23 +503,26 @@ export class LineOwner implements LineTarget {
    * the window the person has gone to it would drop another buffer's changes.
    */
   askUnsaved(
-    { buffer, by }: UnsavedLoss,
+    { bufferId: buffer, by }: UnsavedLoss,
     again: CommandAgain,
-    m: Pick<Mounted, "window" | "buffer">,
+    m: Pick<Mounted, "windowId" | "bufferId">,
   ): void {
     const verb = by === "reopen" ? "開き直す" : "閉じる";
     this.editor.askUnsaved(buffer, {
-      window: m.window,
-      shown: m.buffer,
+      windowId: m.windowId,
+      shown: m.bufferId,
       actions: [
         {
           label: `保存して${verb}`,
           run: () => {
-            this.editor.goTo(m.window);
+            this.editor.goTo(m.windowId);
             void this.editor.save(buffer).then((saved) => {
               // The command was for that window: moved on from, it is not
               // given to another.
-              if (saved && this.editor.currentMounted()?.window === m.window)
+              if (
+                saved &&
+                this.editor.currentMounted()?.windowId === m.windowId
+              )
                 this.runLine(again.line);
             });
           },
@@ -527,7 +530,7 @@ export class LineOwner implements LineTarget {
         {
           label: `破棄して${verb}`,
           run: () => {
-            this.editor.goTo(m.window);
+            this.editor.goTo(m.windowId);
             this.runLine(again.forced);
           },
         },
@@ -647,7 +650,7 @@ export class LineOwner implements LineTarget {
           pushHistory(m.services.state.get(searchHistory, m.lines.id), typed),
         );
     }
-    const name = this.editor.nameOf(m.buffer);
+    const name = this.editor.nameOf(m.bufferId);
     this.editor.report(
       errorNotice(
         `${typing.kind} の行は ${name} で開き直せないため閉じました${typed === "" ? "" : `。入力した「${typed}」は履歴に残しました（${typing.kind} のあと <Up> で戻せます）`}`,
@@ -691,7 +694,7 @@ export class LineOwner implements LineTarget {
       settings: () => this.editor.shared.options.list(),
       resolve: (name) => {
         const m = this.editor.current();
-        return this.editor.shared.options.resolve(name, m.lines, m.window);
+        return this.editor.shared.options.resolve(name, m.lines, m.windowId);
       },
       names: namesOf(state, this.editor.shared.state.get(machineHome, 0)),
       buffers: () =>
@@ -768,7 +771,7 @@ export class LineOwner implements LineTarget {
       register: undefined,
       chars: [],
       line: text,
-      option: (ref) => options.get(ref.key, m.lines, m.window) as never,
+      option: (ref) => options.get(ref.key, m.lines, m.windowId) as never,
       get: (ref) => state.get(ref, m.lines.id),
       set: () => undefined,
       message: () => undefined,

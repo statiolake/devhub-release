@@ -8,7 +8,17 @@ import type { PickRow } from "../model/pickRow.js";
 import type { PageGlyph } from "../model/page.js";
 import type { QuestionFact, UsedOfMachine } from "../model/facts.js";
 import type { SessionRowWire } from "./sessions.js";
-import { listOf, oneOf, optional, record, type Take, text } from "./takes.js";
+import {
+	kinds,
+	listOf,
+	oneOf,
+	optional,
+	record,
+	type Take,
+	type Taken,
+	text,
+	whole,
+} from "./takes.js";
 
 export interface QuickPickRowWire extends PickRow {
 	/** When it is about a page or a pane: its glyph leads the row. */
@@ -100,6 +110,29 @@ export function quickPickAsks({
 }: Pick<QuickPickRequestWire, "title" | "question">): string {
 	return question.trim() === "" ? title : question;
 }
+
+/** What the person did with a question the quick pick draws. */
+export const pickAnswer = kinds("kind", {
+	row: { index: whole },
+	typed: { text },
+	/** Told of neither. */
+	cancelled: {},
+});
+export type PickAnswer = Taken<typeof pickAnswer>;
+
+export const rowPicked = (index: number): PickAnswer => ({
+	kind: "row",
+	index,
+});
+export const lineTyped = (line: string): PickAnswer => ({
+	kind: "typed",
+	text: line,
+});
+export const CANCELLED: PickAnswer = { kind: "cancelled" };
+
+/** Undefined for no row. */
+export const rowOf = (answer: PickAnswer): number | undefined =>
+	answer.kind === "row" ? answer.index : undefined;
 
 /**
  * A page's question, as the quick pick takes it: what is main's alone of one

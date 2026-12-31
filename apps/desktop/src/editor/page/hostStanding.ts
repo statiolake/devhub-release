@@ -4,7 +4,7 @@
  * will not say its servers.
  */
 
-import type { ExtensionKey } from "../../model/page";
+import type { ExtensionKey } from "../../model/extensionKey";
 import { limitLength } from "../../model/amounts";
 import { UNTRUSTED_WORD } from "../../model/trust";
 import {

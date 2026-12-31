@@ -6,7 +6,7 @@
  * has is refused here, never run.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type {
 	FileTreeCommandContext,
 	TaskCommandContext,
@@ -81,7 +81,7 @@ export class ExtensionCommands {
 	}
 
 	async #run(
-		...[workspace, repository, ...rest]: Parameters<
+		...[workspaceId, repository, ...rest]: Parameters<
 			ExtensionHosts["runCommand"]
 		>
 	): Promise<void> {
@@ -89,7 +89,7 @@ export class ExtensionCommands {
 		const running = this.#running.get(repository) ?? new Set();
 		this.#running.set(repository, running.add(one));
 		try {
-			await this.#ports.hosts().runCommand(workspace, repository, ...rest);
+			await this.#ports.hosts().runCommand(workspaceId, repository, ...rest);
 		} finally {
 			running.delete(one);
 		}
@@ -187,15 +187,15 @@ export class ExtensionCommands {
 				(task) =>
 					`${entry.title} は${task}では使えません: ${lacks}がありません`,
 			);
-		const workspace =
+		const workspaceId =
 			readId<WorkspaceId>(context.task.workspace) ??
 			this.#ports.model().selectedWorkspaceId();
-		if (workspace === undefined)
+		if (workspaceId === undefined)
 			throw refused(
 				(task) =>
 					`${entry.title} には動かすワークスペースが要りますが、${task}には開いているものがありません`,
 			);
-		await this.#run(workspace, repository, id, context);
+		await this.#run(workspaceId, repository, id, context);
 	}
 
 	async runFileTreeCommand(

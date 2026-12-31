@@ -44,7 +44,7 @@ describe("what DevHub does not know", () => {
 			{
 				kind: "notice",
 				id: expect.any(String),
-				parent: null,
+				parentId: null,
 				level: "warning",
 				text: NOTICE_WORDS.unread("Claude").text,
 				detail: `claude 2.1.0 printed a "hologram" event DevHub does not know\n\n${JSON.stringify(raw, null, 2)}`,
@@ -104,7 +104,7 @@ describe("what DevHub does not know", () => {
 			{
 				kind: "notice",
 				id: expect.any(String),
-				parent: null,
+				parentId: null,
 				level: "info",
 				text: NOTICE_WORDS.undrawn("Claude").text,
 				detail: `claude 2.1.0 reported \`weather\`\n\n${JSON.stringify(raw, null, 2)}`,

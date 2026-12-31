@@ -39,6 +39,7 @@ import type { GitHubItemKeeper } from "./githubItemKeeper.js";
 import { gitHubRest } from "./githubRest.js";
 import { GitHubStatus } from "./githubStatus.js";
 import type { Operations } from "./operations.js";
+import type { OrchestratorHome } from "./orchestratorHome.js";
 import type { childEnvironmentMade } from "./loginEnvironment.js";
 
 export interface OrchestratorFeedPorts {
@@ -48,12 +49,12 @@ export interface OrchestratorFeedPorts {
 	readonly apply: Operations["apply"];
 	readonly dispatch: Operations["dispatch"];
 	readonly notices: Notices;
-	readonly sessionMeta: () => Pick<SessionMetaKeeper, "modelOf">;
+	readonly sessionMeta: () => Pick<SessionMetaKeeper, "runsOver">;
 	readonly items: GitHubItemKeeper;
 	readonly repositories: () => WorkspaceRepositories;
 	readonly environment: typeof childEnvironmentMade;
 	readonly pace: PollCadence;
-	readonly syncRoot: () => void;
+	readonly orchestratorRoot: OrchestratorHome["root"];
 }
 
 export class OrchestratorFeed {
@@ -108,19 +109,19 @@ export class OrchestratorFeed {
 	 * with.
 	 */
 	workAgents(): readonly Agent[] {
-		const orchestrator = this.#ports.services.orchestrator.orchestratorAgentId;
+		const orchestratorId =
+			this.#ports.services.orchestrator.orchestratorAgentId;
 		return this.#ports
 			.model()
-			.agents.filter((agent) => followOf(agent, orchestrator) === "followed");
+			.agents.filter((agent) => followOf(agent, orchestratorId) === "followed");
 	}
 
 	/** As a task's record of it keeps it. */
 	placeOf(agent: Agent): TaskAgentPlace {
 		const { machine, root } = this.#ports.model().workspace(agent.workspaceId)!;
 		const branch = this.#repository(agent.workspaceId)?.branch;
-		const model = this.#ports.sessionMeta().modelOf(agent);
 		return {
-			...(model === undefined ? {} : { model }),
+			...this.#ports.sessionMeta().runsOver(agent),
 			machine,
 			folder: root,
 			...(branch === undefined ? {} : { branch }),
@@ -240,33 +241,44 @@ export class OrchestratorFeed {
 	readonly syncSoon = onceSoon(() => this.sync());
 
 	/**
-	 * The model's Orchestrator row follows the store: the agent it names, while
-	 * that agent is there. One that has gone (stopped, exited) is released, so the
+	 * The model's Orchestrator row follows the settings' folder (or the one a
+	 * leader is being started in) and the store: the agent it names, while that
+	 * agent is there. One that has gone (stopped, exited) is released, so the
 	 * row offers to start one again.
 	 */
 	sync(): void {
 		const service = this.#ports.services.orchestrator;
-		this.#ports.syncRoot();
-		const model = this.#ports.model();
 		const stored = service.orchestratorAgentId;
-		if (model.orchestratorAgentId !== stored && !this.#syncing) {
+		if (!this.#follows() && !this.#syncing) {
 			// After the projection that showed the difference has gone out: this runs
 			// inside one, and a dispatch from here would re-enter it.
 			this.#syncing = true;
 			queueMicrotask(() => {
 				this.#syncing = false;
 				const now = service.orchestratorAgentId;
-				if (this.#ports.model().orchestratorAgentId === now) return;
+				if (this.#follows()) return;
 				if (now === undefined && stored !== undefined)
 					service.leaderTurns.release();
 				this.#ports.apply({
-					kind: "orchestrator_assigned",
-					...(now === undefined ? {} : { agentId: now }),
+					kind: "orchestrator_placed",
+					place: {
+						root: this.#ports.orchestratorRoot(),
+						...(now === undefined ? {} : { agentId: now }),
+					},
 				});
 			});
 		}
 		service.observe();
 		this.followGitHub();
+	}
+
+	#follows(): boolean {
+		const model = this.#ports.model();
+		return (
+			model.orchestratorRoot === this.#ports.orchestratorRoot() &&
+			model.orchestratorAgentId ===
+				this.#ports.services.orchestrator.orchestratorAgentId
+		);
 	}
 
 	/**

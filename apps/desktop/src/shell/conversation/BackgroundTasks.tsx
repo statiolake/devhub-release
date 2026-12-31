@@ -57,7 +57,7 @@ export interface BackgroundRow {
   /** When it ended; absent: it still counts. */
   readonly until?: number | undefined;
   /** What pressing it opens (`openTask`); undefined: there is nowhere to go. */
-  readonly call: EntryId | undefined;
+  readonly callId: EntryId | undefined;
   /** More of what is to be known, in full, under the line: why it failed. */
   readonly detail?: string | undefined;
   /** At its right end: Stop, for one at work. */
@@ -67,7 +67,7 @@ export interface BackgroundRow {
 }
 
 export interface BackgroundStop {
-  readonly stoppable: RunningTask["stoppable"];
+  readonly unstoppable?: string;
   readonly question: string;
   readonly run: () => Promise<void>;
 }
@@ -91,9 +91,11 @@ export function taskRow(
     // that one is not timed on.
     mark: workMark("running"),
     since: task.ended === true ? undefined : task.startedAt,
-    call: task.call,
+    callId: task.callId,
     stop: {
-      stoppable: task.stoppable,
+      ...(task.unstoppable === undefined
+        ? {}
+        : { unstoppable: task.unstoppable }),
       question: TASK_KINDS[task.kind].stop,
       run: () => stopTask(task.id),
     },
@@ -247,13 +249,9 @@ function RowLine({ row, openTask, now }: RowProps) {
             small
             className="conversation-background-stop"
             label="停止"
-            tip={
-              stop.stoppable === true
-                ? "このタスクを停止"
-                : stop.stoppable.reason
-            }
+            tip={stop.unstoppable ?? "このタスクを停止"}
             expanded={confirming}
-            disabled={stop.stoppable !== true}
+            disabled={stop.unstoppable !== undefined}
             onPress={() => setConfirming(true)}
           >
             <StopIcon />
@@ -277,7 +275,7 @@ function RowLine({ row, openTask, now }: RowProps) {
       )}
       {/* The row leaves the list only when what it is about has ended: Stop
           asks, and it stays until then. */}
-      {confirming && stop?.stoppable === true ? (
+      {confirming && stop !== undefined && stop.unstoppable === undefined ? (
         <Confirm
           label="停止"
           note={stop.question}
@@ -311,7 +309,7 @@ function RowWords({ row, openTask, now }: RowProps) {
       )}
     </>
   );
-  const { call } = row;
+  const { callId: call } = row;
   // Until the CLI says which call started a task, there is nowhere to go.
   if (call === undefined)
     return <span className="conversation-background-line">{words}</span>;

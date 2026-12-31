@@ -1,3 +1,4 @@
+import { CANCELLED, rowPicked } from "../../ipc/quickPick.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import {
 	anAgentId,
@@ -140,7 +141,9 @@ describe("what is refused, saying why", () => {
 	});
 
 	it("focus --choose asks which pane, every tab's, and gives it the keyboard; answered from the CLI too", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(1));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(1)),
+		);
 		await service.runWords("pane", ["focus", "--choose"], person);
 		expect(questions[0]!.rows).toHaveLength(2);
 		expect(questions[0]!.rows[0]!.label).toMatch(/^タブ 1: /);
@@ -148,7 +151,7 @@ describe("what is refused, saying why", () => {
 		expect(questions[0]!.rows[0]!.english).toBeUndefined();
 		expect(questions[0]!.rows[0]!.glyph).toBe("terminal");
 		expect(panes.acts).toEqual(["focus %2"]);
-		const closed = setup(() => Promise.resolve(-1));
+		const closed = setup(() => Promise.resolve(CANCELLED));
 		await expect(
 			closed.service.runWords("pane", ["focus", "--choose"], person),
 		).resolves.toMatchObject({ declined: true, output: false });
@@ -156,7 +159,9 @@ describe("what is refused, saying why", () => {
 	});
 
 	it("focus --choose tells panes of one name apart, by their place where nothing else does", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		const at = (id: PaneId, left: number, top: number) =>
 			pane(id, `%${id}`, { left, top, width: 80, height: 20 });
 		panes.panes = [
@@ -189,7 +194,9 @@ describe("what is refused, saying why", () => {
 	});
 
 	it("move --choose asks which tab the pane goes to, the other tabs and a new one", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.panes = [
 			...panes.panes!,
 			pane(
@@ -206,7 +213,7 @@ describe("what is refused, saying why", () => {
 		]);
 		expect(panes.acts).toEqual(['move %1 {"kind":"tab","tabId":"tab-1"}']);
 		// The last row: a tab of its own.
-		const alone = setup(() => Promise.resolve(0));
+		const alone = setup(() => Promise.resolve(rowPicked(0)));
 		await alone.service.runWords(
 			"pane",
 			["move", "focused", "--choose"],
@@ -244,7 +251,9 @@ describe("what is refused, saying why", () => {
 	])(
 		"%j dismissed does nothing, and is declined, not failed",
 		async (words) => {
-			const { service, panes, questions } = setup(() => Promise.resolve(-1));
+			const { service, panes, questions } = setup(() =>
+				Promise.resolve(CANCELLED),
+			);
 			const answer = await service.runWords("pane", words, person);
 			expect(questions).toHaveLength(1);
 			expect(answer).toMatchObject({ declined: true, output: false });
@@ -287,7 +296,9 @@ describe("what is refused, saying why", () => {
 	});
 
 	it("a host's terminal is the person's on that host, and a program's anywhere else", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		const there: PaneCaller = {
 			actor: { kind: "person" },
 			workspaceId: aWorkspaceId("w2"),
@@ -432,7 +443,9 @@ describe("a close its kind refuses", () => {
 	});
 
 	it("by the person's own hand in the window (a key, the `:` line, a press on a close button): the one question, saying what is lost, never a failure", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.refusals.set(RIGHT, running("vim"));
 		await service.runWords("pane", ["close", RIGHT], own);
 		expect(questions[0]!.question).toBe("「zsh · w」を閉じますか？");
@@ -446,8 +459,8 @@ describe("a close its kind refuses", () => {
 		expect(panes.acts).toEqual(["close %2 --force"]);
 		// Kept (its row, or the sheet dismissed): nothing closed, and that
 		// is the person's answer, not a failure.
-		for (const row of [1, -1]) {
-			const again = setup(() => Promise.resolve(row));
+		for (const answer of [rowPicked(1), CANCELLED]) {
+			const again = setup(() => Promise.resolve(answer));
 			again.panes.refusals.set(LEFT, running("make"));
 			await expect(
 				again.service.runWords("pane", ["close", LEFT], own),
@@ -470,7 +483,9 @@ describe("a close its kind refuses", () => {
 	});
 
 	it("says of the Agents among several that they stop, and what comes back of them, in the words of one Agent's close", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.refusals.set(LEFT, {
 			said: "its loop goes on",
 			shown: "繰り返し「CI を見る」",
@@ -495,7 +510,7 @@ describe("a close its kind refuses", () => {
 	it("closes nothing over what came up while the question stood", async () => {
 		const { service, panes } = setup(() => {
 			panes.refusals.set(LEFT, running("make"));
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		panes.refusals.set(RIGHT, running("vim"));
 		await expect(
@@ -510,7 +525,9 @@ describe("a close its kind refuses", () => {
 			shown: "保存していない変更",
 			unsaved: { save },
 		});
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.refusals.set(
 			RIGHT,
 			unsaved(() => {
@@ -525,7 +542,7 @@ describe("a close its kind refuses", () => {
 			"キャンセル",
 		]);
 		expect(panes.acts).toEqual(["close %2"]);
-		const failed = setup(() => Promise.resolve(0));
+		const failed = setup(() => Promise.resolve(rowPicked(0)));
 		failed.panes.refusals.set(
 			RIGHT,
 			unsaved(() => Promise.reject(new Error("read-only"))),
@@ -537,7 +554,9 @@ describe("a close its kind refuses", () => {
 	});
 
 	it("offers to save beside something at work, where Return only cancels: saved, then all of what was told closes", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.refusals.set(LEFT, running("make"));
 		panes.refusals.set(RIGHT, {
 			said: "unsaved",
@@ -563,7 +582,9 @@ describe("a close its kind refuses", () => {
 	});
 
 	it("by the person's own hand, of a page with a question of its own (an Agent's row's), asks that one and no second", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.refusals.set(RIGHT, running("vim"));
 		panes.asksEnd = ["terminal"];
 		await expect(
@@ -618,7 +639,9 @@ describe("pane broadcast", () => {
 	});
 
 	it("asks the person before an Agent turns it on over their terminals", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		await expect(
 			service.runWords("pane", ["broadcast", "on"], agent),
 		).rejects.toThrow(/マスターは許しませんでした/u);
@@ -637,7 +660,7 @@ describe("pane broadcast", () => {
 					{ tabPlace: 1, active: true },
 				),
 			];
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		await service.runWords("pane", ["broadcast", "on"], agent);
 		// It is the one they were asked about that it is turned on for.
@@ -647,7 +670,7 @@ describe("pane broadcast", () => {
 	it("is not turned on for a tab with a pane fewer than was asked about", async () => {
 		const { service, panes } = setup(() => {
 			panes.panes = panes.panes!.slice(0, 1);
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		await expect(
 			service.runWords("pane", ["broadcast", "on"], agent),

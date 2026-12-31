@@ -50,11 +50,11 @@ export interface SessionContext {
 	 * verb that reads an agent's conversation (`VerbCard.class` `transcript`).
 	 */
 	readonly screening?: readonly EscalationId[];
-	readonly task?: TaskId;
-	readonly escalation?: EscalationId;
-	readonly gate?: GateId;
+	readonly taskId?: TaskId;
+	readonly escalationId?: EscalationId;
+	readonly gateId?: GateId;
 	/** A gate-check delivery's gates when it names several: each is its own. */
-	readonly gates?: readonly GateId[];
+	readonly gateIds?: readonly GateId[];
 	/** Its task's Issue. */
 	readonly item?: GitHubItem;
 	/** The delivery a handler is handling (its fork key). */
@@ -76,7 +76,7 @@ function part(
 }
 
 /** All its gates, where it is about several: `gate` names the first alone. */
-const gatesPart = ({ gates = [] }: SessionContext, marks: Marks) =>
+const gatesPart = ({ gateIds: gates = [] }: SessionContext, marks: Marks) =>
 	gates.length < 2
 		? []
 		: part(
@@ -86,7 +86,12 @@ const gatesPart = ({ gates = [] }: SessionContext, marks: Marks) =>
 
 /** The variable's value. */
 export function formatContext(context: SessionContext, marks: Marks): string {
-	const { task, escalation, gate, screening = [] } = context;
+	const {
+		taskId: task,
+		escalationId: escalation,
+		gateId: gate,
+		screening = [],
+	} = context;
 	return [
 		`role=${context.role}`,
 		...part("task", [task && marks.taskNumber(task)]),
@@ -136,7 +141,7 @@ export function memberContext(
 ): SessionContext {
 	return {
 		role: MEMBER_ROLE,
-		task: task.id,
+		taskId: task.id,
 		...(task.issue === undefined ? {} : { item: task.issue }),
 	};
 }
@@ -145,7 +150,7 @@ export function memberContext(
 export interface ActedOn {
 	/** Another subject as well as its session's own. */
 	readonly also: boolean;
-	readonly tasks: readonly TaskId[];
+	readonly taskIds: readonly TaskId[];
 }
 
 /**
@@ -160,11 +165,11 @@ export function contextWords(
 	about?: ActedOn,
 ): string {
 	const subject = [
-		context.task === undefined ? undefined : marks.taskMark(context.task),
-		context.escalation === undefined
+		context.taskId === undefined ? undefined : marks.taskMark(context.taskId),
+		context.escalationId === undefined
 			? undefined
-			: marks.escalationMark(context.escalation),
-		context.gate === undefined ? undefined : marks.gateMark(context.gate),
+			: marks.escalationMark(context.escalationId),
+		context.gateId === undefined ? undefined : marks.gateMark(context.gateId),
 		...gatesPart(context, marks),
 		context.item && gitHubItemUrl(context.item),
 	].filter((one) => one !== undefined);
@@ -172,8 +177,8 @@ export function contextWords(
 	const delivery =
 		context.delivery === undefined ? "" : ` (${context.delivery})`;
 	const also =
-		about?.also === true && about.tasks.length > 0
-			? `, also acted on ${about.tasks.map((id) => marks.taskMark(id)).join(", ")}`
+		about?.also === true && about.taskIds.length > 0
+			? `, also acted on ${about.taskIds.map((id) => marks.taskMark(id)).join(", ")}`
 			: about?.also === true
 				? ", also acted on another subject"
 				: "";
@@ -200,37 +205,39 @@ export function deliveryContext(
 	delivery: string,
 	events: readonly OrchestratorEvent[],
 ): SessionContext {
-	const tasks = new Set<TaskId>();
-	const escalations = new Set<EscalationId>();
-	const gates = new Set<GateId>();
+	const taskIds = new Set<TaskId>();
+	const escalationIds = new Set<EscalationId>();
+	const gateIds = new Set<GateId>();
 	for (const event of events) {
 		if (event.type === "person.answered") {
-			tasks.add(event.task.id);
-			escalations.add(event.escalationId);
+			taskIds.add(event.task.id);
+			escalationIds.add(event.escalationId);
 		} else if (
 			event.type === "person.new_request" ||
 			event.type === "person.instructed"
 		)
-			tasks.add(event.task.id);
-		else if (isScreening(event) || isQuestion(event)) tasks.add(event.task.id);
+			taskIds.add(event.task.id);
+		else if (isScreening(event) || isQuestion(event))
+			taskIds.add(event.task.id);
 		else if (event.type === "gate.check")
-			for (const gate of gatesAsked(event)) gates.add(gate);
+			for (const gateId of gatesAsked(event)) gateIds.add(gateId);
 	}
 	const only = <T>(set: ReadonlySet<T>): T | undefined =>
 		set.size === 1 ? [...set][0] : undefined;
-	const task = only(tasks);
+	const taskId = only(taskIds);
 	const screened = screeningContext(events);
-	const escalation = screened?.length === 1 ? screened[0] : only(escalations);
-	const gate = only(gates);
+	const escalationId =
+		screened?.length === 1 ? screened[0] : only(escalationIds);
+	const gateId = only(gateIds);
 	const checking =
 		deliveryPurpose(events.map((one) => one.type)) === "gate_checker";
 	const screening = screened;
 	return {
 		role: checking ? "gate-check" : "handler",
-		...(task === undefined ? {} : { task }),
-		...(escalation === undefined ? {} : { escalation }),
-		...(gate === undefined ? {} : { gate }),
-		...(checking && gates.size > 1 ? { gates: [...gates] } : {}),
+		...(taskId === undefined ? {} : { taskId }),
+		...(escalationId === undefined ? {} : { escalationId }),
+		...(gateId === undefined ? {} : { gateId }),
+		...(checking && gateIds.size > 1 ? { gateIds: [...gateIds] } : {}),
 		...(screening === undefined ? {} : { screening }),
 		delivery,
 		...(events.length > 0 && events.every((one) => one.type === "timer.elapsed")

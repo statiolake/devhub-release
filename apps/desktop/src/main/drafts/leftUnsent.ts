@@ -25,7 +25,7 @@ export interface LeftUnsentPorts {
 	/** Undefined: the board has not been told yet, and says nothing of what ended. */
 	readonly tasks: () => readonly Pick<Task, "id">[] | undefined;
 	/** Of a task that ended; undefined: no record of it was kept. */
-	readonly numberOf: (task: TaskId) => TaskNumber | undefined;
+	readonly numberOf: (taskId: TaskId) => TaskNumber | undefined;
 	/** Answers where each is. */
 	readonly keepPictures: (
 		task: TaskNumber | undefined,

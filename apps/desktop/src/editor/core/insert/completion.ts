@@ -118,13 +118,17 @@ export function acceptedLog(item: AcceptedItem): InsertLogItem[] {
   const log: InsertLogItem[] = goesOn
     ? []
     : [
-        ...graphemes(item.before).map(() => ({ key: "<BS>" })),
-        ...graphemes(item.after).map(() => ({ key: "<Del>" })),
+        ...graphemes(item.before).map(
+          (): InsertLogItem => ({ kind: "key", key: "<BS>" }),
+        ),
+        ...graphemes(item.after).map(
+          (): InsertLogItem => ({ kind: "key", key: "<Del>" }),
+        ),
       ];
   const text = goesOn ? item.text.slice(item.before.length) : item.text;
   text.split("\n").forEach((line, i) => {
-    if (i > 0) log.push({ key: "<CR>" });
-    if (line !== "") log.push({ commit: line });
+    if (i > 0) log.push({ kind: "key", key: "<CR>" });
+    if (line !== "") log.push({ kind: "commit", text: line });
   });
   return log;
 }

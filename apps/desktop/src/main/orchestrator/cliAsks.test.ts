@@ -181,7 +181,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		run.later(61_000);
 		expect(raised()).toEqual([]);
 		// The next prompt is asked as ever.
-		ask({ ...ASK, request: requestId("r2") });
+		ask({ ...ASK, requestId: requestId("r2") });
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 	});
@@ -198,7 +198,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 			],
 		]);
 		expect(run.store.task(task.id)?.escalationAnswers).toBeUndefined();
-		ask({ ...ASK, request: requestId("r2") });
+		ask({ ...ASK, requestId: requestId("r2") });
 		run.service.observe();
 		const id = raised()[0]!.id;
 		await run.service.answers.give(id, "次は聞かなくてよい", "Allow once");
@@ -268,7 +268,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 		).toBe("withdrawn");
 		// The turn interrupted while a later prompt waited: the prompt is
 		// gone, and what stood for it with it.
-		ask({ ...ASK, request: requestId("r3") });
+		ask({ ...ASK, requestId: requestId("r3") });
 		run.service.observe();
 		expect(raised()).toHaveLength(1);
 		const later = raised()[0]!.id;
@@ -398,8 +398,8 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		const declined: { agentId: AgentId; request: string; words: string }[] = [];
 		const run = world({
 			ports: {
-				declineQuestion: async (agentId, request, words) => {
-					declined.push({ agentId, request, words });
+				declineQuestion: async (agentId, requestId, words) => {
+					declined.push({ agentId, request: requestId, words });
 					delete agentIn(run, agentId).question;
 					return true;
 				},
@@ -962,7 +962,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		).toEqual([forwarded.id]);
 		// Words: the same way.
 		run.routerDone();
-		ask({ ...ASK, request: requestId("q2") });
+		ask({ ...ASK, requestId: requestId("q2") });
 		const again = run.service.cliAsks.forwardQuestion(WORKER, "q2", undefined);
 		await run.service.answers.give(again.id, "半分ずつ");
 		expect(run.service.escalations.byId(again.id)?.answer?.markdown).toBe(
@@ -1221,7 +1221,7 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 															aPermissionAsk(
 																aPermissionAsk(
 																	aPermissionAsk({
-																		request: requestId("p1"),
+																		requestId: requestId("p1"),
 																		what: "コマンド: rm -rf build",
 																		choices: [
 																			aRequestChoice({

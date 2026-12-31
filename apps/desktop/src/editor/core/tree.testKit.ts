@@ -85,16 +85,16 @@ export class FakeTree {
     const buffer = Number(flag("--buffer"));
     const of = flag("--of");
     const from = [...this.store.state.windows.keys()].find(
-      (window) => paneOf(window) === of,
+      (windowId) => paneOf(windowId) === of,
     );
     await this.answer((s) => {
-      const window = nextWindow(s);
-      const made = openWindow(s, window, {
-        buffer,
+      const windowId = nextWindow(s);
+      const made = openWindow(s, windowId, {
+        on: { kind: "buffer", bufferId: buffer },
         ...(from === undefined ? {} : { from }),
       });
       return words.includes("--focus")
-        ? andThen(made, (t) => goToWindow(t, window, { place: false }))
+        ? andThen(made, (t) => goToWindow(t, windowId, { place: false }))
         : made;
     });
   }
@@ -124,9 +124,9 @@ export function madeWindow(
   s: Session,
   args: Parameters<typeof openWindow>[2] = {},
 ): Session {
-  const window = nextWindow(s);
+  const windowId = nextWindow(s);
   return must(
-    goToWindow(must(openWindow(s, window, args)), window, { place: false }),
+    goToWindow(must(openWindow(s, windowId, args)), windowId, { place: false }),
   );
 }
 
@@ -166,7 +166,7 @@ export function store(...files: readonly string[]): SessionStore {
   let s = oneWindow();
   for (const file of files.length > 0 ? files : ["a", "b"])
     s = must(openPath(s, { file: machineFile(file) }));
-  s = must(editBuffer(s, { buffer: 1 }));
+  s = must(editBuffer(s, { bufferId: 1 }));
   s = withWindow(s, { ...currentWindow(s), alternate: undefined });
   return new SessionStore({ session: s, effects: [] });
 }
@@ -175,5 +175,10 @@ export const onRustFile = (): Session => oneWindow("a.rs", "/w");
 
 /** The tree made the output's window, without the keyboard. */
 export function shownIn(s: Session, buffer: number): Session {
-  return must(openWindow(s, nextWindow(s), { buffer, from: aWindow(1) }));
+  return must(
+    openWindow(s, nextWindow(s), {
+      on: { kind: "buffer", bufferId: buffer },
+      from: aWindow(1),
+    }),
+  );
 }

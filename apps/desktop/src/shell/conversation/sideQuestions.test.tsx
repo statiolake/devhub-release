@@ -55,7 +55,7 @@ describe("the questions' line under the composer", () => {
       phase: "running",
       mark: { status: "working", word: "処理中" },
       since: 7,
-      call: ASIDES_PANE,
+      callId: ASIDES_PANE,
     });
   });
 
@@ -67,7 +67,7 @@ describe("the questions' line under the composer", () => {
       phase: "done",
       mark: { status: "done", word: "完了" },
       since: undefined,
-      call: ASIDES_PANE,
+      callId: ASIDES_PANE,
     });
   });
 });

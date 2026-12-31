@@ -53,7 +53,7 @@ export function sessionListing(ports: SessionListingPorts): SessionListing {
 			: new Map<string, KnownSession>();
 		return {
 			...(repository === undefined ? {} : { repository }),
-			known: (session) => known.get(session),
+			known: (sessionId) => known.get(sessionId),
 		};
 	};
 }

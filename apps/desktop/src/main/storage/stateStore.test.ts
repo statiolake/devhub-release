@@ -114,7 +114,7 @@ describe("store", () => {
 			navigation: { context: { kind: "agent", agent_id: AG_A } },
 			sidebar: { width: 300, collapsed: true, order: [WS_A] },
 			terminal: { zoom_percent: 100 },
-			smart_buttons: { gui: { anchored: "side", along: 12 } },
+			smart_buttons: { gui: { kind: "anchored", edge: "side", along: 12 } },
 			tmux: { effective_socket_name: "devhub" },
 			shutdown: { clean: true, launch_generation: 7 },
 		},

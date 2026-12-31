@@ -96,7 +96,7 @@ export class PagesLaid {
 		const before = this.overDrawn.get(workspaceId) ?? { pins: [] };
 		this.overDrawn.set(
 			workspaceId,
-			"pins" in part
+			part.kind === "pins"
 				? { ...before, pins: part.pins }
 				: {
 						...before,
@@ -108,7 +108,7 @@ export class PagesLaid {
 					},
 		);
 		// Their boxes are laid again (`relay`), which says what each draws.
-		if ("pins" in part) this.relay();
+		if (part.kind === "pins") this.relay();
 		else this.sayOverlays(workspaceId);
 	}
 
@@ -218,7 +218,7 @@ export class PagesLaid {
 		scale: number,
 	): LaidPage["overlay"] {
 		const state = place.show === "live" ? "shown" : "kept";
-		if (operated.has(tab.contents)) return { state, boxes: "whole" };
+		if (operated.has(tab.contents)) return { state, boxes: { kind: "whole" } };
 		const browser = this.ports.browsers.get(place.workspaceId);
 		if (browser?.activeTab() !== tab) return undefined;
 		const pins = this.overDrawn.get(place.workspaceId)?.pins ?? [];
@@ -230,12 +230,15 @@ export class PagesLaid {
 		this.marks.set(tab.contents, marks);
 		return {
 			state,
-			boxes: marks.map(({ at }) => ({
-				x: rect.x + Math.round(at.x * scale),
-				y: rect.y + Math.round(at.y * scale),
-				width: Math.round(at.width * scale),
-				height: Math.round(at.height * scale),
-			})),
+			boxes: {
+				kind: "marks",
+				rects: marks.map(({ at }) => ({
+					x: rect.x + Math.round(at.x * scale),
+					y: rect.y + Math.round(at.y * scale),
+					width: Math.round(at.width * scale),
+					height: Math.round(at.height * scale),
+				})),
+			},
 		};
 	}
 

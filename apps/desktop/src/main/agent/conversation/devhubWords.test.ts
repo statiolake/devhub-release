@@ -173,7 +173,7 @@ describe("DevHub's words", () => {
 		const one = await devhub("one");
 		const two = await devhub("two");
 		await expect(
-			conversation.startEditingPending(one, "window"),
+			conversation.startEditingPending(one, { kind: "window" }),
 		).rejects.toThrow(/DevHub が送るもの/u);
 		await expect(conversation.editPending(one, "other")).rejects.toThrow(
 			/DevHub が送るもの/u,

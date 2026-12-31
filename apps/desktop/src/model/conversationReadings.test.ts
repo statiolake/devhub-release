@@ -60,7 +60,7 @@ describe("the turn lifecycle, read as a status", () => {
     expect(conversationStatus(waiting)).toBe("waiting");
     const resumed = applyEvent(waiting, {
       kind: "request-closed",
-      request: requestId("p1"),
+      requestId: requestId("p1"),
     });
     expect(conversationStatus(resumed)).toBe("working");
   });
@@ -78,7 +78,11 @@ describe("the turn lifecycle, read as a status", () => {
         aPendingMessage({
           id: pendingId("held:1"),
           text: "and then this",
-          state: { kind: "open", by: "window", from: { kind: "waiting" } },
+          state: {
+            kind: "open",
+            by: { kind: "window" },
+            from: { kind: "waiting" },
+          },
         }),
       ],
     });
@@ -224,7 +228,11 @@ describe("an Agent whose turn is over with tasks working in the background", () 
             aPendingMessage({
               id: pendingId("held:1"),
               text: "and then",
-              state: { kind: "open", by: "window", from: { kind: "waiting" } },
+              state: {
+                kind: "open",
+                by: { kind: "window" },
+                from: { kind: "waiting" },
+              },
             }),
           ],
         }),
@@ -323,7 +331,7 @@ describe("which context a message lands in", () => {
     kind: "entry",
     entry: aCompactionEntry({
       id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
+      parentId: parent === null ? null : entryId(parent),
       preTokens: 1000,
       postTokens: 100,
     }),
@@ -558,7 +566,7 @@ describe("a conversation a usage limit stopped", () => {
       ],
       [
         "another session",
-        { kind: "session-switched", session: sessionId("other") },
+        { kind: "session-switched", sessionId: sessionId("other") },
       ],
     ];
     for (const [what, event] of moved)

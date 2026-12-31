@@ -1,3 +1,4 @@
+import { ok, refused } from "../../../../model/result.js";
 /**
  * The one adapter for every agent that speaks the Agent Client Protocol
  * (https://agentclientprotocol.com). What of it DevHub reads, what it does not
@@ -169,7 +170,7 @@ interface Asked {
 	/** The JSON-RPC id the CLI asked with. */
 	readonly rpc: string | number;
 	/** The call a permission is about, drawn yet or not. */
-	readonly call: EntryId | undefined;
+	readonly callId: EntryId | undefined;
 }
 
 /**
@@ -310,7 +311,7 @@ export class AcpAdapter implements ProtocolAdapter {
 					if (this.session === undefined || this.prompt === undefined) return;
 					return this.writer.write(cancelLine(this.session));
 				case "answer":
-					return this.answer(command.request, command.answer);
+					return this.answer(command.requestId, command.answer);
 				// ACP tells of no subagents, background tasks or MCP servers, and
 				// its goal is DevHub's keeper's (`goalKeeper.ts`).
 				case "instruct":
@@ -364,8 +365,8 @@ export class AcpAdapter implements ProtocolAdapter {
 		});
 	}
 
-	private answer(request: RequestId, answer: RequestAnswer): void {
-		const { reply, held } = this.cli.open.answer(request, answer);
+	private answer(requestId: RequestId, answer: RequestAnswer): void {
+		const { reply, held } = this.cli.open.answer(requestId, answer);
 		this.respond(held.rpc, reply);
 	}
 
@@ -416,7 +417,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		};
 	}
 
-	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
+	resumeSession(sessionId: SessionId, history: readonly string[]): RewindPlan {
 		if (!this.beyond.sessions)
 			throw new Error(
 				`DevHub lists no past sessions of ${this.name} to go on with`,
@@ -431,7 +432,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		return {
 			kind: "restart",
 			session: [],
-			mark: [resumeMark(session)],
+			mark: [resumeMark(sessionId)],
 		};
 	}
 
@@ -561,8 +562,8 @@ export class AcpAdapter implements ProtocolAdapter {
 			const { request, held } = asked;
 			const choice = request.choices.find((each) => each.id === chosen);
 			this.cli.open.close(request.id);
-			if (choice?.tone === "deny" && held.call !== undefined)
-				this.writer.callRefused(held.call, undefined);
+			if (choice?.tone === "deny" && held.callId !== undefined)
+				this.writer.callRefused(held.callId, undefined);
 			return;
 		}
 		const params = field(message, "params");
@@ -588,7 +589,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				entry: {
 					kind: "user",
 					id: entry,
-					parent: null,
+					parentId: null,
 					text: blocks.flatMap((block) => contentText(block) ?? []).join("\n"),
 					images: blocks.flatMap((block) => contentImage(block) ?? []),
 					// The person's words are written with no origin.
@@ -698,13 +699,13 @@ export class AcpAdapter implements ProtocolAdapter {
 			this.reopen = { how: "resume", session: this.session };
 	}
 
-	private takeRestart(session: SessionId | undefined): void {
+	private takeRestart(sessionId: SessionId | undefined): void {
 		this.writer.programReplaced(
-			session === undefined ? "restart" : "resume",
+			sessionId === undefined ? "restart" : "resume",
 			() => this.newCli(),
 		);
-		if (session === undefined) this.resumeNext();
-		else this.reopen = { how: "load", session };
+		if (sessionId === undefined) this.resumeNext();
+		else this.reopen = { how: "load", session: sessionId };
 		this.initialize();
 	}
 
@@ -732,14 +733,14 @@ export class AcpAdapter implements ProtocolAdapter {
 		this.initialize();
 	}
 
-	private forked(session: SessionId): void {
+	private forked(sessionId: SessionId): void {
 		const from = this.rewinding;
 		if (from === undefined) return;
 		this.rewinding = undefined;
 		this.rewound(from);
 		// The fork holds what came before `from` already: going on with it
 		// replays nothing.
-		this.reopen = { how: "resume", session };
+		this.reopen = { how: "resume", session: sessionId };
 	}
 
 	private forkFailed(reason: string): void {
@@ -761,13 +762,13 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	private onReply(id: JsonValue | undefined, message: JsonObject): void {
 		if (id === undefined || id === null || typeof id === "object") return;
-		const refused = field(message, "error");
+		const error = field(message, "error");
 		if (
 			this.asides.replied(
 				id,
-				refused === undefined
-					? { result: field(message, "result") }
-					: { refused: rpcErrorWords(refused) },
+				error === undefined
+					? ok(field(message, "result"))
+					: refused(rpcErrorWords(error)),
 			)
 		)
 			return;
@@ -775,7 +776,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		const method = this.cli.calls.get(key);
 		if (method === undefined) return;
 		this.cli.calls.delete(key);
-		if (refused !== undefined) return this.onError(method, key, refused);
+		if (error !== undefined) return this.onError(method, key, error);
 		const result = field(message, "result");
 		try {
 			this.onResult(method, key, isJsonObject(result) ? result : {});
@@ -1092,12 +1093,12 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	/** Show the person what the CLI asked with `rpc`. */
 	private ask(name: string, rpc: Asked["rpc"], card: AcpRequestCard): void {
-		const { subject, choices, reply, call } = card;
+		const { subject, choices, reply, callId: call } = card;
 		this.endStreaming();
 		this.cli.open.asked(
 			{
 				id: requestId(`${name}/${String(rpc)}/${String(this.prompts)}`),
-				entry:
+				entryId:
 					call !== undefined && this.writer.entry(call) !== undefined
 						? call
 						: undefined,
@@ -1105,7 +1106,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				choices,
 			},
 			reply,
-			{ rpc, call },
+			{ rpc, callId: call },
 		);
 	}
 
@@ -1209,7 +1210,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		if (this.streaming?.id === id) {
 			this.writer.emit({
 				kind: "text-delta",
-				entry: id,
+				entryId: id,
 				block: 0,
 				text: words,
 			});
@@ -1238,7 +1239,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "assistant",
 				id,
-				parent: null,
+				parentId: null,
 				blocks: [block],
 				streaming: !this.loading,
 			},
@@ -1287,7 +1288,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "user",
 				id,
-				parent: null,
+				parentId: null,
 				text: (said?.text ?? "") + words,
 				images: [...(said?.images ?? []), ...(image ? [image] : [])],
 				// ACP hands back no word of whom DevHub wrote one for.
@@ -1320,7 +1321,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		);
 		const entry = toolEntry({
 			id,
-			parent: null,
+			parentId: null,
 			tool: stringField(update, "kind") ?? was?.tool ?? "other",
 			title: callTitleIn(update) ?? was?.title ?? { target: "tool" },
 			input,
@@ -1349,7 +1350,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			entry: {
 				kind: "assistant",
 				id: entryId(`plan/${String(this.prompts)}`),
-				parent: null,
+				parentId: null,
 				blocks: [{ kind: "plan", steps }],
 				streaming: false,
 			},

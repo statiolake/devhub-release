@@ -3,6 +3,7 @@
  * (`docs/web-ui.md`, "When the page cannot start, or stops").
  */
 
+import { ok, refused, type Result } from "../model/result";
 import { NOT_REACHED, noAnswerBut, noAnswerIn } from "./linkWords";
 import {
   NOT_SIGNED_IN,
@@ -61,7 +62,7 @@ export async function askServer(
   path: string,
   init: RequestInit,
   options: StartOptions,
-): Promise<Response | Unreachable> {
+): Promise<Result<Response, Unreachable>> {
   const fetchImpl = options.fetch ?? askDevHub;
   const timeoutMs = options.timeoutMs ?? START_TIMEOUT_MS;
   const abort = new AbortController();
@@ -75,15 +76,15 @@ export async function askServer(
     abort.abort();
   });
   try {
-    return await fetchImpl(path, { ...init, signal: abort.signal });
+    return ok(await fetchImpl(path, { ...init, signal: abort.signal }));
   } catch (error: unknown) {
     if (!timedOut && options.signal?.aborted !== true)
       console.warn(`${path}:`, failureStack(error));
-    return {
+    return refused({
       kind: "unreachable",
       message: timedOut ? noAnswerIn(timeoutMs) : NOT_REACHED,
       silent: timedOut,
-    };
+    });
   } finally {
     options.signal?.removeEventListener("abort", calledOff);
     callOff();
@@ -107,7 +108,7 @@ export async function redeemSignInCode(
   code: string,
   options: StartOptions = {},
 ): Promise<StartStanding> {
-  const response = await askServer(
+  const asked = await askServer(
     SIGN_IN_AT,
     {
       method: "POST",
@@ -116,7 +117,8 @@ export async function redeemSignInCode(
     },
     options,
   );
-  if (!(response instanceof Response)) return response;
+  if (asked.kind === "refused") return asked.refusal;
+  const response = asked.value;
   if (response.ok) {
     const { secret } = (await response.json()) as SignedInWire;
     try {
@@ -158,7 +160,7 @@ export async function beginSignedIn(
 export async function signOut(
   options: StartOptions = {},
 ): Promise<StartStanding> {
-  const response = await askServer(
+  const asked = await askServer(
     SIGN_OUT_AT,
     {
       method: "POST",
@@ -167,7 +169,8 @@ export async function signOut(
     },
     options,
   );
-  if (!(response instanceof Response)) return response;
+  if (asked.kind === "refused") return asked.refusal;
+  const response = asked.value;
   if (response.ok || response.status === NOT_SIGNED_IN) {
     forgetSecret();
     return { kind: "signed-out", message: "サインアウトしました。" };
@@ -178,8 +181,9 @@ export async function signOut(
 export async function checkSession(
   options: StartOptions = {},
 ): Promise<StartStanding> {
-  const response = await askServer(SESSION_AT, {}, options);
-  if (!(response instanceof Response)) return response;
+  const asked = await askServer(SESSION_AT, {}, options);
+  if (asked.kind === "refused") return asked.refusal;
+  const response = asked.value;
   return response.ok ? { kind: "signed-in" } : notSignedIn(response);
 }
 
@@ -207,7 +211,7 @@ export async function askStream(
   question: string,
   options: StartOptions = {},
 ): Promise<StreamAsked> {
-  const response = await askServer(
+  const asked = await askServer(
     CALL_AT,
     {
       method: "POST",
@@ -221,7 +225,8 @@ export async function askStream(
     },
     options,
   );
-  if (!(response instanceof Response)) return response;
+  if (asked.kind === "refused") return asked.refusal;
+  const response = asked.value;
   if (response.ok) return { kind: "said" };
   if (response.status === NO_STREAM) return { kind: "gone" };
   return notSignedIn(response);

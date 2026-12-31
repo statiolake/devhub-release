@@ -41,13 +41,16 @@ function withLeader(): AppModel {
   const model = scratchModel();
   model.addWorkspace(localWorkspace(ROOT, WS));
   model.addWorkspace(localWorkspace("/src/app", APP));
-  model.setOrchestratorRoot(ROOT);
+  model.setOrchestrator({ root: ROOT });
   addRunningAgent(model, WS, LEADER, claude, "none");
-  model.setOrchestratorAgent(LEADER);
+  model.setOrchestrator({ root: ROOT, agentId: LEADER });
   return model;
 }
 
-function addFork(model: AppModel, parent: AgentId | undefined = LEADER): void {
+function addFork(
+  model: AppModel,
+  parentId: AgentId | undefined = LEADER,
+): void {
   addRunningAgent(
     model,
     WS,
@@ -56,7 +59,7 @@ function addFork(model: AppModel, parent: AgentId | undefined = LEADER): void {
     "none",
     undefined,
     undefined,
-    ownSessionMeta("delivery", parent),
+    ownSessionMeta("delivery", parentId),
   );
 }
 
@@ -78,7 +81,7 @@ const parentOf = (model: AppModel, id: AgentId) =>
   model
     .snapshot()
     .workspaces.flatMap((one) => one.agents)
-    .find((one) => one.id === id)?.parent;
+    .find((one) => one.id === id)?.parentId;
 
 describe("an Agent shown in its parent's conversation", () => {
   it("opens no tab when it starts, and the selection stays where it was", () => {
@@ -126,7 +129,7 @@ describe("an Agent shown in its parent's conversation", () => {
     expect(model.selection.context).toEqual({ kind: "orchestrator" });
     expect(placed(model)).not.toContain(FORK);
     // Shown in an Agent that is not the orchestrator: that Agent's own pane.
-    model.setOrchestratorAgent(undefined);
+    model.setOrchestrator({ root: ROOT });
     model.selectContext({ kind: "agent", agentId: FORK });
     expect(model.selection.context).toEqual({ kind: "agent", agentId: LEADER });
     expect(placed(model)).not.toContain(FORK);
@@ -178,7 +181,7 @@ describe("an Agent shown in its parent's conversation", () => {
     const model = withLeader();
     addFork(model);
     addRunningAgent(model, WS, NEXT, claude, "none");
-    model.setOrchestratorAgent(NEXT);
+    model.setOrchestrator({ root: ROOT, agentId: NEXT });
     // The one it was started for is still there.
     expect(parentOf(model, FORK)).toBe(LEADER);
     model.agentExited(LEADER);
@@ -195,7 +198,7 @@ describe("an Agent shown in its parent's conversation", () => {
     model.selectContext({ kind: "agent", agentId: FORK });
     expect(placed(model)).toContain(FORK);
     addRunningAgent(model, WS, NEXT, claude, "none");
-    model.setOrchestratorAgent(NEXT);
+    model.setOrchestrator({ root: ROOT, agentId: NEXT });
     expect(parentOf(model, FORK)).toBe(NEXT);
     expect(placed(model)).not.toContain(FORK);
     expect(model.selection.context).toEqual({ kind: "orchestrator" });
@@ -211,7 +214,7 @@ describe("Back and Forward over an Agent now shown in its parent's conversation"
     model.selectContext({ kind: "agent", agentId: FORK }, "explicit");
     const pages = model.pages(WS);
     const layout = pages.layout!;
-    const pane = paneHolding(layout, pageOfAgent(pages, FORK)!.id)!.id;
+    const paneId = paneHolding(layout, pageOfAgent(pages, FORK)!.id)!.id;
     const terminal = newPage({ kind: "terminal", ptyId: aNumberedPtyId(1) });
     model.setPages(
       WS,
@@ -219,7 +222,7 @@ describe("Back and Forward over an Agent now shown in its parent's conversation"
         havingPage(pages, terminal),
         split(
           layout,
-          pane,
+          paneId,
           "right",
           { id: BESIDE, pageId: terminal.id },
           { focus: false },
@@ -228,7 +231,7 @@ describe("Back and Forward over an Agent now shown in its parent's conversation"
     );
     before(model);
     addRunningAgent(model, WS, NEXT, claude, "none");
-    model.setOrchestratorAgent(NEXT);
+    model.setOrchestrator({ root: ROOT, agentId: NEXT });
     expect(parentOf(model, FORK)).toBe(NEXT);
     // The tab it was in is still there, with the terminal.
     expect(paneIds(model.layout(WS))).toContain(BESIDE);
@@ -283,7 +286,7 @@ describe("a restart", () => {
       kind: "agent",
       agentId: FORK,
     });
-    restored.setOrchestratorAgent(LEADER);
+    restored.setOrchestrator({ root: ROOT, agentId: LEADER });
     expect(placed(restored)).not.toContain(FORK);
     // It landed on the leader's row, which is the Orchestrator's once said.
     expect(restored.selection.context).toEqual({ kind: "orchestrator" });

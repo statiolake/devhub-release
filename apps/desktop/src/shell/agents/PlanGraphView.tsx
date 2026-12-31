@@ -91,8 +91,10 @@ export const PlanGraphView = memo(function PlanGraphView({
     graph.nodes,
     canvas,
     fit,
-    (task, place) => {
-      void shellBridge().moveOrchestratorTask(task, place).catch(reportFailure);
+    (taskId, place) => {
+      void shellBridge()
+        .moveOrchestratorTask(taskId, place)
+        .catch(reportFailure);
     },
   );
   const drop = priority.preview?.drop;

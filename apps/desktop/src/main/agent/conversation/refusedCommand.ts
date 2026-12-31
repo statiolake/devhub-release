@@ -20,7 +20,7 @@ export function refusedCommand(
 			return undefined;
 		case "instruct": {
 			const call = transcript.entries.find(
-				(each) => each.id === command.subagent,
+				(each) => each.id === command.subagentId,
 			);
 			return call?.kind === "tool" && call.spawns?.takesMessages === true
 				? undefined
@@ -32,15 +32,15 @@ export function refusedCommand(
 			);
 			if (task === undefined)
 				return "このバックグラウンドの作業はもう動いていないため、停止するものがありません。";
-			return task.stoppable === true ? undefined : task.stoppable.reason;
+			return task.unstoppable;
 		}
 		case "background": {
-			const { call } = command;
+			const { callId: call } = command;
 			const offered = transcript.foregroundTasks;
 			return (
 				call === undefined
 					? offered.length > 0
-					: offered.some((task) => task.call === call)
+					: offered.some((task) => task.callId === call)
 			)
 				? undefined
 				: "ターンが終わりを待っている処理のうち、いまバックグラウンドに移せるものはありません。";

@@ -216,12 +216,16 @@ describe("a draft's pictures", () => {
 	it("past what they may take together one is refused with why, and none is let go for it", () => {
 		const store = new DraftPictures(join(folder, pictures));
 		const kept = store.keep("a", picture("a"), []);
-		if (typeof kept === "string") throw new Error(kept);
-		const full = [{ ...kept, file: "0".repeat(64), bytes: PICTURES_KEPT }];
-		expect(store.keep("b", picture("b"), full)).toContain("200 MB");
-		expect(files()).toEqual([kept.file]);
-		expect(store.keep("c", picture("a"), [kept])).toMatchObject({
-			file: kept.file,
+		if (kept.kind === "refused") throw new Error(kept.refusal);
+		const full = [
+			{ ...kept.value, file: "0".repeat(64), bytes: PICTURES_KEPT },
+		];
+		expect(store.keep("b", picture("b"), full)).toMatchObject({
+			refusal: expect.stringContaining("200 MB"),
+		});
+		expect(files()).toEqual([kept.value.file]);
+		expect(store.keep("c", picture("a"), [kept.value])).toMatchObject({
+			value: { file: kept.value.file },
 		});
 	});
 });

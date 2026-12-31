@@ -14,7 +14,7 @@
  * Pure, with type-only imports, like `extensionHost.ts`.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type { RegisteredCommand } from "../model/registeredCommand.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { StoredList } from "../model/editorSessionFile.js";
@@ -182,7 +182,7 @@ export interface ExtensionInfoWire
 		readonly capabilities: readonly Capability[];
 		readonly approved: readonly Capability[] | null;
 		readonly node: NodeFlags | null;
-		readonly instances: readonly (Pick<PlacedPart, "workspace"> & {
+		readonly instances: readonly (Pick<PlacedPart, "workspaceId"> & {
 			readonly place: string;
 			readonly state: PartStateWire;
 			readonly message?: string;
@@ -207,11 +207,11 @@ export interface ActiveEditorWire
 	readonly settings: ActiveEditor["settings"];
 }
 
-/**
- * `file`: its name in the place asked for; `beyond`: why it is out of the
- * part's reach.
- */
-export type PartFile = { readonly file: string } | { readonly beyond: string };
+export type PartFile =
+	/** Its name in the place asked for. */
+	| { readonly kind: "within"; readonly file: string }
+	/** Out of the part's reach. */
+	| { readonly kind: "beyond"; readonly why: string };
 
 /** What a `pane` line would do, as far as who may run it goes (`main/extensions/paneLine.ts`). */
 export interface PaneLineWire {
@@ -229,11 +229,11 @@ export interface OpenWorkspaceInfo extends WorkspaceInfo {
 
 export interface PlacedPart extends PartAddress {
 	/** The Workspace it serves; `null` for a `ui` part. */
-	readonly workspace: WorkspaceId | null;
+	readonly workspaceId: WorkspaceId | null;
 }
 
 interface WorkspacePart extends PlacedPart {
-	readonly workspace: WorkspaceId;
+	readonly workspaceId: WorkspaceId;
 }
 
 export type WorkspaceExtension = Omit<WorkspacePart, "role">;
@@ -445,14 +445,15 @@ export interface BrokerMethods {
 		readonly params: WorkspacePart;
 		readonly result:
 			| {
+					readonly kind: "delivered";
 					readonly directory: string;
 					readonly root: string;
 					readonly workspace: OpenWorkspaceInfo;
 					/** It may start because the folder is trusted: asked again when trust changes. */
 					readonly byTrust: boolean;
 			  }
-			/** It can run the folder's code (`runsFolderCode`), and the folder is not trusted: why it does not start. */
-			| { readonly untrusted: string };
+			/** It can run the folder's code (`runsFolderCode`), and the folder is not trusted. */
+			| { readonly kind: "untrusted"; readonly why: string };
 	};
 	/** The broker asks main to start a `ui` part in the runner. */
 	"part/runUi": {
@@ -511,7 +512,7 @@ export interface BrokerMethods {
 	 * settings from it.
 	 */
 	"broker/settingsTree": {
-		readonly params: { readonly workspace: WorkspaceId | null };
+		readonly params: { readonly workspaceId: WorkspaceId | null };
 		readonly result: SettingsTree;
 	};
 	/**
@@ -524,7 +525,7 @@ export interface BrokerMethods {
 	};
 	/** The broker asks main for a Workspace's facts, for `pages.open`. */
 	"ext/workspace": {
-		readonly params: { readonly workspace: WorkspaceId };
+		readonly params: { readonly workspaceId: WorkspaceId };
 		readonly result: OpenWorkspaceInfo;
 	};
 	/** The broker asks main what a `pane` line of a part's would do; `null`: it does not read. */
@@ -634,7 +635,7 @@ export interface BrokerMethods {
 	 */
 	"link/file": {
 		readonly params: {
-			readonly workspace: WorkspaceId;
+			readonly workspaceId: WorkspaceId;
 			readonly file: string;
 			readonly line?: number;
 		};
@@ -646,7 +647,7 @@ export interface BrokerMethods {
 	 * `failures` says each that did not.
 	 */
 	"broker/resume": {
-		readonly params: { readonly workspace: WorkspaceId };
+		readonly params: { readonly workspaceId: WorkspaceId };
 		readonly result: { readonly failures: readonly string[] };
 	};
 	/** The broker to a part's host: its request to its server (`languages.sendRequest`). */
@@ -692,16 +693,16 @@ export interface BrokerNotifications {
 	/** Main to the broker: the theme changed (`ui.onDidChangeTheme`). */
 	"broker/themeChanged": null;
 	/** Main to the broker: a Workspace's Agents, or the one beside it, changed (`agents.onDidChange`). */
-	"broker/agentsChanged": { readonly workspace: WorkspaceId };
+	"broker/agentsChanged": { readonly workspaceId: WorkspaceId };
 	/**
 	 * Main to the broker: `workspace` has been inactive for
 	 * `INACTIVE_STOP_MS`: its `machine` and `toolchain` parts
 	 * stop (`deactivate`, then the usual stop), remembered for `broker/resume`.
 	 */
-	"broker/suspend": { readonly workspace: WorkspaceId };
+	"broker/suspend": { readonly workspaceId: WorkspaceId };
 	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`). */
 	"broker/workspaceSettings": {
-		readonly workspace: WorkspaceId;
+		readonly workspaceId: WorkspaceId;
 		readonly settings: SettingsTree;
 	};
 	/**

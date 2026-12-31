@@ -10,7 +10,7 @@
  * left out. What it throws says what is wrong and never what was given.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import { isAbsolutePath } from "../model/pathNames.js";
 import { isWhole } from "../model/wholeNumber.js";
 import { finiteNumber } from "../model/jsonValue.js";

@@ -4,7 +4,7 @@
  * allowed or updated but by a press here.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type { ExtensionNeed } from "../model/extensionStanding.js";
 import type {
 	ExtensionAsk,

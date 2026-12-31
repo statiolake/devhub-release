@@ -102,10 +102,10 @@ export interface GuiConversations {
 	): Promise<readonly PastSession[]>;
 	previewSession(
 		agentId: AgentId,
-		session: SessionId,
+		sessionId: SessionId,
 		cwd: string,
 	): Promise<readonly PreviewLine[]>;
-	resume(agentId: AgentId, session: SessionId): Promise<void>;
+	resume(agentId: AgentId, sessionId: SessionId): Promise<void>;
 	signIn(agentId: AgentId, server: string): Promise<void>;
 	signInInput(agentId: AgentId, text: string): Promise<void>;
 	cancelSignIn(agentId: AgentId): Promise<void>;
@@ -257,8 +257,8 @@ export class AgentConversations implements GuiConversations {
 				return await forkedAside(kind, request, {
 					runtime: this.#options.machineRuntime(machine),
 					cwd: root,
-					composed: (session, args) =>
-						this.#hosts.forked(at, profileNow(), session, args),
+					composed: (sessionId, args) =>
+						this.#hosts.forked(at, profileNow(), sessionId, args),
 				});
 			},
 		};
@@ -331,27 +331,27 @@ export class AgentConversations implements GuiConversations {
 
 	readonly previewSession: GuiConversations["previewSession"] = async (
 		agentId,
-		session,
+		sessionId,
 		cwd,
 	) => {
 		const { agent, runtime } = this.#hosts.placeOf(agentId);
 		return previewPastSession(
 			{ runtime, profile: agent.profile },
-			session,
+			sessionId,
 			cwd,
 		);
 	};
 
-	readonly resume: GuiConversations["resume"] = async (agentId, session) => {
+	readonly resume: GuiConversations["resume"] = async (agentId, sessionId) => {
 		const conversation = await this.of(agentId);
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
-		await this.#starts.endEarlier({ machine, agentId }, session);
+		await this.#starts.endEarlier({ machine, agentId }, sessionId);
 		const history = await sessionHistory(
 			{ runtime, profile: agent.profile },
 			workspace.root,
-			session,
+			sessionId,
 		);
-		await conversation.resumeSession(session, history);
+		await conversation.resumeSession(sessionId, history);
 	};
 
 	readonly signIn: GuiConversations["signIn"] = async (agentId, server) => {

@@ -25,7 +25,7 @@ import { stillRead, useReading } from "../../useReading";
 export interface SessionSource {
   readonly list: (scope: SessionScope) => Promise<readonly PastSession[]>;
   readonly preview: (
-    session: SessionId,
+    sessionId: SessionId,
     cwd: string,
   ) => Promise<readonly PreviewLine[]>;
 }
@@ -36,7 +36,7 @@ export interface SessionPickerProps
   readonly source: SessionSource;
   /** Listed, not offered. */
   readonly current?: SessionId | undefined;
-  readonly onChoose: (session: SessionId) => void;
+  readonly onChoose: (sessionId: SessionId) => void;
   /** A session of another worktree of the repository, gone on with there. */
   readonly onChooseElsewhere?: (session: SessionElsewhere) => void;
 }
@@ -135,6 +135,7 @@ export function SessionPicker({
       }}
       onActiveChange={onActiveChange}
       preview={{
+        kind: "aside",
         aside: <SessionPreview preview={preview} empty={items.length === 0} />,
       }}
       problem={failure}

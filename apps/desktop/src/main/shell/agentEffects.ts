@@ -105,10 +105,7 @@ export class AgentEffects {
 					? configured
 					: {
 							kind: "resolved",
-							profile: toDomainProfile(
-								configured.profile,
-								configured.chosenModel,
-							),
+							profile: toDomainProfile(configured.profile, configured.chosen),
 						},
 		});
 	}

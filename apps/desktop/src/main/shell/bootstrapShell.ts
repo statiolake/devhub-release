@@ -96,7 +96,7 @@ import { PAGE_NOTICE_CALLS } from "../../ipc/pageNotices.js";
 import { PAGE_OVERLAY_CALLS } from "../../ipc/pageOverlay.js";
 import { PANE_CALLS } from "../../ipc/panes.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
-import { callsOf, type Opened } from "../startGate.js";
+import { callsOf, EVERYTHING, type Opened } from "../startGate.js";
 import { StartPlan } from "./startPlan.js";
 import { sayUnwrittenFiles } from "./startNotices.js";
 import { extensionLog } from "./installedExtensions.js";
@@ -346,7 +346,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					// keeps it from being served is said by the page itself.
 					void phone.start();
 				},
-				opens: "everything",
+				opens: () => [EVERYTHING],
 			})
 	);
 }
@@ -369,26 +369,26 @@ export function opensWithoutPrograms(
 	filesHere: (editor: unknown) => boolean,
 ): readonly Opened[] {
 	return [
-		{ effect: "detach" },
-		{ effect: "persist_state" },
-		{ family: WINDOW_CALLS },
-		{ family: PAGE_CALLS },
-		{ family: PAGE_NOTICE_CALLS },
-		{ family: PROJECTION_CALLS },
-		{ family: NOTICE_CALLS },
-		{ family: MODAL_CALLS },
-		{ family: LIGHTBOX_CALLS },
-		{ family: CONTEXT_MENU_CALLS },
-		{ family: CLIPBOARD_CALLS },
-		{ family: DRAFT_CALLS },
-		{ family: BROWSER_CALLS },
-		{ family: COMMAND_LINE_CALLS },
-		{ family: COMMAND_RUN_CALLS },
-		{ family: PANE_CALLS },
+		{ kind: "effect", effect: "detach" },
+		{ kind: "effect", effect: "persist_state" },
+		{ kind: "family", family: WINDOW_CALLS },
+		{ kind: "family", family: PAGE_CALLS },
+		{ kind: "family", family: PAGE_NOTICE_CALLS },
+		{ kind: "family", family: PROJECTION_CALLS },
+		{ kind: "family", family: NOTICE_CALLS },
+		{ kind: "family", family: MODAL_CALLS },
+		{ kind: "family", family: LIGHTBOX_CALLS },
+		{ kind: "family", family: CONTEXT_MENU_CALLS },
+		{ kind: "family", family: CLIPBOARD_CALLS },
+		{ kind: "family", family: DRAFT_CALLS },
+		{ kind: "family", family: BROWSER_CALLS },
+		{ kind: "family", family: COMMAND_LINE_CALLS },
+		{ kind: "family", family: COMMAND_RUN_CALLS },
+		{ kind: "family", family: PANE_CALLS },
 		// A conversation is read from its host's files; what is said to it waits.
-		{ family: CONVERSATION_STREAM_CALLS },
-		{ family: PAGE_HOST_CALLS },
-		{ family: PAGE_OVERLAY_CALLS },
+		{ kind: "family", family: CONVERSATION_STREAM_CALLS },
+		{ kind: "family", family: PAGE_HOST_CALLS },
+		{ kind: "family", family: PAGE_OVERLAY_CALLS },
 		// The model moves at once, and what that asks of the world waits
 		// (`AppController.perform`). A session gone on with, and an Agent
 		// handed over, ask a CLI before the model moves.

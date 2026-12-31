@@ -6,7 +6,7 @@ import {
 	operatedBrowserNotices,
 } from "./operatedNotices.js";
 
-function notices(shown: (tab: PageId) => boolean) {
+function notices(shown: (tabId: PageId) => boolean) {
 	const open = vi.fn();
 	const takeOver = vi.fn();
 	const said = operatedBrowserNotices({
@@ -27,7 +27,7 @@ function notices(shown: (tab: PageId) => boolean) {
 
 describe("the notice of a browser an Agent operates", () => {
 	it("holds for the whole operation, one per browser, drawn while no operated page is on screen", () => {
-		const { said } = notices((tab) => tab === aPageId("tab3"));
+		const { said } = notices((tabId) => tabId === aPageId("tab3"));
 		expect(said).toHaveLength(1);
 		expect(said[0]).toMatchObject({
 			key: operatedBrowserKey(aWorkspaceId("w1")),
@@ -47,7 +47,9 @@ describe("the notice of a browser an Agent operates", () => {
 	});
 
 	it("opens the page out of sight, and its 引き継ぐ opens it and takes the browser over", () => {
-		const { said, open, takeOver } = notices((tab) => tab === aPageId("tab3"));
+		const { said, open, takeOver } = notices(
+			(tabId) => tabId === aPageId("tab3"),
+		);
 		said[0]?.actions?.[0]?.run();
 		expect(open).toHaveBeenCalledWith("w1", aPageId("tab5"));
 		expect(takeOver).not.toHaveBeenCalled();

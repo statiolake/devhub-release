@@ -51,7 +51,9 @@ export interface VoiceConsentWire
  * What turning voice input on comes to: it is on, or, where that downloads a
  * model the person has not agreed to, what they are asked first.
  */
-export type VoiceTurnedOn = true | { readonly asks: VoiceConsentWire };
+export type VoiceTurnedOn =
+	| { readonly kind: "on" }
+	| { readonly kind: "asks"; readonly consent: VoiceConsentWire };
 
 /**
  * What main has heard so far in one dictation. `committed` only ever grows —

@@ -177,9 +177,9 @@ export class TaskPlan {
 
 	#priorityChangeTimer: (() => void) | undefined;
 
-	moveTaskFromGraph(task: TaskId, place: BesideTask): void {
+	moveTaskFromGraph(taskId: TaskId, place: BesideTask): void {
 		const order = this.ports.store.planOrder;
-		const from = order.indexOf(task);
+		const from = order.indexOf(taskId);
 		const to = order.indexOf(place.taskId);
 		const before = place.kind === "before";
 		if (from < 0 || to < 0)
@@ -193,9 +193,9 @@ export class TaskPlan {
 
 		for (const other of crossed) {
 			const pair: readonly [TaskId, TaskId] = before
-				? [task, other]
-				: [other, task];
-			const key = [task, other].sort().join(":");
+				? [taskId, other]
+				: [other, taskId];
+			const key = [taskId, other].sort().join(":");
 			const previous = this.#priorityChanges.get(key);
 			if (previous !== undefined && previous[0] !== pair[0])
 				this.#priorityChanges.delete(key);
@@ -292,9 +292,9 @@ export class TaskPlan {
 		context: SessionContext | undefined,
 	): Task {
 		const inside =
-			context?.task === undefined
+			context?.taskId === undefined
 				? undefined
-				: this.ports.store.task(context.task);
+				: this.ports.store.task(context.taskId);
 		const refused =
 			request.ephemeral === true
 				? ephemeralRefusal(context, inside)
@@ -411,10 +411,10 @@ export class TaskPlan {
 	agentNow(text: string): AgentId | undefined {
 		const now = this.#agentNow(text);
 		if (now !== undefined) return now;
-		const session = this.ports.store.sessionLeftBy(text);
-		return session === undefined
+		const sessionId = this.ports.store.sessionLeftBy(text);
+		return sessionId === undefined
 			? undefined
-			: this.ports.host.agents().find((one) => one.session === session)?.id;
+			: this.ports.host.agents().find((one) => one.session === sessionId)?.id;
 	}
 
 	/** Of the newest task first. */

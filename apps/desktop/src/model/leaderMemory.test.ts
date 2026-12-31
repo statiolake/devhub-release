@@ -95,7 +95,7 @@ describe("the question and its reply", () => {
         screening: {
           released: {
             at: 1,
-            by: "person",
+            by: { kind: "person" },
             reason: "本番に触るのでマスターのもの",
           },
         },

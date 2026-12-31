@@ -103,10 +103,10 @@ describe("a find command", () => {
 	it("goes to the document only where there is something to do, and no question is up", () => {
 		const { keyboard, told } = world();
 		expect(keyboard.findInPage("open")).toBe(false);
-		keyboard.findHere = "closed";
+		keyboard.findHere = { kind: "closed" };
 		expect(keyboard.findInPage("next")).toBe(false);
 		expect(keyboard.findInPage("open")).toBe(true);
-		keyboard.findHere = "open";
+		keyboard.findHere = { kind: "open" };
 		expect(keyboard.findInPage("previous")).toBe(true);
 		window.modals.isAsking.mockReturnValue(true);
 		expect(keyboard.findInPage("open")).toBe(false);
@@ -120,7 +120,10 @@ describe("a find command", () => {
 			keysForCommand(keyboard.readOut(table), command)[0];
 		expect(read("find_in_page")).toBe("⌃⇧F");
 		window.regionUnder.mockReturnValue("editor");
-		keyboard.findHere = { own: { open: ["/"], next: ["gn"], previous: [] } };
+		keyboard.findHere = {
+			kind: "own",
+			own: { open: ["/"], next: ["gn"], previous: [] },
+		};
 		expect(read("find_in_page")).toBe("/");
 		expect(read("find_in_page_next")).toBe("gn");
 		expect(keyboard.findInPage("open")).toBe(true);
@@ -129,7 +132,7 @@ describe("a find command", () => {
 		expect(keyboard.findInPage("previous")).toBe(false);
 		expect(told).toEqual(["open", "next"]);
 		// Its Markdown preview, which has the find bar.
-		keyboard.findHere = "closed";
+		keyboard.findHere = { kind: "closed" };
 		expect(read("find_in_page")).toBe("⌃F");
 	});
 });

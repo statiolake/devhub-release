@@ -13,6 +13,7 @@ import type { BufferId } from "./editorIds.js";
 import { isId, mintId, type PageId } from "./ids.js";
 import { jsonIn } from "./jsonValue.js";
 import { isWhole } from "./wholeNumber.js";
+import { ok, refused, type Result } from "./result.js";
 import type { Pos } from "../../../../packages/extension-api/devhub.js";
 import { pathMoved } from "./pathWithin.js";
 import { isRecord, listIn } from "./record.js";
@@ -36,18 +37,19 @@ export function storedFile(file: FileRef | undefined): StoredFile {
 }
 
 /**
- * The file `stored` names: undefined when it names none, "unsound" when
- * what it says is no file (a path that is not absolute, a side without one).
+ * The file `stored` names, if it names one; refused when what it says is no
+ * file (a path that is not absolute, a side without one).
  */
 export function fileOfStored(stored: {
   readonly path?: unknown;
   readonly on?: unknown;
-}): FileRef | "unsound" | undefined {
+}): Result<FileRef | undefined> {
+  const unsound = refused("what it calls its file is none");
   const { path, on } = stored;
-  if (path === undefined) return on === undefined ? undefined : "unsound";
-  if (typeof path !== "string" || !isAbsolutePath(path)) return "unsound";
-  if (on === undefined) return machineFile(path);
-  return on === "toolchain" ? { on, path } : "unsound";
+  if (path === undefined) return on === undefined ? ok(undefined) : unsound;
+  if (typeof path !== "string" || !isAbsolutePath(path)) return unsound;
+  if (on === undefined) return ok(machineFile(path));
+  return on === "toolchain" ? ok({ on, path }) : unsound;
 }
 
 /**
@@ -253,9 +255,10 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
     if (kind === undefined) continue;
     const list = kind === "list" ? asList(b.list) : undefined;
     if (kind === "list" && list === undefined) continue;
-    const file = fileOfStored(b);
-    if (file === "unsound" || (file !== undefined) !== (kind === "file"))
-      continue;
+    const named = fileOfStored(b);
+    if (named.kind === "refused") continue;
+    const file = named.value;
+    if ((file !== undefined) !== (kind === "file")) continue;
     const lastCursor = asPos(b.lastCursor);
     buffers.set(b.number, {
       number: b.number,

@@ -100,25 +100,25 @@ export async function answerTheTree(ipcMain, mainOut) {
         open: async (workspaceId, window, request) => {
           const answer = await places.ask(workspaceId, {
             kind: "open",
-            window,
+            windowId: window,
             ...request,
           });
-          if ("error" in answer) throw new Error(answer.error);
+          if (answer.kind === "refused") throw new Error(answer.message);
         },
         save: async (workspaceId, windows) => {
           const answer = await places.ask(workspaceId, {
             kind: "save",
-            windows,
+            windowIds: windows,
           });
-          if ("error" in answer) throw new Error(answer.error);
+          if (answer.kind === "refused") throw new Error(answer.message);
         },
         close: async (workspaceId, windows, force) => {
           const answer = await places.ask(workspaceId, {
             kind: "close",
-            windows,
+            windowIds: windows,
             force,
           });
-          if ("error" in answer) throw new Error(answer.error);
+          if (answer.kind === "refused") throw new Error(answer.message);
         },
       }),
     ],
@@ -133,7 +133,9 @@ export async function answerTheTree(ipcMain, mainOut) {
         return {
           id: String(state.questions.length),
           answer: Promise.resolve(
-            typeof next === "function" ? next(question) : (next ?? -1),
+            next === undefined
+              ? { kind: "cancelled" }
+              : { kind: "row", index: next(question) },
           ),
         };
       },

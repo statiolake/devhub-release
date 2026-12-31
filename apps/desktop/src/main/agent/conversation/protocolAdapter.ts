@@ -66,7 +66,7 @@ export type ConversationCommand =
 	 */
 	| {
 			readonly kind: "instruct";
-			readonly subagent: EntryId;
+			readonly subagentId: EntryId;
 			readonly text: string;
 	  }
 	| { readonly kind: "interrupt" }
@@ -81,10 +81,10 @@ export type ConversationCommand =
 	 * background: the work of one call, or, with none named, all of it. A CLI that
 	 * refuses says so in a notice.
 	 */
-	| { readonly kind: "background"; readonly call: EntryId | undefined }
+	| { readonly kind: "background"; readonly callId: EntryId | undefined }
 	| {
 			readonly kind: "answer";
-			readonly request: RequestId;
+			readonly requestId: RequestId;
 			readonly answer: RequestAnswer;
 	  }
 	/**
@@ -191,7 +191,7 @@ export interface ProtocolAdapter {
 	 * session's past, and holds the turn `rewinding` in between. Throws while a
 	 * turn runs or a request is open.
 	 */
-	resumeSession(session: SessionId, history: readonly string[]): RewindPlan;
+	resumeSession(sessionId: SessionId, history: readonly string[]): RewindPlan;
 	/**
 	 * How to stop the CLI and start it again on the session it is on (Restart
 	 * session): none yet, a new one. Changes nothing, like `encode`. Taken

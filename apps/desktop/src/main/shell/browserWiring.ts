@@ -87,9 +87,9 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 					notices.sayFailure(SHOWING_A_BROWSER_TAB)(failure);
 				});
 		},
-		showBeside: (workspaceId, tab, agentId) => {
+		showBeside: (workspaceId, tabId, agentId) => {
 			pagesShown
-				.browserShownBeside(workspaceId, tab, agentId)
+				.browserShownBeside(workspaceId, tabId, agentId)
 				.catch(notices.sayFailure(SHOWING_A_BROWSER_TAB));
 		},
 		tabsChanged: (workspaceId) => panes.browserTabsChanged(workspaceId),
@@ -158,7 +158,7 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 		},
 		deliverComments: (agentId, text, pictures, done) => {
 			services.agents.adapter.queueInjection({
-				agentId: agentId,
+				agentId,
 				text,
 				origin: "browser-comments",
 				pictures,

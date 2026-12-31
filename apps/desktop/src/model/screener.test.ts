@@ -141,7 +141,7 @@ describe("the screener's reply", () => {
       kind: "suppress_event",
       title: "CI の通知を止めたい",
       question: { markdown: "CI がとても長い", at: 0 },
-      suppress: { event: "ci_failing", subject: "" },
+      suppress: { event: "ci_failing" },
     });
     expect(screenerPrompt(mute, 0, FACTS)).toContain(
       "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる",

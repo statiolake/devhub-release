@@ -134,10 +134,10 @@ export class CliTell implements Pick<ControlHandlers, "tell" | "taskOf"> {
 			ownSsh: () => OWN_SSH.now(),
 			// An Agent that is gone holds no grant and does nothing.
 			openedBy: (pageId) => {
-				const opener = this.#ports.panes.service().rights.openedBy(pageId);
-				return opener !== undefined &&
-					this.#ports.model().agent(opener) !== undefined
-					? opener
+				const openerId = this.#ports.panes.service().rights.openedBy(pageId);
+				return openerId !== undefined &&
+					this.#ports.model().agent(openerId) !== undefined
+					? openerId
 					: undefined;
 			},
 			usedByOthers: (pageId) =>

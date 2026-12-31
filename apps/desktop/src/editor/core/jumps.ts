@@ -4,10 +4,11 @@
  * immutable.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import { lineWithin } from "./buffer";
 import { bufferName } from "../session/model";
 import type { ExContext } from "./context";
-import { type EditorFailure, vimError } from "../../model/vimErrors";
+import { type EditorError, vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
 import { withoutIndent } from "./text";
 import type { BufferId, Pos } from "./types";
@@ -18,15 +19,15 @@ export const MAX_CHANGES = 100;
 
 /** A place in a buffer: where a jump or an uppercase mark leads. */
 export interface BufferPlace {
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   readonly pos: Pos;
 }
 
 /** A place's words in `:marks`, `:jumps` and `:changes`. */
 export function describePlace(ctx: ExContext, place: BufferPlace): string {
-  if (place.buffer !== ctx.buffer.id) {
+  if (place.bufferId !== ctx.buffer.id) {
     const { state } = ctx.session;
-    const entry = state.buffers.get(place.buffer);
+    const entry = state.buffers.get(place.bufferId);
     return entry ? bufferName(state, entry) : "（バッファはもうありません）";
   }
   const line = lineWithin(ctx.buffer, place.pos.lineNumber);
@@ -63,7 +64,7 @@ export function cleanJumps(list: JumpList): JumpList {
       .slice(i + 1)
       .some(
         (e) =>
-          e.buffer === entry.buffer &&
+          e.bufferId === entry.bufferId &&
           e.pos.lineNumber === entry.pos.lineNumber,
       );
     if (later) {
@@ -152,25 +153,26 @@ export function noteChange(
   return { entries, idx: entries.length, newStep: false };
 }
 
-export type ChangeMove =
-  | { readonly list: ChangeList; readonly pos: Pos }
-  | EditorFailure;
+export type ChangeMove = Result<
+  { readonly list: ChangeList; readonly pos: Pos },
+  EditorError
+>;
 
 /** `g;` (`count` < 0) and `g,` (`count` > 0), as `nv_pcmark` clamps them. */
 export function moveChange(list: ChangeList, count: number): ChangeMove {
   const len = list.entries.length;
-  if (len === 0) return { error: vimError.noChanges };
+  if (len === 0) return refused(vimError.noChanges);
   let n = list.idx;
   if (n + count < 0) {
-    if (n === 0) return { error: vimError.changesStart };
+    if (n === 0) return refused(vimError.changesStart);
     n = 0;
   } else if (n + count >= len) {
-    if (n === len - 1) return { error: vimError.changesEnd };
+    if (n === len - 1) return refused(vimError.changesEnd);
     n = len - 1;
   } else {
     n += count;
   }
-  return { list: { ...list, idx: n }, pos: list.entries[n] };
+  return ok({ list: { ...list, idx: n }, pos: list.entries[n] });
 }
 
 // ---- `:jumps` and `:changes` -------------------------------------------------------

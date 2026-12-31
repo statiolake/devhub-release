@@ -208,7 +208,7 @@ describe("containers", () => {
 			expect(opened.container).toEqual({
 				kind: "secret",
 				number: 1,
-				of: { agent: ONE.id, name: "1" },
+				of: { agentId: ONE.id, name: "1" },
 			});
 			expect(view.tabs().map((tab) => tab.id)).toEqual([opened.id]);
 			// It cannot select or close what it cannot see.

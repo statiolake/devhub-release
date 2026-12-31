@@ -44,11 +44,11 @@ it.each(["toolchain", "machine"] as const)(
       { file: undefined, line: () => "" },
     );
     const added = addList(e.controller.session, { title: "参照", text });
-    e.controller.apply(editBuffer(added.session, { buffer: added.buffer }));
+    e.controller.apply(editBuffer(added.session, { bufferId: added.bufferId }));
     await settled();
     // Kept with the session: a list goes on after a restart as it was made.
     const kept = parseSession(serializeSession(e.controller.session), "/w");
-    expect(kept.session.buffers.get(added.buffer)?.list?.text).toBe(text);
+    expect(kept.session.buffers.get(added.bufferId)?.list?.text).toBe(text);
 
     const pickers = new Pickers(e.controller, {
       search: () => undefined,

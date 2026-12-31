@@ -128,10 +128,10 @@ describe("what is not a text", () => {
     rows: 40,
   } as const;
 
-  const showing = ({ session, buffer }: ReturnType<typeof addList>) => ({
+  const showing = ({ session, bufferId }: ReturnType<typeof addList>) => ({
     ...session,
     windows: new Map(
-      [...session.windows].map(([id, w]) => [id, { ...w, buffer }]),
+      [...session.windows].map(([id, w]) => [id, { ...w, bufferId }]),
     ),
   });
 

@@ -1,3 +1,4 @@
+import { ok, refused } from "../../model/result.js";
 // @vitest-environment jsdom
 /**
  * What a field is given, and what it cannot take: the sources `pageFill.ts`
@@ -93,7 +94,8 @@ describe("a choice in a select", () => {
 	it("is by value, by what is read on it or by its place, and answers the values chosen", () => {
 		const { element, heard } = field<HTMLSelectElement>(SELECT);
 		expect(chooseIn.call(element, [{ value: "Berry" }])).toEqual({
-			values: ["b"],
+			kind: "ok",
+			value: ["b"],
 		});
 		expect(element.value).toBe("b");
 		expect(heard).toEqual(["input", "change"]);
@@ -102,7 +104,7 @@ describe("a choice in a select", () => {
 			[{ label: "Berry" }, "b"],
 			[{ index: 0 }, "a"],
 		] as const) {
-			expect(chooseIn.call(element, [wanted])).toEqual({ values: [value] });
+			expect(chooseIn.call(element, [wanted])).toEqual(ok([value]));
 			expect(element.value).toBe(value);
 		}
 	});
@@ -121,7 +123,8 @@ describe("a choice in a select", () => {
 	it("is refused of anything else", () => {
 		const { element } = field("<div></div>");
 		expect(chooseIn.call(element, [{ value: "a" }])).toEqual({
-			refused: expect.stringContaining("ではない") as string,
+			kind: "refused",
+			refusal: expect.stringContaining("ではない") as string,
 		});
 	});
 });
@@ -169,7 +172,7 @@ describe("what the field answers", () => {
 		);
 		expect(no.typed()).toEqual([]);
 		await expect(
-			chooseOptions(answering({ refused: "はない" }).client, 7, "Fruit", [
+			chooseOptions(answering(refused("はない")).client, 7, "Fruit", [
 				{ value: "Cherry" },
 			]),
 		).rejects.toThrow("Fruit: はない");

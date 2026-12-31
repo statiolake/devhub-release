@@ -236,9 +236,9 @@ export class BrowserControl {
 				"このブラウザでのマスターへの頼みが、まだ答えを待っている。答えを受けてから次を頼む。",
 			);
 		const { id, answer } = this.ports.questions.put<HandoverWord>({
-			who: this.ports.agentName(agentId),
+			who: { kind: "named", name: this.ports.agentName(agentId) },
 			workspaceId: this.ports.workspaceId,
-			about: "ブラウザ",
+			about: { kind: "part", part: "ブラウザ" },
 			what: text,
 			title: "ブラウザの操作の依頼",
 			question: text,

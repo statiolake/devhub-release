@@ -154,11 +154,12 @@ export interface WorkspaceBrowserOptions extends TabContainersPorts {
 	overlay(
 		part:
 			| {
+					readonly kind: "cursor";
 					readonly cursor: CursorState;
 					readonly glideMs: number;
 					readonly glide: number;
 			  }
-			| { readonly pins: readonly DrawnPin[] },
+			| { readonly kind: "pins"; readonly pins: readonly DrawnPin[] },
 	): void;
 	/** The window a popup with features opens over (`pagePolicy.ts`, rule f). */
 	popupParent(): Electron.BaseWindow | undefined;
@@ -412,9 +413,16 @@ export class WorkspaceBrowserImpl {
 		this.cursor = new AgentCursor({
 			driving: (tab) => [...this.operated().keys()].some((one) => one === tab),
 			output: (cursor, glide) =>
-				options.overlay({ cursor, glideMs: glide.ms, glide: glide.n }),
+				options.overlay({
+					kind: "cursor",
+					cursor,
+					glideMs: glide.ms,
+					glide: glide.n,
+				}),
 		});
-		this.pins = new CommentPins((pins) => options.overlay({ pins }));
+		this.pins = new CommentPins((pins) =>
+			options.overlay({ kind: "pins", pins }),
+		);
 	}
 
 	/** Where an Agent looks and acts in the tab in front (`agentCursor.ts`). */
@@ -437,8 +445,8 @@ export class WorkspaceBrowserImpl {
 	operated(): Map<BrowserTab, AgentId> {
 		return new Map(
 			this.tabList.flatMap((tab) => {
-				const agent = this.operatorOf(tab);
-				return agent === undefined ? [] : [[tab, agent] as const];
+				const agentId = this.operatorOf(tab);
+				return agentId === undefined ? [] : [[tab, agentId] as const];
 			}),
 		);
 	}

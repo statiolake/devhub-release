@@ -20,6 +20,7 @@ import { call, family, nothing, push } from "./calls.js";
 import {
 	count,
 	flag,
+	kinds,
 	oneOf,
 	optional,
 	place,
@@ -147,41 +148,33 @@ const issueFolder = record({
 });
 export type IssueFolderRequest = Taken<typeof issueFolder>;
 
-export type IssueAssignment = IssueEditorOnly | IssueAgentAssignment;
-
 const assignedTo = {
 	item: gitHubItem,
 	/** The folder `prepareIssueFolder` answered with. */
 	place,
 };
 
-const issueEditorOnly = record({ ...assignedTo, editorOnly: oneOf(true) });
-export type IssueEditorOnly = Taken<typeof issueEditorOnly>;
-
-const issueAgent = record({
-	...assignedTo,
-	editorOnly: optional(oneOf(false)),
-	profileId: agentProfile,
-	/** From `agent_actions`. Absent: the agent is told nothing. */
-	actionId: optional(text),
-	/**
-	 * Its given name from the start, as Rename… would give it. Only `devhub --tell
-	 * issue assign --name` gives one; the Assign Issue sheet does not ask.
-	 */
-	name: optional(text),
-	/**
-	 * An earlier session of the profile's CLI in that folder, gone on with and
-	 * then told about the Issue.
-	 */
-	resume: optional(session),
+const issueAssignment = kinds("kind", {
+	/** The folder opened in the Editor, with no Agent. */
+	editor: assignedTo,
+	agent: {
+		...assignedTo,
+		profileId: agentProfile,
+		/** From `agent_actions`. Absent: the agent is told nothing. */
+		actionId: optional(text),
+		/**
+		 * Its given name from the start, as Rename… would give it. Only `devhub --tell
+		 * issue assign --name` gives one; the Assign Issue sheet does not ask.
+		 */
+		name: optional(text),
+		/**
+		 * An earlier session of the profile's CLI in that folder, gone on with and
+		 * then told about the Issue.
+		 */
+		resume: optional(session),
+	},
 });
-export type IssueAgentAssignment = Taken<typeof issueAgent>;
-
-const issueAssignment: Take<IssueAssignment> = (given, what) =>
-	(given as { readonly editorOnly?: unknown } | null | undefined)
-		?.editorOnly === true
-		? issueEditorOnly(given, what)
-		: issueAgent(given, what);
+export type IssueAssignment = Taken<typeof issueAssignment>;
 
 /**
  * `score` is the rank main gave it by its `names`, so two sources that disagree

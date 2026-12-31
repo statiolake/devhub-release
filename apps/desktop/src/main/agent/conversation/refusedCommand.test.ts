@@ -33,13 +33,13 @@ function transcript(
 	};
 }
 
-const task = (id: string, stoppable: true | { readonly reason: string }) => ({
+const task = (id: string, unstoppable?: string) => ({
 	id,
 	kind: "shell" as const,
 	title: id,
-	call: undefined,
+	callId: undefined,
 	startedAt: undefined,
-	stoppable,
+	...(unstoppable === undefined ? {} : { unstoppable }),
 });
 
 const MCP: Partial<SessionFacts> = {
@@ -50,8 +50,8 @@ describe("a command an Agent does not take", () => {
 	const offering = transcript(
 		{ ...MCP, goals: { by: "cli", pause: false, budget: false } },
 		{
-			backgroundTasks: [task("b1", true), task("b2", { reason: "もう終わり" })],
-			foregroundTasks: [{ id: "w", call: entryId("wait") }],
+			backgroundTasks: [task("b1"), task("b2", "もう終わり")],
+			foregroundTasks: [{ id: "w", callId: entryId("wait") }],
 			mcp: {
 				servers: [
 					fakeOf<McpServer>("McpServer", {
@@ -66,20 +66,20 @@ describe("a command an Agent does not take", () => {
 		},
 	);
 	const taken: readonly AskedCommand[] = [
-		{ kind: "instruct", subagent: entryId("told"), text: "" },
+		{ kind: "instruct", subagentId: entryId("told"), text: "" },
 		{ kind: "stop-task", task: "b1" },
-		{ kind: "background", call: undefined },
-		{ kind: "background", call: entryId("wait") },
+		{ kind: "background", callId: undefined },
+		{ kind: "background", callId: entryId("wait") },
 		{ kind: "mcp", request: { action: "refresh" } },
 		{ kind: "mcp", request: { action: "reconnect", server: "db" } },
 		{ kind: "goal", request: { kind: "clear" } },
 		{ kind: "interrupt" },
 	];
 	const refused: readonly AskedCommand[] = [
-		{ kind: "instruct", subagent: entryId("alone"), text: "" },
+		{ kind: "instruct", subagentId: entryId("alone"), text: "" },
 		{ kind: "stop-task", task: "b2" },
 		{ kind: "stop-task", task: "gone" },
-		{ kind: "background", call: entryId("other") },
+		{ kind: "background", callId: entryId("other") },
 		{ kind: "mcp", request: { action: "disable", server: "db" } },
 		{ kind: "mcp", request: { action: "reconnect", server: "nowhere" } },
 		{ kind: "goal", request: { kind: "pause" } },

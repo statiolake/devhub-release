@@ -194,7 +194,7 @@ export interface AgentSnapshot
   extends Readonly<Pick<Agent, (typeof SHOWN_OF_AGENT)[number]>>,
     Pick<AgentRoundReading, (typeof SHOWN_OF_READING)[number]> {
   /** The Agent whose conversation this one is shown in (`AppModel.parentOf`). */
-  readonly parent?: AgentId;
+  readonly parentId?: AgentId;
 }
 
 /** `keys` of `of`, those it has: what a reading leaves out stays left out. */
@@ -360,6 +360,20 @@ export function wantsAttention(
 const NO_FACES: PageFaces = Object.freeze({});
 const NO_TOUCHES: PageTouches = Object.freeze({});
 
+/**
+ * Where the Orchestrator row is, and who leads there. One fact: either half
+ * said alone would name another Workspace as the row's until the other came.
+ */
+export interface OrchestratorPlace {
+  /**
+   * The folder as main resolved it (`[orchestrator] root`, or the `--root` of
+   * one being started), canonical, on this Mac.
+   */
+  readonly root: string;
+  /** Absent: none is assigned. One that has gone reads as none. */
+  readonly agentId?: AgentId;
+}
+
 export class AppModel {
   private readonly workspaceList: Workspace[] = [];
   /**
@@ -413,14 +427,8 @@ export class AppModel {
    * about the workspace.
    */
   private readonly placeReturns = new Map<TogglePlace, NavigationSelection>();
-  /** An id whose agent has gone reads as none (`orchestratorAgentId`). */
-  private orchestratorAgentValue: AgentId | undefined;
-  /**
-   * The orchestrator's folder as main resolved it (`[orchestrator] root`, or
-   * the `--root` of an orchestrator being started), canonical, on this Mac;
-   * never persisted. Undefined: main has not said it yet, at a start.
-   */
-  private orchestratorRootValue: string | undefined;
+  /** Never persisted. Undefined: main has not said it yet, at a start. */
+  private orchestratorValue: OrchestratorPlace | undefined;
   /**
    * The Keep awake switch. Not persisted: every launch starts with it off,
    * so a Mac never stays awake because of a switch flipped in an earlier
@@ -483,7 +491,7 @@ export class AppModel {
   }
 
   get orchestratorAgentId(): AgentId | undefined {
-    const id = this.orchestratorAgentValue;
+    const id = this.orchestratorValue?.agentId;
     return id !== undefined && this.agent(id) !== undefined ? id : undefined;
   }
 
@@ -498,10 +506,10 @@ export class AppModel {
    * stopped.
    */
   get orchestratorWorkspaceId(): WorkspaceId | undefined {
-    const agent = this.orchestratorAgentId;
+    const agentId = this.orchestratorAgentId;
     const own =
-      agent === undefined ? undefined : this.agent(agent)?.workspaceId;
-    const root = this.orchestratorRootValue;
+      agentId === undefined ? undefined : this.agent(agentId)?.workspaceId;
+    const root = this.orchestratorRoot;
     const id =
       own ??
       (root === undefined
@@ -511,20 +519,18 @@ export class AppModel {
   }
 
   get orchestratorRoot(): string | undefined {
-    return this.orchestratorRootValue;
+    return this.orchestratorValue?.root;
   }
 
-  setOrchestratorRoot(root: string): void {
-    if (root === this.orchestratorRootValue) return;
-    this.orchestratorRootValue = root;
-    this.bumpRevision();
-  }
-
-  setOrchestratorAgent(id: AgentId | undefined): void {
-    if (id !== undefined && this.agent(id) === undefined)
+  setOrchestrator({ root, agentId }: OrchestratorPlace): void {
+    if (agentId !== undefined && this.agent(agentId) === undefined)
       fail(DomainErrorCode.UnknownAgent);
-    if (id === this.orchestratorAgentValue) return;
-    this.orchestratorAgentValue = id;
+    const was = this.orchestratorValue;
+    if (was?.root === root && was.agentId === agentId) return;
+    this.orchestratorValue = {
+      root,
+      ...(agentId === undefined ? {} : { agentId }),
+    };
     this.followShown();
     this.readVisibleAgent();
     this.bumpRevision();
@@ -1317,8 +1323,8 @@ export class AppModel {
     return this.agentLabelIfOpen(id) ?? id;
   }
 
-  setAgentSession(id: AgentId, session: SessionId): void {
-    this.requireAgent(id).setSession(session);
+  setAgentSession(id: AgentId, sessionId: SessionId): void {
+    this.requireAgent(id).setSession(sessionId);
   }
 
   setAgentsWritten(ids: ReadonlySet<AgentId>): void {
@@ -1328,8 +1334,8 @@ export class AppModel {
     if (changed.length > 0) this.bumpRevision();
   }
 
-  declineAgentQuestion(id: AgentId, request: RequestId | undefined): void {
-    this.agent(id)?.declineQuestion(request);
+  declineAgentQuestion(id: AgentId, requestId: RequestId | undefined): void {
+    this.agent(id)?.declineQuestion(requestId);
   }
 
   agentLaunchAt(id: AgentId, step?: AgentLaunchStep): void {
@@ -1992,10 +1998,7 @@ export class AppModel {
   private lockedTabOf(workspaceId: WorkspaceId): LockedTab {
     if (workspaceId === this.orchestratorWorkspaceId)
       return { kind: "own", name: ORCHESTRATOR_NAME };
-    return this.orchestratorAgentId === undefined &&
-      this.orchestratorRootValue === undefined
-      ? { kind: "unsaid" }
-      : { kind: "none" };
+    return { kind: this.orchestratorValue === undefined ? "unsaid" : "none" };
   }
 
   /** The one write of a Workspace's pages. */
@@ -2171,9 +2174,9 @@ export class AppModel {
     };
   }
 
-  private parentIn(agent: Agent): Pick<AgentSnapshot, "parent"> {
-    const parent = this.parentOfAgent(agent);
-    return parent === undefined ? {} : { parent };
+  private parentIn(agent: Agent): Pick<AgentSnapshot, "parentId"> {
+    const parentId = this.parentOfAgent(agent);
+    return parentId === undefined ? {} : { parentId };
   }
 
   /**
@@ -2493,7 +2496,7 @@ export class AppModel {
    * Orchestrator row's Workspace is called Orchestrator by the same rule.
    */
   private labels(
-    orchestrator: WorkspaceId | undefined = this.orchestratorWorkspaceId,
+    orchestratorId: WorkspaceId | undefined = this.orchestratorWorkspaceId,
   ): ReadonlyMap<WorkspaceId, string> {
     const out = new Map<WorkspaceId, string>();
     // Only a group of two or more needs the path above it, and only among
@@ -2501,7 +2504,7 @@ export class AppModel {
     const byBasename = new Map<string, Workspace[]>();
     for (const workspace of this.workspaceList) {
       if (workspace.id === this.scratchId) out.set(workspace.id, SCRATCH_NAME);
-      else if (workspace.id === orchestrator)
+      else if (workspace.id === orchestratorId)
         out.set(workspace.id, ORCHESTRATOR_NAME);
       else {
         const basename = baseName(workspace.root);

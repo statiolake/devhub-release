@@ -19,7 +19,7 @@ export const aBrokerExtension = (
 
 export const aCaller = (
 	role: Caller["role"],
-	workspace: WorkspaceId | null,
+	workspaceId: WorkspaceId | null,
 	name = "sample",
 ): Caller => ({
 	extension: aBrokerExtension({
@@ -28,7 +28,7 @@ export const aCaller = (
 		approved: {},
 	}),
 	role,
-	workspace,
+	workspaceId,
 	place: { kind: "local" },
 	label: `${role}@local`,
 });

@@ -264,9 +264,9 @@ export class PageFiles {
 		const site = shownSite(request.tab.contents.getURL());
 		const several = request.paths.length > 1;
 		const { answer: answered } = this.ports.questions.put({
-			who: request.agent.label,
+			who: { kind: "named", name: request.agent.label },
 			workspaceId,
-			about: ASKED_FOR.browser,
+			about: { kind: "part", part: ASKED_FOR.browser },
 			what: `send ${String(request.paths.length)} file(s) to ${site}`,
 			title: "ファイルの送信",
 			question: `${request.agent.label} が ${site} に次のファイルを送ろうとしています。\n${files.map(withName).join("\n")}`,

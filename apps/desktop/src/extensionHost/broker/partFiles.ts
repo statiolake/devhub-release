@@ -14,7 +14,7 @@ const KEPT_MS = 2_000;
 export interface PartFilesPorts {
   /** `ext/files`: the answers in the order of `files`. */
   ask(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     role: PartRole,
     files: readonly string[],
     to: FilesSide,
@@ -38,43 +38,43 @@ export class PartFiles {
 
   async inward(
     caller: Pick<Caller, "role">,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     file: string,
   ): Promise<string> {
     if (!isAbsolutePath(file))
       throw refused(`${file} is not an absolute path: name a file whole`);
     const [found] = await this.#ports.ask(
-      workspace,
+      workspaceId,
       caller.role,
       [file],
       "machine",
     );
     if (found === undefined) throw refused(`main said nothing of ${file}`);
-    if ("beyond" in found) throw refused(found.beyond);
+    if (found.kind === "beyond") throw refused(found.why);
     return found.file;
   }
 
   /** The machine's `files` as a part of `role` names them; `null` for one beyond its reach. */
   outward(
     role: PartRole,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     files: readonly string[],
   ): Promise<readonly (string | null)[]> {
     const now = this.#ports.now();
     for (const [key, { until }] of this.#kept)
       if (until !== undefined && until <= now) this.#kept.delete(key);
-    const keyOf = (file: string) => JSON.stringify([workspace, role, file]);
+    const keyOf = (file: string) => JSON.stringify([workspaceId, role, file]);
     const unknown = [...new Set(files)].filter(
       (file) => !this.#kept.has(keyOf(file)),
     );
     if (unknown.length > 0) {
-      const asked = this.#ports.ask(workspace, role, unknown, "place");
+      const asked = this.#ports.ask(workspaceId, role, unknown, "place");
       unknown.forEach((file, index) => {
         const key = keyOf(file);
         const kept: Kept = {
           answer: asked.then((found) => {
             const one = found[index];
-            return one === undefined || "beyond" in one ? null : one.file;
+            return one?.kind === "within" ? one.file : null;
           }),
           until: undefined,
         };

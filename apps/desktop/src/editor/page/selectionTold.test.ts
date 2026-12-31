@@ -53,10 +53,10 @@ it("is told to extensions whole, its last character and whole lines too, the pri
 
 it("is kept by a right press inside it, and left by one outside", async () => {
   const e = new TestEditor({ files: FILE });
-  const window = await e.open("/w/a.txt");
+  const windowId = await e.open("/w/a.txt");
   const press = (lineNumber: number, column: number) =>
     e.controller["openEditMenu"](
-      window,
+      windowId,
       { lineNumber, column },
       { x: 0, y: 0 },
     );

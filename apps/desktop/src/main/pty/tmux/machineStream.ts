@@ -105,8 +105,8 @@ const PANES_FORMAT = [
 ].join(FIELD_SEPARATOR);
 
 interface Placed {
-	readonly pane: TmuxId;
-	readonly window: TmuxId;
+	readonly paneId: TmuxId;
+	readonly windowId: TmuxId;
 }
 
 interface PaneWatcher {
@@ -183,10 +183,10 @@ export class TmuxMachineStream implements PtyStream {
 			if (watchers.size > 0 || this.#watchers.get(id) !== watchers) return;
 			this.#watchers.delete(id);
 			const still = this.#byId.get(id);
-			if (still !== undefined) void this.#output(still.pane, "pause");
+			if (still !== undefined) void this.#output(still.paneId, "pause");
 		};
 		try {
-			const snapshot = await this.#snapshot(placed.pane, watcher);
+			const snapshot = await this.#snapshot(placed.paneId, watcher);
 			return { snapshot, dispose };
 		} catch (failure: unknown) {
 			dispose();
@@ -206,11 +206,11 @@ export class TmuxMachineStream implements PtyStream {
 		const placed = this.#byId.get(id) ?? (await this.#placed(id));
 		if (this.#hasEnded(id)) return;
 		if (placed === undefined) throw new Error(`no PTY ${id} is running`);
-		const target = `%${String(placed.pane)}`;
+		const target = `%${String(placed.paneId)}`;
 		// Written at once: a key typed after a paste reaches the program after it,
 		// never inside it.
 		const sent: Promise<Reply>[] = [];
-		if (this.#inMode.delete(placed.pane))
+		if (this.#inMode.delete(placed.paneId))
 			sent.push(this.#command(outOfModes(target)));
 		for (const words of sendsFor(input, "line")) {
 			const filled = filledIn(words, target);
@@ -238,9 +238,9 @@ export class TmuxMachineStream implements PtyStream {
 	resize(id: PtyId, size: GridSize): Promise<void> {
 		const placed = this.#byId.get(id);
 		if (placed === undefined || this.#ended) return Promise.resolve();
-		return this.#command(resizeWindow(`@${String(placed.window)}`, size)).then(
-			() => undefined,
-		);
+		return this.#command(
+			resizeWindow(`@${String(placed.windowId)}`, size),
+		).then(() => undefined);
 	}
 
 	stop(): void {
@@ -313,16 +313,16 @@ export class TmuxMachineStream implements PtyStream {
 					const before = this.#byId.get(id);
 					seen.add(id);
 					if (Number(mode) > 0) this.#inMode.add(pane);
-					if (before !== undefined && before.pane !== pane)
-						this.#byPane.delete(before.pane);
-					this.#byId.set(id, { pane, window });
+					if (before !== undefined && before.paneId !== pane)
+						this.#byPane.delete(before.paneId);
+					this.#byId.set(id, { paneId: pane, windowId: window });
 					this.#byPane.set(pane, id);
 					this.#byWindow.set(window, id);
-					if (before?.pane !== pane && !this.#watchers.has(id))
+					if (before?.paneId !== pane && !this.#watchers.has(id))
 						void this.#output(pane, "pause");
 					// The pane it was has ended, and one another client split beside
 					// it is what its window has: that is drawn from here on.
-					if (before !== undefined && before.pane !== pane)
+					if (before !== undefined && before.paneId !== pane)
 						this.#emit(id, { kind: "resync", id });
 					if (before === undefined) {
 						// An id is used again (a page brought back, an Agent started
@@ -343,24 +343,24 @@ export class TmuxMachineStream implements PtyStream {
 		return this.#reading;
 	}
 
-	async #output(pane: TmuxId, to: "pause" | "continue"): Promise<void> {
+	async #output(paneId: TmuxId, to: "pause" | "continue"): Promise<void> {
 		const reply = await this.#command([
 			"refresh-client",
 			"-A",
-			`%${String(pane)}:${to}`,
+			`%${String(paneId)}:${to}`,
 		]);
 		if (!reply.ok && !this.#ended)
 			this.#o.anomaly(
-				`tmux did not ${to} pane %${String(pane)}: ${reply.lines.join(" ")}`,
+				`tmux did not ${to} pane %${String(paneId)}: ${reply.lines.join(" ")}`,
 			);
 	}
 
-	async #snapshot(pane: TmuxId, watcher: PaneWatcher): Promise<PtySnapshot> {
+	async #snapshot(paneId: TmuxId, watcher: PaneWatcher): Promise<PtySnapshot> {
 		watcher.syncing = true;
 		watcher.after = undefined;
-		const target = `%${String(pane)}`;
+		const target = `%${String(paneId)}`;
 		// Before the reads, so that no output is missed after them.
-		void this.#output(pane, "continue");
+		void this.#output(paneId, "continue");
 		const state = await this.#command([
 			"display-message",
 			"-p",
@@ -391,7 +391,7 @@ export class TmuxMachineStream implements PtyStream {
 					this.#o.anomaly(`tmux refused a command: ${event.lines.join(" ")}`);
 				return;
 			case "output": {
-				const id = this.#byPane.get(event.pane);
+				const id = this.#byPane.get(event.paneId);
 				if (id === undefined) return;
 				for (const watcher of this.#watchers.get(id) ?? []) {
 					if (watcher.syncing) {
@@ -403,9 +403,9 @@ export class TmuxMachineStream implements PtyStream {
 				return;
 			}
 			case "pause": {
-				const id = this.#byPane.get(event.pane);
+				const id = this.#byPane.get(event.paneId);
 				if (id === undefined || !this.#watchers.has(id)) return;
-				void this.#output(event.pane, "continue");
+				void this.#output(event.paneId, "continue");
 				this.#emit(id, { kind: "resync", id });
 				return;
 			}
@@ -415,7 +415,7 @@ export class TmuxMachineStream implements PtyStream {
 				return;
 			case "window-close":
 			case "unlinked-window-close": {
-				const id = this.#byWindow.get(event.window);
+				const id = this.#byWindow.get(event.windowId);
 				const placed = id === undefined ? undefined : this.#byId.get(id);
 				if (id !== undefined && placed !== undefined) this.#gone(id, placed);
 				return;
@@ -443,8 +443,8 @@ export class TmuxMachineStream implements PtyStream {
 				this.#o.configRefused(event.line);
 				return;
 			case "subscription-changed": {
-				if (event.pane === undefined) return;
-				const id = this.#byPane.get(event.pane);
+				if (event.paneId === undefined) return;
+				const id = this.#byPane.get(event.paneId);
 				if (event.name === WROTE) {
 					if (id !== undefined) this.#tell({ kind: "wrote", id });
 					return;
@@ -487,7 +487,7 @@ export class TmuxMachineStream implements PtyStream {
 		if (placed === undefined) return;
 		// A pane is `WxH,X,Y,N`.
 		const panes = layout.matchAll(/\d+x\d+,\d+,\d+,(\d+)/gu);
-		if (![...panes].some(([, pane]) => Number(pane) === placed.pane))
+		if (![...panes].some(([, pane]) => Number(pane) === placed.paneId))
 			void this.#readPanes();
 	}
 
@@ -509,10 +509,11 @@ export class TmuxMachineStream implements PtyStream {
 	#gone(id: PtyId, placed: Placed): void {
 		this.#byId.delete(id);
 		this.#went.add(id);
-		if (this.#byPane.get(placed.pane) === id) this.#byPane.delete(placed.pane);
-		this.#inMode.delete(placed.pane);
-		if (this.#byWindow.get(placed.window) === id)
-			this.#byWindow.delete(placed.window);
+		if (this.#byPane.get(placed.paneId) === id)
+			this.#byPane.delete(placed.paneId);
+		this.#inMode.delete(placed.paneId);
+		if (this.#byWindow.get(placed.windowId) === id)
+			this.#byWindow.delete(placed.windowId);
 		if (this.#exited.delete(id)) return;
 		this.#emit(id, { kind: "exited", id, exit: { code: null, signal: null } });
 	}

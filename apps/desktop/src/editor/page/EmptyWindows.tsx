@@ -21,7 +21,7 @@ export function EmptyWindows({
   return (
     <OverWindows controller={controller}>
       {(m) => {
-        const buffer = bufferOf(controller.session, m.buffer);
+        const buffer = bufferOf(controller.session, m.bufferId);
         if (
           !isBlankUntitled(buffer) ||
           m.editor.getModel()?.getValueLength() !== 0

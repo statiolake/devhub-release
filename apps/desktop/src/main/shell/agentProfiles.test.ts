@@ -55,7 +55,7 @@ function world(ports: Partial<AgentProfilesPorts> = {}) {
 		config: () => config,
 		model: () => model,
 		session: async () => sessionId("session-1"),
-		sessionModel: () => undefined,
+		sessionRunsOver: () => undefined,
 		left: () => ({}),
 		searchPath: () => "/usr/bin",
 		missing: (resolved) => ({
@@ -208,15 +208,17 @@ describe("what a launch is asked to run", () => {
 		expect(
 			profiles.forLaunch(anAgentProfileId("codex"), {
 				extraArgs: [],
-				model: { name: "m", chosen: true },
+				model: { name: "opus", chosen: true },
 			}),
 		).toMatchObject({ kind: "failed", code: "agent_profile_unavailable" });
 	});
 
 	it("goes on with a session on the model it was given, and says a model chosen now", () => {
 		const profiles = world({
-			sessionModel: (session) =>
-				session === "session-1" ? "given" : undefined,
+			sessionRunsOver: ({ session }) =>
+				session === "session-1"
+					? { model: "given", effort: "high" }
+					: undefined,
 		});
 		const resumed = profiles.forLaunch(anAgentProfileId("claude"), {
 			extraArgs: [],
@@ -226,7 +228,8 @@ describe("what a launch is asked to run", () => {
 		expect(resumed.profile.args.join(" ")).toContain("--model given");
 		expect(resumed.profile.args.join(" ")).not.toContain("--model own");
 		expect(resumed.profile.args.slice(-2)).toEqual(["--resume", "session-1"]);
-		expect(resumed.chosenModel).toBeUndefined();
+		expect(resumed.profile.args.join(" ")).toContain("--effort high");
+		expect(resumed.chosen).toEqual({ effort: "high" });
 
 		const chosen = profiles.forLaunch(anAgentProfileId("claude"), {
 			extraArgs: ["--extra"],
@@ -235,7 +238,17 @@ describe("what a launch is asked to run", () => {
 		if (chosen.kind === "failed") throw new Error(chosen.reason.message);
 		expect(chosen.profile.args).toContain("--extra");
 		expect(chosen.profile.args.join(" ")).toContain("--model chosen");
-		expect(chosen.chosenModel).toBe("chosen");
+		expect(chosen.chosen).toEqual({ model: "chosen" });
+
+		const codex = profiles.forLaunch(anAgentProfileId("codex"), {
+			extraArgs: [],
+			model: { name: "gpt-6.3-astra", chosen: true },
+			effort: { name: "low", chosen: true },
+		});
+		if (codex.kind === "failed") throw new Error(codex.reason.message);
+		expect(codex.profile.args).toContain('model="gpt-6.3-astra"');
+		expect(codex.profile.args).toContain('model_reasoning_effort="low"');
+		expect(codex.chosen).toEqual({ model: "gpt-6.3-astra", effort: "low" });
 	});
 
 	it("is what an Agent an earlier run left without starting is on", () => {
@@ -288,7 +301,7 @@ describe("what a launch is asked to run", () => {
 			"session-1",
 		);
 		expect(bare().bare).toBe(true);
-		expect(chosen().chosenModel).toBe("chosen");
+		expect(chosen().chosen).toEqual({ model: "chosen" });
 		expect(changed()).toMatchObject({ kind: "claude", args: [] });
 		expect(gone()).toMatchObject({ id: "gone", args: [] });
 	});
@@ -356,7 +369,11 @@ describe("switching an Agent's profile", () => {
 		);
 		expect(switched).toMatchObject({
 			conversation: "carried",
-			model: defaultConfig().agents.claude.model,
+			runsOn: {
+				model: defaultConfig().agents.claude.model,
+				effort: defaultConfig().agents.claude.effort,
+			},
+			dropped: {},
 			profile: { id: "second", command: "/opt/bin/second" },
 		});
 		expect(switched.profile.args.slice(-2)).toEqual(["--resume", "session-1"]);
@@ -373,8 +390,15 @@ describe("an open Agent's profile", () => {
 	it("says its configured arguments and its own model", () => {
 		const profiles = world();
 		expect(profiles.argsOf(AGENT)).toEqual(["--model", "own"]);
-		expect(profiles.profileModel(anAgentProfileId("claude"))).toBe("own");
-		expect(profiles.profileModel(anAgentProfileId("codex"))).toBeUndefined();
+		const { claude, codex } = defaultConfig().agents;
+		expect(profiles.profileRunsOn(anAgentProfileId("claude"))).toEqual({
+			model: "own",
+			effort: claude.effort,
+		});
+		expect(profiles.profileRunsOn(anAgentProfileId("codex"))).toEqual({
+			model: codex.model,
+			effort: codex.effort,
+		});
 	});
 
 	it("starts nothing new once the settings have it no longer: a page drawn asks, and that is no refusal", () => {

@@ -24,7 +24,7 @@ function withReadme(): Session {
   return oneWindow("docs/README.md");
 }
 
-const readme = (s: Session) => currentWindow(s).buffer;
+const readme = (s: Session) => currentWindow(s).bufferId;
 
 const previewBuffer = (s: Session) =>
   [...s.buffers.values()].find((entry) => entry.kind === "preview")!.number;
@@ -48,20 +48,23 @@ describe("the Markdown preview's window", () => {
       words: splitWords("right", buffer, ["--bound"]),
     });
     expect(currentWindow(t).id).toBe(aWindow(1));
-    expect(step.effects).toContainEqual({ type: "loadBuffer", buffer });
+    expect(step.effects).toContainEqual({
+      type: "loadBuffer",
+      bufferId: buffer,
+    });
   });
 
   it("is turned off from either window by closing its pane alone, so the window it was bound to stays", () => {
     const s = withReadme();
     const made = must(togglePreview(s));
     const opened = shownIn(made, previewBuffer(made));
-    const window = previewWindow(opened, aWindow(1))!;
+    const windowId = previewWindow(opened, aWindow(1))!;
     const off = togglePreview(opened);
     expect(off.effects).toEqual([
-      { type: "pane", words: ["close", paneOf(window), "--alone"] },
+      { type: "pane", words: ["close", paneOf(windowId), "--alone"] },
     ]);
     // The tree closes the pane, which ends the window (the Editor's port).
-    const closed = must(closeWindows(must(off), [window], false));
+    const closed = must(closeWindows(must(off), [windowId], false));
     expect(closed.windows.has(aWindow(1))).toBe(true);
     expect(previewWindow(closed, aWindow(1))).toBeUndefined();
     // Opened again: the same buffer is taken, bound again.

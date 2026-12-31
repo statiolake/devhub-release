@@ -48,7 +48,7 @@ export function openPath(
   session: Session,
   /** `file`: a container's is one of `:e container:/…` or a server's answer. */
   args: Pick<FileOpening, "file" | "at" | "to"> & {
-    readonly window?: PageId;
+    readonly windowId?: PageId;
     readonly split?: LayoutDirection;
     /** As `splitWindow`'s (`:{N}sp {file}`). */
     readonly size?: number;
@@ -57,11 +57,11 @@ export function openPath(
     readonly tab?: boolean;
   },
 ): SessionStep {
-  const window = args.window ?? currentWindowIfAny(session)?.id;
-  if (window === undefined && args.tab !== true)
+  const windowId = args.windowId ?? currentWindowIfAny(session)?.id;
+  if (windowId === undefined && args.tab !== true)
     return openPath(session, { ...args, split: undefined, tab: true });
   const existing = bufferOfFile(session, args.file);
-  const here = window === undefined ? undefined : bufferIn(session, window);
+  const here = windowId === undefined ? undefined : bufferIn(session, windowId);
   const { at, to } = args;
   const elsewhere = args.split !== undefined || args.tab === true;
   let step: SessionStep;
@@ -73,9 +73,9 @@ export function openPath(
     windowsShowing(session, here.number).length === 1
   ) {
     const effects: SessionEffect[] = here.loaded
-      ? [{ type: "unloadBuffer", buffer: here.number, discard: false }]
+      ? [{ type: "unloadBuffer", bufferId: here.number, discard: false }]
       : [];
-    effects.push({ type: "loadBuffer", buffer: here.number });
+    effects.push({ type: "loadBuffer", bufferId: here.number });
     const s = withBuffer(session, {
       number: here.number,
       kind: "file",
@@ -89,24 +89,24 @@ export function openPath(
     const s =
       at === undefined || !elsewhere
         ? added.session
-        : startAt(added.session, window, added.buffer, at);
+        : startAt(added.session, windowId, added.bufferId, at);
     if (args.tab === true) {
       step = tabWindow(s, {
-        buffer: added.buffer,
+        on: { kind: "buffer", bufferId: added.bufferId },
         ...(args.focus === false ? { focus: false } : {}),
       });
-    } else if (window === undefined) {
+    } else if (windowId === undefined) {
       throw new Error("openPath: no window to open it in");
     } else if (args.split !== undefined) {
       step = splitWindow(s, {
-        window,
+        windowId,
         side: args.split,
-        buffer: added.buffer,
+        on: { kind: "buffer", bufferId: added.bufferId },
         ...(args.size === undefined ? {} : { size: args.size }),
         ...(args.focus === false ? { focus: false } : {}),
       });
     } else {
-      step = editBuffer(s, { window, buffer: added.buffer });
+      step = editBuffer(s, { windowId, bufferId: added.bufferId });
     }
   }
   if (at !== undefined && elsewhere) {
@@ -116,28 +116,28 @@ export function openPath(
         ok(s, [
           {
             type: "placeCursor",
-            buffer,
+            bufferId: buffer,
             at,
             ...(to === undefined ? {} : { to }),
           },
         ]),
       );
   }
-  if (at === undefined || elsewhere || window === undefined) return step;
-  return andThen(step, (s) => placedAt(s, window, at, to));
+  if (at === undefined || elsewhere || windowId === undefined) return step;
+  return andThen(step, (s) => placedAt(s, windowId, at, to));
 }
 
 function placedAt(
   session: Session,
-  window: PageId,
+  windowId: PageId,
   at: Pos,
   to: Pos | undefined,
 ): SessionStep {
-  return ok(noteCursors(session, window, oneCaret(at)), [
+  return ok(noteCursors(session, windowId, oneCaret(at)), [
     {
       type: "placeCursor",
-      buffer: windowOf(session, window).buffer,
-      window,
+      bufferId: windowOf(session, windowId).bufferId,
+      windowId,
       at,
       ...(to === undefined ? {} : { to }),
     },
@@ -157,12 +157,12 @@ export function windowShowingFile(
  */
 export function editorWindowOf(
   session: Session,
-  window: PageId | undefined,
+  windowId: PageId | undefined,
 ): PageId | undefined {
-  return window !== undefined &&
-    session.windows.has(window) &&
-    isWrittenKind(bufferIn(session, window).kind)
-    ? window
+  return windowId !== undefined &&
+    session.windows.has(windowId) &&
+    isWrittenKind(bufferIn(session, windowId).kind)
+    ? windowId
     : undefined;
 }
 
@@ -187,7 +187,7 @@ export interface FileOpening {
  */
 export function openChosen(
   session: Session,
-  args: FileOpening & { readonly window: PageId | undefined },
+  args: FileOpening & { readonly windowId: PageId | undefined },
 ): SessionStep {
   const opened = {
     file: args.file,
@@ -195,8 +195,8 @@ export function openChosen(
     ...(args.to === undefined ? {} : { to: args.to }),
   };
   const focus = args.focus !== false;
-  const window = editorWindowOf(session, args.window);
-  if (window === undefined) {
+  const windowId = editorWindowOf(session, args.windowId);
+  if (windowId === undefined) {
     const shown = windowShowingFile(session, args.file);
     if (shown !== undefined) {
       const there = focus ? goToWindow(session, shown) : ok(session, []);
@@ -213,7 +213,7 @@ export function openChosen(
       ? openPath(session, { ...opened, tab: true, focus })
       : openPath(session, {
           ...opened,
-          window: beside,
+          windowId: beside,
           split: args.side ?? "right",
           focus,
         });
@@ -222,12 +222,12 @@ export function openChosen(
   if (way !== "edit")
     return openPath(session, {
       ...opened,
-      window,
+      windowId,
       split: way,
       focus,
     });
-  const shown = openPath(session, { ...opened, window });
-  return focus ? andThen(shown, (s) => goToWindow(s, window)) : shown;
+  const shown = openPath(session, { ...opened, windowId });
+  return focus ? andThen(shown, (s) => goToWindow(s, windowId)) : shown;
 }
 
 /**
@@ -236,18 +236,18 @@ export function openChosen(
  */
 function startAt(
   session: Session,
-  window: PageId | undefined,
-  buffer: BufferId,
+  windowId: PageId | undefined,
+  bufferId: BufferId,
   at: Pos,
 ): Session {
   const lastCursor = withBuffer(session, {
-    ...bufferOf(session, buffer),
+    ...bufferOf(session, bufferId),
     lastCursor: at,
   });
-  if (window === undefined) return lastCursor;
+  if (windowId === undefined) return lastCursor;
   return withWindow(
     lastCursor,
-    withCursorsIn(windowOf(session, window), buffer, oneCaret(at)),
+    withCursorsIn(windowOf(session, windowId), bufferId, oneCaret(at)),
   );
 }
 
@@ -276,8 +276,8 @@ export function fileBufferAt(
   const { at, to } = placeOf(file);
   if (at === undefined) return added;
   return {
-    session: startAt(added.session, undefined, added.buffer, at),
-    buffer: added.buffer,
+    session: startAt(added.session, undefined, added.bufferId, at),
+    bufferId: added.bufferId,
     at,
     ...(to === undefined ? {} : { to }),
   };

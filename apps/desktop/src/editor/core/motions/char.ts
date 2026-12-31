@@ -16,7 +16,7 @@ import { lineEnd } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
 import { positionAtWantX } from "../change";
 import { lineStep } from "../closedFold";
-import { defineMotion } from "../registry";
+import { defineMotion, landsOn } from "../registry";
 import { clampPos } from "../cursors";
 import { wraps } from "../options/whichwrap";
 import { columnAfter, columnBefore } from "../text";
@@ -38,7 +38,7 @@ export function stepLeft(
   cursor: Cursor,
   count: number,
   wrap: boolean,
-): Pos | MotionResult | undefined {
+): MotionResult | undefined {
   let { lineNumber, column } = cursor.head;
   let moved = false;
   let noExclusiveAdjust = false;
@@ -62,7 +62,7 @@ export function stepLeft(
   }
   if (!moved && ctx.operator !== "change") return undefined;
   const pos = { lineNumber, column };
-  return noExclusiveAdjust ? { pos, noExclusiveAdjust } : pos;
+  return noExclusiveAdjust ? { pos, noExclusiveAdjust } : { pos };
 }
 
 /**
@@ -129,7 +129,8 @@ export const right = defineMotion({
   id: "right",
   keys: ["l"],
   type: "exclusive",
-  run: (ctx, cursor, count) => stepRight(ctx, cursor, count, wraps(ctx, "l")),
+  run: (ctx, cursor, count) =>
+    landsOn(stepRight(ctx, cursor, count, wraps(ctx, "l"))),
 });
 
 export const leftArrow = defineMotion({
@@ -143,7 +144,8 @@ export const rightArrow = defineMotion({
   id: "rightArrow",
   keys: ["<Right>"],
   type: "exclusive",
-  run: (ctx, cursor, count) => stepRight(ctx, cursor, count, wraps(ctx, ">")),
+  run: (ctx, cursor, count) =>
+    landsOn(stepRight(ctx, cursor, count, wraps(ctx, ">"))),
 });
 
 export const backspace = defineMotion({
@@ -157,7 +159,8 @@ export const space = defineMotion({
   id: "space",
   keys: ["<Space>"],
   type: "exclusive",
-  run: (ctx, cursor, count) => stepRight(ctx, cursor, count, wraps(ctx, "s")),
+  run: (ctx, cursor, count) =>
+    landsOn(stepRight(ctx, cursor, count, wraps(ctx, "s"))),
 });
 
 export const down = defineMotion({
@@ -165,7 +168,7 @@ export const down = defineMotion({
   keys: ["j", "<Down>"],
   type: "linewise",
   wantX: "keep",
-  run: (ctx, cursor, count) => lineDelta(ctx, cursor, count),
+  run: (ctx, cursor, count) => landsOn(lineDelta(ctx, cursor, count)),
 });
 
 export const up = defineMotion({
@@ -173,5 +176,5 @@ export const up = defineMotion({
   keys: ["k", "<Up>"],
   type: "linewise",
   wantX: "keep",
-  run: (ctx, cursor, count) => lineDelta(ctx, cursor, -count),
+  run: (ctx, cursor, count) => landsOn(lineDelta(ctx, cursor, -count)),
 });

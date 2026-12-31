@@ -348,6 +348,7 @@ describe("agent new", () => {
 			workspaceId: "f0000000-0000-4000-8000-000000000001",
 			profile: "codex",
 			model: null,
+			effort: null,
 			managed: true,
 			task: task.id,
 		});
@@ -424,7 +425,7 @@ describe("a start's task and its model", () => {
 			self,
 		);
 		expect(ports.calls).toContain(
-			"create f0000000-0000-4000-8000-000000000001 claude gui model haiku",
+			"create f0000000-0000-4000-8000-000000000001 claude gui model haiku (chosen)",
 		);
 		expect(made.message).toContain("(claude、GUI、モデル haiku)");
 		expect(made.data).toMatchObject({ model: "haiku" });
@@ -464,7 +465,7 @@ describe("a start's task and its model", () => {
 		);
 	});
 
-	it("refuses --model for a profile that is not Claude's, starting nothing", async () => {
+	it("refuses a model that is another CLI's, starting nothing", async () => {
 		const { service, ports } = setup();
 		for (const argv of [
 			[
@@ -495,7 +496,7 @@ describe("a start's task and its model", () => {
 			],
 		])
 			await expect(viaSocket(service, argv, self)).rejects.toThrow(
-				/--model を付けられるのは Claude のプロファイルだけです。'codex' は codex を動かし/u,
+				/モデル (sonnet|opus) は Claude Code のものなので、Codex のプロファイル「codex」では使えません/u,
 			);
 		await expect(
 			viaSocket(

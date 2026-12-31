@@ -59,7 +59,7 @@ vi.mock(
 const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000d1");
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
 /** The PTY an Agent's program is in already. */
-const ptyOf = (agent: AgentId) => aPtyId(`pty-${agent}`);
+const ptyOf = (agentId: AgentId) => aPtyId(`pty-${agentId}`);
 const HOME = "/home/testuser";
 
 /** A host with neither bash nor zsh, given DevHub's bash. */

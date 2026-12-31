@@ -36,11 +36,11 @@ import {
 type Slot =
 	| {
 			readonly kind: ProseKind;
-			readonly entry: EntryId;
+			readonly entryId: EntryId;
 			readonly block: number;
 			final: boolean;
 	  }
-	| { readonly kind: "tool"; readonly entry: EntryId; readonly id: string }
+	| { readonly kind: "tool"; readonly entryId: EntryId; readonly id: string }
 	/**
 	 * A thinking block with no text yet. The API may withhold thinking and send
 	 * only its signature, so the block is drawn once it has something to say,
@@ -56,12 +56,12 @@ const isProse = (slot: Slot): slot is ProseSlot =>
 
 const isDrawn = (
 	slot: Slot,
-): slot is Extract<Slot, { readonly entry: EntryId }> =>
+): slot is Extract<Slot, { readonly entryId: EntryId }> =>
 	isProse(slot) || slot.kind === "tool";
 
 interface MessageState {
 	readonly id: string;
-	readonly parent: EntryId | null;
+	readonly parentId: EntryId | null;
 	readonly slots: Map<number, Slot>;
 	/** How many of its blocks complete messages have delivered. */
 	finals: number;
@@ -146,17 +146,17 @@ export class DrawnMessages {
 			case "entry": {
 				const { id } = event.entry;
 				if (this.retracted.has(id)) return true;
-				const parent = entryParent(event.entry);
-				if (parent === null || !this.retracted.has(parent)) return false;
+				const parentId = entryParent(event.entry);
+				if (parentId === null || !this.retracted.has(parentId)) return false;
 				this.retracted.add(id);
 				return true;
 			}
 			case "text-delta":
-				return this.retracted.has(event.entry);
+				return this.retracted.has(event.entryId);
 			case "request-opened":
 				return (
-					event.request.entry !== undefined &&
-					this.retracted.has(event.request.entry)
+					event.request.entryId !== undefined &&
+					this.retracted.has(event.request.entryId)
 				);
 			default:
 				return false;
@@ -183,13 +183,13 @@ export class DrawnMessages {
 		if (gone.length === 0) return NOTHING_GONE;
 		this.writer.emit({
 			kind: "retracted",
-			entries: gone.map((entry) => entry.id),
+			entryIds: gone.map((entry) => entry.id),
 		});
 		for (const entry of gone) this.retracted.add(entry.id);
 		const messages = new Set(
 			[...this.messages.values()].flatMap((message) =>
 				[...message.slots.values()].some(
-					(slot) => isDrawn(slot) && going.has(slot.entry),
+					(slot) => isDrawn(slot) && going.has(slot.entryId),
 				)
 					? [message.id]
 					: [],
@@ -197,27 +197,27 @@ export class DrawnMessages {
 		);
 		for (const id of messages) {
 			this.retractedMessages.add(id);
-			for (const [parent, streaming] of this.streaming)
-				if (streaming.id === id) this.streaming.delete(parent);
+			for (const [parentId, streaming] of this.streaming)
+				if (streaming.id === id) this.streaming.delete(parentId);
 		}
 		return { gone, messages };
 	}
 
-	stream(parent: EntryId | null, event: StreamEvent): void {
+	stream(parentId: EntryId | null, event: StreamEvent): void {
 		switch (event.kind) {
 			case "message_start": {
 				const message: MessageState = {
 					id: event.messageId,
-					parent,
+					parentId,
 					slots: new Map(),
 					finals: 0,
 				};
 				this.messages.set(event.messageId, message);
-				this.streaming.set(parent, message);
+				this.streaming.set(parentId, message);
 				return;
 			}
 			case "block_start": {
-				const message = this.streamingUnder(parent, "content_block_start");
+				const message = this.streamingUnder(parentId, "content_block_start");
 				if (message === undefined) return;
 				if (message.slots.has(event.index)) {
 					return this.odd.skipped(
@@ -228,7 +228,7 @@ export class DrawnMessages {
 				return this.openBlock(message, event.index, event.block, false);
 			}
 			case "delta": {
-				const message = this.streamingUnder(parent, "content_block_delta");
+				const message = this.streamingUnder(parentId, "content_block_delta");
 				if (message === undefined) return;
 				const slot = message.slots.get(event.index);
 				// A delta for a block that never started: the complete message
@@ -263,7 +263,7 @@ export class DrawnMessages {
 						if (slot.final) return;
 						return this.writer.emit({
 							kind: "text-delta",
-							entry: slot.entry,
+							entryId: slot.entryId,
 							block: slot.block,
 							text: delta.text,
 						});
@@ -275,7 +275,7 @@ export class DrawnMessages {
 				return;
 			}
 			case "message_stop":
-				this.streaming.delete(parent);
+				this.streaming.delete(parentId);
 				return;
 			case "unused":
 				return;
@@ -291,14 +291,14 @@ export class DrawnMessages {
 	 * draws the block all the same.
 	 */
 	private streamingUnder(
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		event: string,
 	): MessageState | undefined {
-		const message = this.streaming.get(parent);
+		const message = this.streaming.get(parentId);
 		if (message === undefined) {
 			this.odd.skipped(
 				`${event} with no message streaming`,
-				`under ${parent ?? "the main conversation"}`,
+				`under ${parentId ?? "the main conversation"}`,
 			);
 		}
 		return message;
@@ -324,10 +324,10 @@ export class DrawnMessages {
 				const content: AssistantBlock = drawnBlock(block);
 				const previous = message.slots.get(index - 1);
 				if (previous !== undefined && isProse(previous)) {
-					const segment = this.writer.entry(previous.entry) as AssistantEntry;
+					const segment = this.writer.entry(previous.entryId) as AssistantEntry;
 					const slot = {
 						kind: block.kind,
-						entry: previous.entry,
+						entryId: previous.entryId,
 						block: segment.blocks.length,
 						final,
 					};
@@ -337,14 +337,14 @@ export class DrawnMessages {
 						entry: {
 							...segment,
 							blocks: [...segment.blocks, content],
-							streaming: this.segmentStreaming(message, previous.entry),
+							streaming: this.segmentStreaming(message, previous.entryId),
 						},
 					});
 				}
 				const id = entryId(`assistant:${message.id}:${index}`);
 				message.slots.set(index, {
 					kind: block.kind,
-					entry: id,
+					entryId: id,
 					block: 0,
 					final,
 				});
@@ -353,7 +353,7 @@ export class DrawnMessages {
 					entry: {
 						kind: "assistant",
 						id,
-						parent: message.parent,
+						parentId: message.parentId,
 						blocks: [content],
 						streaming: !final,
 					},
@@ -361,13 +361,13 @@ export class DrawnMessages {
 			}
 			case "tool_use": {
 				const id = toolEntryId(block.id);
-				message.slots.set(index, { kind: "tool", entry: id, id: block.id });
+				message.slots.set(index, { kind: "tool", entryId: id, id: block.id });
 				return this.writer.emit({
 					kind: "entry",
 					// What it asked the person is known once answered: the result says.
 					entry: toolEntry({
 						id,
-						parent: message.parent,
+						parentId: message.parentId,
 						tool: block.name,
 						status: "running",
 						...drawnCall(block, undefined),
@@ -417,7 +417,7 @@ export class DrawnMessages {
 						`${path} is a ${block.kind} where a ${slot.kind} block streamed`,
 					);
 				slot.final = true;
-				const segment = this.writer.entry(slot.entry) as AssistantEntry;
+				const segment = this.writer.entry(slot.entryId) as AssistantEntry;
 				const blocks = [...segment.blocks];
 				blocks[slot.block] = drawnBlock(block);
 				return this.writer.emit({
@@ -425,7 +425,7 @@ export class DrawnMessages {
 					entry: {
 						...segment,
 						blocks,
-						streaming: this.segmentStreaming(message, slot.entry),
+						streaming: this.segmentStreaming(message, slot.entryId),
 					},
 				});
 			}
@@ -447,7 +447,7 @@ export class DrawnMessages {
 					}
 					return;
 				}
-				const tool = this.writer.tool(slot.entry);
+				const tool = this.writer.tool(slot.entryId);
 				if (tool === undefined) return;
 				return this.writer.emit({
 					kind: "entry",
@@ -466,7 +466,7 @@ export class DrawnMessages {
 
 	private segmentStreaming(message: MessageState, segment: EntryId): boolean {
 		for (const slot of message.slots.values()) {
-			if (isProse(slot) && slot.entry === segment && !slot.final) return true;
+			if (isProse(slot) && slot.entryId === segment && !slot.final) return true;
 		}
 		return false;
 	}
@@ -477,12 +477,12 @@ export class DrawnMessages {
 	 */
 	complete(
 		line: Extract<ClaudeLine, { type: "assistant" }>,
-		parent: EntryId | null,
+		parentId: EntryId | null,
 		when: ReadWhen,
 	): void {
 		let message = this.messages.get(line.messageId);
 		if (message === undefined) {
-			message = { id: line.messageId, parent, slots: new Map(), finals: 0 };
+			message = { id: line.messageId, parentId, slots: new Map(), finals: 0 };
 			this.messages.set(line.messageId, message);
 		}
 		const first = message.finals;
@@ -504,7 +504,7 @@ export class DrawnMessages {
 			const drawn: EntryId[] = [];
 			for (let index = first; index < message.finals; index += 1) {
 				const slot = message.slots.get(index);
-				if (slot !== undefined && isDrawn(slot)) drawn.push(slot.entry);
+				if (slot !== undefined && isDrawn(slot)) drawn.push(slot.entryId);
 			}
 			const key = line.uuid.slice(0, RETRACTED_UUID_PREFIX);
 			this.drawnBy.set(key, [...(this.drawnBy.get(key) ?? []), ...drawn]);
@@ -514,7 +514,7 @@ export class DrawnMessages {
 		if (when === "history") {
 			this.writer.workEnded(
 				[...message.slots.values()].flatMap((slot) =>
-					slot.kind === "tool" ? [this.writer.tool(slot.entry)!] : [],
+					slot.kind === "tool" ? [this.writer.tool(slot.entryId)!] : [],
 				),
 			);
 		}

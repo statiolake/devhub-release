@@ -1,3 +1,4 @@
+import { CANCELLED, lineTyped, rowPicked } from "../../ipc/quickPick.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import { anAgentId, aPaneId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -17,18 +18,20 @@ const rows = [
 	{ word: "drop", label: "消す" },
 ] as const;
 const asked = {
-	who: "エージェント fix-login",
+	who: { kind: "named", name: "エージェント fix-login" },
 	what: "消す",
 	title: "確認",
 	question: "消しますか？",
 	rows,
 	cliRefusal: undefined,
 	act: undefined,
-};
+} as const;
 
 describe("a question", () => {
 	it("is answered with the word of the row the person picked, and the window sees no word", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(1));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(1)),
+		);
 		const { answer } = questions.put(asked);
 		expect(await answer).toEqual({ kind: "answered", word: "drop" });
 		expect(drawn[0]?.rows).toEqual([{ label: "残す" }, { label: "消す" }]);
@@ -36,7 +39,7 @@ describe("a question", () => {
 	});
 
 	it("closed without a pick is the person's; one nobody answered is not", async () => {
-		const closed = questionsFor(() => Promise.resolve(-1));
+		const closed = questionsFor(() => Promise.resolve(CANCELLED));
 		expect(await closed.questions.put(asked).answer).toEqual({
 			kind: "dismissed",
 		});
@@ -107,7 +110,9 @@ describe("a question", () => {
 	});
 
 	it("the person's own act is asked in the window, and only the window answers it", async () => {
-		const { questions } = questionsFor(() => Promise.resolve("build"));
+		const { questions } = questionsFor(() =>
+			Promise.resolve(lineTyped("build")),
+		);
 		const typing = questions.ask({
 			act: questions.act(),
 			title: "タブの名前",
@@ -116,7 +121,12 @@ describe("a question", () => {
 			input: { default: "" },
 		});
 		expect(questions.standing()).toMatchObject([
-			{ id: "q1", who: "you", what: "タブの名前", cliRefusal: WINDOW_ONLY },
+			{
+				id: "q1",
+				who: THE_PERSON,
+				what: "タブの名前",
+				cliRefusal: WINDOW_ONLY,
+			},
 		]);
 		const answer = await typing;
 		expect(answer).toEqual({ kind: "answered", word: TYPED, text: "build" });
@@ -129,7 +139,7 @@ describe("a question about panes", () => {
 		who: THE_PERSON,
 		act: anAct(),
 		workspaceId: aWorkspaceId("w1"),
-		about: [aPaneId("rpane0001"), aPaneId("rpane0002")],
+		about: { kind: "panes", ids: [aPaneId("rpane0001"), aPaneId("rpane0002")] },
 		what: "閉じる",
 		title: "閉じる",
 		question: "",
@@ -148,10 +158,21 @@ describe("a question about panes", () => {
 		});
 		expect(again).toEqual(["0"]);
 		expect(drawn).toHaveLength(1);
-		questions.put({ ...close, about: [aPaneId("rpane0003")] });
+		questions.put({
+			...close,
+			about: { kind: "panes", ids: [aPaneId("rpane0003")] },
+		});
 		questions.put({ ...close, workspaceId: aWorkspaceId("w2") });
-		questions.put({ ...close, who: "fix-login", act: undefined });
-		questions.put({ ...close, who: "fix-login", act: undefined });
+		questions.put({
+			...close,
+			who: { kind: "named", name: "fix-login" },
+			act: undefined,
+		});
+		questions.put({
+			...close,
+			who: { kind: "named", name: "fix-login" },
+			act: undefined,
+		});
 		expect(questions.standing()).toHaveLength(5);
 	});
 
@@ -198,7 +219,11 @@ describe("whose act a question is of", () => {
 	it("is nobody's for an Agent's or a page's, whatever it is called", () => {
 		const { questions, own } = questionsFor();
 		questions.put(asked);
-		void questions.ask({ ...act, act: undefined, who: "you" });
+		void questions.ask({
+			...act,
+			act: undefined,
+			who: { kind: "named", name: "you" },
+		});
 		void askForPage(questions, { ...act, title: "you" });
 		expect(own).toEqual([false, false, false]);
 	});
@@ -268,17 +293,13 @@ describe("a page's question", () => {
 		rows: [{ label: "a" }, { label: "b" }],
 	};
 
-	it("keeps the rows' numbers across the wire: the index, the text, or -1", async () => {
-		for (const [response, told] of [
-			[1, 1],
-			[-1, -1],
-			["name", "name"],
-		] as const)
+	it("keeps the rows' numbers across the wire", async () => {
+		for (const answer of [rowPicked(1), CANCELLED, lineTyped("name")])
 			expect(
 				await askForPage(
-					questionsFor(() => Promise.resolve(response)).questions,
+					questionsFor(() => Promise.resolve(answer)).questions,
 					request,
 				),
-			).toBe(told);
+			).toEqual(answer);
 	});
 });

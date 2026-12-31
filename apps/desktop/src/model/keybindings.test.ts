@@ -52,7 +52,7 @@ describe("DevHub's defaults", () => {
         // default is theirs so DevHub's own conflicts show.
         const asTheirs = seen.map((b, at) => ({
           ...b,
-          source: ["keybindings", at] as const,
+          source: { kind: "person" as const, row: at },
         }));
         expect(conflicts(asTheirs), region).toEqual([]);
       }
@@ -92,7 +92,10 @@ describe("DevHub's defaults", () => {
       const read = readKeybindings(rows, platform);
       expect(read.problems, platform).toEqual([]);
       expect(
-        read.bindings.map((b) => ({ ...b, source: "default" as const })),
+        read.bindings.map((b) => ({
+          ...b,
+          source: { kind: "default" as const },
+        })),
         platform,
       ).toEqual(defaultBindings(platform));
     }
@@ -126,7 +129,9 @@ describe("a row for some platforms (on)", () => {
       on(spec("<D-q>8", "global", "teleport"), ["mac"]),
     ];
     const onLinux = readKeybindings(specs, "linux");
-    expect(onLinux.bindings.map((b) => b.source)).toEqual([["keybindings", 0]]);
+    expect(onLinux.bindings.map((b) => b.source)).toEqual([
+      { kind: "person", row: 0 },
+    ]);
     // The row for the Mac, read on Linux.
     expect(onLinux.problems.map((p) => [p.code, p.path])).toEqual([
       ["unknown_command", ["keybindings", 1, "command"]],
@@ -231,8 +236,8 @@ describe("reading the person's table", () => {
     );
     expect(read.problems).toEqual([]);
     expect(read.bindings.map((b) => [b.place, b.source])).toEqual([
-      ["normal", ["keybindings", 0]],
-      ["visual", ["keybindings", 0]],
+      ["normal", { kind: "person", row: 0 }],
+      ["visual", { kind: "person", row: 0 }],
     ]);
   });
 
@@ -344,7 +349,7 @@ describe("one table: the person's word over DevHub's", () => {
     const global = placeTable(defaults, person, "global");
     const on = global.filter((b) => b.keys.join() === "<D-q>,<D-j>");
     expect(on.map((b) => [b.command, b.source])).toEqual([
-      ["show_browser", ["keybindings", 0]],
+      ["show_browser", { kind: "person", row: 0 }],
     ]);
   });
 
@@ -531,7 +536,7 @@ describe("what the Editor resolves", () => {
         place: "visual",
         command: "keys",
         args: [">gv"],
-        source: ["keybindings", 0],
+        source: { kind: "person", row: 0 },
       },
     ]);
     const taken = wire.taken.map((t) => printKeys(t.keys));

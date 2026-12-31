@@ -5,6 +5,7 @@
  * the Workspace's Agents as main has them.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import type { AgentId, WorkspaceId } from "../../model/ids";
 import { failureStack } from "../../model/failure";
 import { groupingOf, type GroupRoster } from "../../model/grouping";
@@ -16,7 +17,8 @@ import type { DraggedPage, PageOver, Taking } from "./registry";
  * The answer main gave once for each drag and Workspace, kept as long as the
  * drag's page is.
  */
-type Asked = "asking" | { readonly failed: string } | GroupRoster;
+type Asked = { readonly kind: "asking" } | Result<GroupRoster>;
+const ASKING: Asked = { kind: "asking" };
 const asked = new WeakMap<DraggedPage, Map<string, Asked>>();
 
 function rosterFor(workspaceId: WorkspaceId, drag: PageOver): Asked {
@@ -24,21 +26,21 @@ function rosterFor(workspaceId: WorkspaceId, drag: PageOver): Asked {
   asked.set(drag.dragged, known);
   const now = known.get(workspaceId);
   if (now !== undefined) return now;
-  known.set(workspaceId, "asking");
+  known.set(workspaceId, ASKING);
   shellBridge()
     .groupRoster(workspaceId)
-    .catch((error: unknown) => {
+    .then(ok, (error: unknown) => {
       console.error(
         "[devhub] the group's Agents could not be asked",
         failureStack(error),
       );
-      return { failed: failureWords(error) };
+      return refused(failureWords(error));
     })
     .then((answer) => {
       known.set(workspaceId, answer);
       drag.again();
     }, reportUnhandled);
-  return "asking";
+  return ASKING;
 }
 
 const CANNOT = "グループにできません";
@@ -57,13 +59,18 @@ export function groupDrop(
       // Only an Agent is anybody to talk with, and none with itself.
       if (agentId === undefined || agentId === onto) return undefined;
       const roster = rosterFor(workspaceId, drag);
-      if (roster === "asking")
-        return { refused: "グループにできるか確認しています…" };
-      if ("failed" in roster) return { refused: CANNOT, reason: roster.failed };
-      const grouping = groupingOf(roster, agentId, onto);
+      if (roster.kind === "asking")
+        return {
+          kind: "refused",
+          refused: "グループにできるか確認しています…",
+        };
+      if (roster.kind === "refused")
+        return { kind: "refused", refused: CANNOT, reason: roster.refusal };
+      const grouping = groupingOf(roster.value, agentId, onto);
       return grouping.kind === "refused"
-        ? { refused: CANNOT, reason: grouping.reason }
+        ? { kind: "refused", refused: CANNOT, reason: grouping.reason }
         : {
+            kind: "lands",
             effect: "move",
             mark: drag.element,
             says: grouping.says,

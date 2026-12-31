@@ -16,7 +16,7 @@ afterEach(() => {
 describe("where a dropped pane starts from", () => {
   it("is where the drag was last seen, for the change its drop made, once", () => {
     noteDropOrigin(aPaneId("p2"), GHOST, 1000);
-    expect(takeDropOrigin(1040)).toEqual({ pane: "p2", rect: GHOST });
+    expect(takeDropOrigin(1040)).toEqual({ paneId: "p2", rect: GHOST });
     expect(takeDropOrigin(1041)).toBeUndefined();
   });
 

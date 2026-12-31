@@ -291,7 +291,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		run.service.troubles.reviseTrouble(
 			raised.id,
 			{ title: "権限が足りない" },
-			"person",
+			{ kind: "person" },
 		);
 		await retries(run, 3, 2);
 		run.later(1_000);
@@ -631,7 +631,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		await sweeps(run, 3);
 		expect(() =>
 			run.service.troubles.separateTrouble(run.service.troubles.all()[0]!.id, {
-				by: "leader",
+				by: { kind: "leader" },
 			}),
 		).toThrow("同じ原因で止まっている");
 	});

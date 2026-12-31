@@ -38,14 +38,14 @@ export function agentSession(
 }
 
 export function accounting(
-	workspaces: readonly WorkspaceId[],
-	agents: readonly AgentId[],
+	workspaceIds: readonly WorkspaceId[],
+	agentIds: readonly AgentId[],
 	whole = true,
 ): SweepAccounting {
 	return {
 		whole,
-		workspaces: new Set(workspaces),
-		agents: new Set(agents),
+		workspaceIds: new Set(workspaceIds),
+		agentIds: new Set(agentIds),
 	};
 }
 

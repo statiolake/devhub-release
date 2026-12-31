@@ -10,7 +10,7 @@
  * answered, so a crash does not undo it.
  */
 
-import type { Brand } from "../../model/brand.js";
+import { mintId, type WebSessionId } from "../../model/ids.js";
 import { sha256Hex, isSha256Hex } from "../../model/sha256.js";
 import { asRecord } from "../../model/record.js";
 import { Listeners } from "../../model/listeners.js";
@@ -39,9 +39,6 @@ const MAX_SESSIONS = 20;
 export function webSessionsPath(userDataPath: string): string {
 	return join(userDataPath, USER_DATA_FILES.webSessions);
 }
-
-/** Which sign-in of a phone it is, not a conversation's (`SessionId`). */
-export type WebSessionId = Brand<string, "WebSessionId">;
 
 export interface WebSession extends PhoneSignInWire {
 	readonly id: WebSessionId;
@@ -205,7 +202,7 @@ export class WebSessions {
 		};
 		const now = this.#now();
 		const stored: StoredWebSession = {
-			id: randomBytes(6).toString("hex") as WebSessionId,
+			id: mintId(),
 			hash: sha256Hex(secrets.cookie),
 			pageHash: sha256Hex(secrets.page),
 			createdAt: now,

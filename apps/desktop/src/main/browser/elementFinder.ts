@@ -170,6 +170,11 @@ interface InDocument {
 	readonly iframes: readonly DomNodeRef[];
 }
 
+type DocumentFound =
+	| { readonly kind: "in"; readonly document: InDocument }
+	| { readonly kind: "gone" }
+	| { readonly kind: "unreachable" };
+
 /** In their order. */
 export function findElements(
 	send: Send,
@@ -190,10 +195,7 @@ export function findElements(
 			return objectId === undefined ? undefined : { objectId };
 		};
 		// Each document once, however many of the elements are in it.
-		const documents = new Map<
-			string,
-			Promise<InDocument | "gone" | "unreachable">
-		>();
+		const documents = new Map<string, Promise<DocumentFound>>();
 		const documentOf = (frames: readonly ElementAddress[]) => {
 			const key = JSON.stringify(
 				frames.map(({ selector, xpath }) => [selector, xpath]),
@@ -204,31 +206,42 @@ export function findElements(
 		};
 		const enter = async (
 			frames: readonly ElementAddress[],
-		): Promise<InDocument | "gone" | "unreachable"> => {
+		): Promise<DocumentFound> => {
 			const last = frames.at(-1);
 			if (last === undefined) {
 				const [frameId] = await framesOf(send);
-				return { frameId, world: await worldIn(send, frameId), iframes: [] };
+				return {
+					kind: "in",
+					document: {
+						frameId,
+						world: await worldIn(send, frameId),
+						iframes: [],
+					},
+				};
 			}
 			const outer = await documentOf(frames.slice(0, -1));
-			if (typeof outer === "string") return outer;
-			const iframe = await find(outer, last);
-			const held = iframe && (await frameHeld(send, iframe, outer.frameId));
-			if (iframe === undefined || held === undefined) return "gone";
-			if (held.remote) return "unreachable";
+			if (outer.kind !== "in") return outer;
+			const { document } = outer;
+			const iframe = await find(document, last);
+			const held = iframe && (await frameHeld(send, iframe, document.frameId));
+			if (iframe === undefined || held === undefined) return { kind: "gone" };
+			if (held.remote) return { kind: "unreachable" };
 			return {
-				frameId: held.frameId,
-				world: await worldIn(send, held.frameId),
-				iframes: [...outer.iframes, iframe],
+				kind: "in",
+				document: {
+					frameId: held.frameId,
+					world: await worldIn(send, held.frameId),
+					iframes: [...document.iframes, iframe],
+				},
 			};
 		};
 		return Promise.all(
 			wanted.map(async (one): Promise<FoundElement> => {
 				const inside = await documentOf(one.frames ?? []);
-				if (typeof inside === "string") return { kind: inside };
-				const element = await find(inside, one);
+				if (inside.kind !== "in") return inside;
+				const element = await find(inside.document, one);
 				if (element === undefined) return { kind: "gone" };
-				const at = await elementBox(send, element, inside.iframes);
+				const at = await elementBox(send, element, inside.document.iframes);
 				return at === undefined ? { kind: "undrawn" } : { kind: "drawn", at };
 			}),
 		);

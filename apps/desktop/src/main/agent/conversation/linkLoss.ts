@@ -31,6 +31,11 @@ const LOST_ATTEMPTS = 60;
 const LOST_FOR_MS = 5 * 60_000;
 const LOST_MIN_ATTEMPTS = 5;
 
+export type LinkFailed =
+	| { readonly kind: "changed" }
+	| { readonly kind: "same" }
+	| { readonly kind: "gave-up"; readonly failure: HostGaveUp };
+
 export class LinkLoss {
 	#failure: HostLinkFailure | undefined;
 	/**
@@ -66,10 +71,7 @@ export class LinkLoss {
 		return true;
 	}
 
-	failed(
-		failure: HostLinkFailure,
-		now: number,
-	): "changed" | "same" | HostGaveUp {
+	failed(failure: HostLinkFailure, now: number): LinkFailed {
 		const before = this.#failure;
 		const run =
 			this.#run?.code === failure.code
@@ -82,17 +84,20 @@ export class LinkLoss {
 				(run.attempts >= LOST_MIN_ATTEMPTS && now - run.since >= LOST_FOR_MS))
 		) {
 			this.clear();
-			return new HostGaveUp(
-				failure,
-				run.attempts,
-				Math.round((now - run.since) / 1000),
-			);
+			return {
+				kind: "gave-up",
+				failure: new HostGaveUp(
+					failure,
+					run.attempts,
+					Math.round((now - run.since) / 1000),
+				),
+			};
 		}
 		this.#failure = failure;
-		if (before?.message === failure.message) return "same";
+		if (before?.message === failure.message) return { kind: "same" };
 		console.warn(
 			`[devhub] a GUI Agent's host cannot be read (attempt ${String(run.attempts)}; DevHub follows it again each round): ${failureText(failure)}`,
 		);
-		return "changed";
+		return { kind: "changed" };
 	}
 }

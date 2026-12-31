@@ -95,7 +95,7 @@ describe("a child's answer", () => {
 		const answer = {
 			name: "look",
 			outcome: { kind: "answered", text: "found it" },
-			session,
+			sessionId: session,
 		} as const;
 		expect(childAnswerSaid(answer)).toMatch(
 			/^found it\n\n.*agent child --resume 550e8400\S+ --text/su,

@@ -1,3 +1,4 @@
+import { type Result, refused } from "../../model/result.js";
 /**
  * A folder's dev container: `docs/container-workspaces.md`, "Attaching and
  * creating".
@@ -53,7 +54,6 @@ import {
 	type WorktreeMount,
 	isCompose,
 	isLinkedWorktree,
-	type NotPlaced,
 } from "./worktreeMount.js";
 import { reasonIn } from "../../model/refusal.js";
 import { endedAs, succeeded } from "../../model/endedWords.js";
@@ -550,7 +550,7 @@ async function worktreePlan(
 	const raw =
 		definition === undefined ? undefined : parseDevcontainerJson(definition);
 	const notes: string[] = [];
-	let note: NotPlaced | undefined;
+	let note: Result<never> | undefined;
 	if (raw === undefined) {
 		notes.push(
 			`${configFile} could not be read as JSON with comments, so the worktree is not placed where its main checkout would be.`,
@@ -559,15 +559,16 @@ async function worktreePlan(
 		const main = mainCheckout(facts.commonDir);
 		const workspace =
 			main === undefined
-				? {
-						unsupported: `the repository has no main checkout (${facts.commonDir}).`,
-					}
+				? refused(`the repository has no main checkout (${facts.commonDir}).`)
 				: planWorkspace(raw, folder, facts, main);
-		if (!("unsupported" in workspace)) {
+		if (workspace.kind === "ok") {
 			return {
 				mount: planWorktreeMount(
 					withDotGit,
-					{ kind: "single", containerToplevel: workspace.containerToplevel },
+					{
+						kind: "single",
+						containerToplevel: workspace.value.containerToplevel,
+					},
 					workspace,
 				),
 				notes,
@@ -575,7 +576,7 @@ async function worktreePlan(
 		}
 		note = workspace;
 		notes.push(
-			`${folder} is a git worktree and is not placed where its main checkout would be: ${workspace.unsupported}`,
+			`${folder} is a git worktree and is not placed where its main checkout would be: ${workspace.refusal}`,
 		);
 	}
 	// A custom `workspaceMount` puts the folder anywhere, and the `.git` file must

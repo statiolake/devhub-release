@@ -39,7 +39,7 @@ export function paneActs(
 /** The item of the default key `key` after the prefix, on `pane`. */
 function keyItem(
   ports: PaneMenuPorts,
-  pane: PaneId,
+  paneId: PaneId,
   key: string,
   more: Partial<RowMenuItem> = {},
 ): RowMenuItem {
@@ -48,35 +48,35 @@ function keyItem(
     id: `pane-${key}`,
     label: paneLineTitle(words) ?? words.join(" "),
     ...more,
-    run: () => ports.act(["focus", pane], words),
+    run: () => ports.act(["focus", paneId], words),
   };
 }
 
 /** The line that closes the tab whose pane with the keys is `pane`, shown or not. */
-export const closeTabWords = (pane: PaneId): readonly string[] =>
-  paneKeyWords("X").map((word) => (word === "focused" ? pane : word));
+export const closeTabWords = (paneId: PaneId): readonly string[] =>
+  paneKeyWords("X").map((word) => (word === "focused" ? paneId : word));
 
 export function paneMenu(
   ports: PaneMenuPorts,
-  pane: PaneId,
+  paneId: PaneId,
   facts: { readonly locked: boolean; readonly alone: boolean },
 ): RowMenuItem[] {
-  if (facts.locked) return facts.alone ? [] : [keyItem(ports, pane, "z")];
+  if (facts.locked) return facts.alone ? [] : [keyItem(ports, paneId, "z")];
   return [
-    keyItem(ports, pane, "v"),
-    keyItem(ports, pane, "s"),
+    keyItem(ports, paneId, "v"),
+    keyItem(ports, paneId, "s"),
     ...(facts.alone
       ? []
       : [
-          keyItem(ports, pane, "z", { separatorBefore: true }),
-          keyItem(ports, pane, "T"),
+          keyItem(ports, paneId, "z", { separatorBefore: true }),
+          keyItem(ports, paneId, "T"),
         ]),
     {
       id: "pane-close",
       label: commandLabel("close_selection"),
       separatorBefore: true,
       // What the command does with the keys in this pane.
-      run: () => ports.act(["close", pane, "--top"]),
+      run: () => ports.act(["close", paneId, "--top"]),
     },
   ];
 }
@@ -84,7 +84,7 @@ export function paneMenu(
 /** `pane`: the tab's pane with the keys. */
 export function tabMenu(
   ports: PaneMenuPorts,
-  pane: PaneId,
+  paneId: PaneId,
   facts: {
     readonly locked: boolean;
     readonly first: boolean;
@@ -96,21 +96,21 @@ export function tabMenu(
       id: "tab-rename",
       label: commandLabel("rename_selection"),
       run: async () => {
-        await ports.act(["focus", pane]);
+        await ports.act(["focus", paneId]);
         ports.command("rename_selection");
       },
     },
     ...(facts.locked
       ? []
       : [
-          keyItem(ports, pane, "C", { separatorBefore: true }),
-          keyItem(ports, pane, "v"),
-          keyItem(ports, pane, "s"),
-          keyItem(ports, pane, "P", {
+          keyItem(ports, paneId, "C", { separatorBefore: true }),
+          keyItem(ports, paneId, "v"),
+          keyItem(ports, paneId, "s"),
+          keyItem(ports, paneId, "P", {
             separatorBefore: true,
             ...(facts.first ? { enabled: false } : {}),
           }),
-          keyItem(ports, pane, "N", facts.last ? { enabled: false } : {}),
+          keyItem(ports, paneId, "N", facts.last ? { enabled: false } : {}),
         ]),
     {
       id: "tab-reopen",
@@ -124,8 +124,8 @@ export function tabMenu(
       ? []
       : [
           {
-            ...keyItem(ports, pane, "X"),
-            run: () => ports.act(closeTabWords(pane)),
+            ...keyItem(ports, paneId, "X"),
+            run: () => ports.act(closeTabWords(paneId)),
           },
         ]),
   ];

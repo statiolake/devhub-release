@@ -51,9 +51,9 @@ export class PageWaits {
 		if (byPage === undefined) return [];
 		const held = new Set(allPanes(layout).flatMap(pagesHeld));
 		const over: PageWait[] = [];
-		for (const [page, waits] of [...byPage]) {
-			if (held.has(page)) continue;
-			byPage.delete(page);
+		for (const [pageId, waits] of [...byPage]) {
+			if (held.has(pageId)) continue;
+			byPage.delete(pageId);
 			over.push(...waits);
 		}
 		if (byPage.size === 0) this.waits.delete(workspaceId);

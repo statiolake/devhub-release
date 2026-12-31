@@ -44,9 +44,13 @@ export class WindowPlaces {
     const tab = tabOnScreen(tree);
     const place = tab?.panes.find((one) => one.id === tab.focusedId);
     const s = this.editor.session;
-    const window = windowOfPane(place);
-    if (window !== undefined && s.windows.has(window) && s.current !== window) {
-      this.editor.apply(goToWindow(s, window, { place: false }));
+    const windowId = windowOfPane(place);
+    if (
+      windowId !== undefined &&
+      s.windows.has(windowId) &&
+      s.current !== windowId
+    ) {
+      this.editor.apply(goToWindow(s, windowId, { place: false }));
       return;
     }
     if (s.current === undefined) {
@@ -68,8 +72,8 @@ export class WindowPlaces {
   textWindow(): PageId | undefined {
     const s = this.editor.session;
     const here = new Set(windowsIn(tabOnScreen(this.tree)));
-    const text = (window: PageId | undefined) =>
-      editorWindowOf(s, window) !== undefined;
+    const text = (windowId: PageId | undefined) =>
+      editorWindowOf(s, windowId) !== undefined;
     if (text(s.current)) this.textCurrent = s.current;
     const before = this.textCurrent;
     if (before !== undefined && text(before) && here.has(before)) return before;
@@ -80,9 +84,9 @@ export class WindowPlaces {
    * A place of a tab behind is still mounted, so its window is drawn there
    * unseen; where the page has heard no tree, every window is on screen.
    */
-  onScreen(window: PageId): boolean {
+  onScreen(windowId: PageId): boolean {
     if (this.tree.tabs.length === 0) return true;
-    return windowsIn(tabOnScreen(this.tree)).includes(window);
+    return windowsIn(tabOnScreen(this.tree)).includes(windowId);
   }
 
   /** The tab on screen's first. */

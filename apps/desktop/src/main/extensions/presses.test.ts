@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { anExtension } from "../../model/ids.testKit.js";
 import { anExtensionStatus } from "../../model/extensions/status.testKit.js";
 import type {

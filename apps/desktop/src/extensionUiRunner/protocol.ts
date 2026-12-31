@@ -5,7 +5,7 @@
  * Pure, with type-only imports.
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type { JsonValue } from "../model/jsonValue.js";
 import type { ModuleFormat } from "../extensionHost/parts/format.js";
 

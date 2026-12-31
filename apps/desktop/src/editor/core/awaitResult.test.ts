@@ -78,7 +78,7 @@ function format(server: Server) {
             );
           }
         },
-        { deadlineMs: DEADLINE_MS.long },
+        { deadline: { kind: "after", ms: DEADLINE_MS.long } },
       );
     },
   });
@@ -130,7 +130,7 @@ function lspWait(server: Server) {
         (after, text) => {
           after.message(text);
         },
-        { deadlineMs: DEADLINE_MS.long },
+        { deadline: { kind: "after", ms: DEADLINE_MS.long } },
       );
     },
   });
@@ -260,7 +260,7 @@ describe("a waiting command", () => {
             ctx.awaitResult(
               server.request<string>("quick pick"),
               () => undefined,
-              { deadlineMs: "person" },
+              { deadline: { kind: "person" } },
             );
           },
         }),
@@ -289,7 +289,10 @@ describe("a waiting command", () => {
               (after, text) => {
                 after.message(text);
               },
-              { deadlineMs: DEADLINE_MS.long, ignoreChanges: true },
+              {
+                deadline: { kind: "after", ms: DEADLINE_MS.long },
+                ignoreChanges: true,
+              },
             );
           },
         }),
@@ -539,7 +542,7 @@ describe("a deferred motion", () => {
     });
     v.is("ab\ncd\ne|f");
     expect(v.services?.state.get(jumpList, 1).entries.at(-1)).toEqual({
-      buffer: 1,
+      bufferId: 1,
       pos: { lineNumber: 1, column: 2 },
     });
   });
@@ -556,7 +559,7 @@ describe("a deferred motion", () => {
     const { v, server } = waitingVim("a|b\ncd", s);
     v.keys("gd");
     await server.last<JumpLocation>().answer({
-      buffer: 2,
+      bufferId: 2,
       pos: { lineNumber: 3, column: 2 },
     });
     expect(currentBuffer(s.state).number).toBe(2);
@@ -564,7 +567,7 @@ describe("a deferred motion", () => {
       currentWindow(s.state).cursorsByBuffer.get(2)?.cursors[0].head,
     ).toEqual({ lineNumber: 3, column: 2 });
     expect(v.services?.state.get(jumpList, 1).entries.at(-1)).toEqual({
-      buffer: 1,
+      bufferId: 1,
       pos: { lineNumber: 1, column: 2 },
     });
 

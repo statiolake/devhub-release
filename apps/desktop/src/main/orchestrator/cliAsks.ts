@@ -157,7 +157,7 @@ export class CliAsks {
 						: undefined;
 				return (
 					agent !== undefined &&
-					(agent.notRead || agent.question?.request === marks) &&
+					(agent.notRead || agent.question?.requestId === marks) &&
 					this.#nobodys(agent, agents)
 				);
 			},
@@ -201,7 +201,7 @@ export class CliAsks {
 	#memberAsks(
 		condition: Condition<"permission" | "question">,
 		agents: readonly Agent[],
-		asked: (agent: Agent) => { readonly request: RequestId } | undefined,
+		asked: (agent: Agent) => { readonly requestId: RequestId } | undefined,
 	): boolean {
 		const { store } = this.ports;
 		const { agentId, request } = condition.marks;
@@ -211,7 +211,7 @@ export class CliAsks {
 			agentsTaken(task, store.tasks(), agents).some(
 				(one) =>
 					one.id === agentId &&
-					(one.notRead || asked(one)?.request === request),
+					(one.notRead || asked(one)?.requestId === request),
 			)
 		);
 	}
@@ -226,7 +226,7 @@ export class CliAsks {
 			agents.flatMap((one) =>
 				one.permission === undefined
 					? []
-					: [askKey({ agentId: one.id, request: one.permission.request })],
+					: [askKey({ agentId: one.id, request: one.permission.requestId })],
 			),
 		);
 		for (const key of [...this.#passed])
@@ -312,13 +312,13 @@ export class CliAsks {
 		if (
 			agentId === undefined ||
 			ask === undefined ||
-			!sameAsk({ agentId, request: ask.request }, condition.marks)
+			!sameAsk({ agentId, request: ask.requestId }, condition.marks)
 		)
 			return undefined;
 		const choice = choiceAnswered(answer, ask.choices);
 		return choice === undefined
 			? undefined
-			: { agentId, request: ask.request, choice };
+			: { agentId, request: ask.requestId, choice };
 	}
 
 	/**
@@ -366,7 +366,7 @@ export class CliAsks {
 		for (const agent of agents) {
 			const ask = agent.openQuestion;
 			if (ask === undefined) continue;
-			const key = askKey({ agentId: agent.id, request: ask.request });
+			const key = askKey({ agentId: agent.id, request: ask.requestId });
 			if (
 				this.#undeclinable.has(key) ||
 				!this.ports.directTalk.orchestrated(agent.id) ||
@@ -375,11 +375,11 @@ export class CliAsks {
 				continue;
 			const task = this.ports.members.taskOf(agent.id);
 			const { host } = this.ports;
-			host.declining(agent.id, ask.request);
+			host.declining(agent.id, ask.requestId);
 			void host
 				.declineQuestion(
 					agent.id,
-					ask.request,
+					ask.requestId,
 					injected("managed_question", {
 						TASK: taskTyped(task?.number),
 					}),
@@ -387,7 +387,7 @@ export class CliAsks {
 				.then((open) => {
 					host.declining(agent.id, undefined);
 					host.log(
-						`[devhub] ${shortId(agent.id)}'s question ${ask.request}: ${open ? "declined: it is to raise an escalation instead" : "over already"}`,
+						`[devhub] ${shortId(agent.id)}'s question ${ask.requestId}: ${open ? "declined: it is to raise an escalation instead" : "over already"}`,
 					);
 				})
 				.catch((failure: unknown) => {
@@ -395,7 +395,7 @@ export class CliAsks {
 					this.#undeclinable.add(key);
 					host.declining(agent.id, undefined);
 					host.log(
-						`[devhub] ${shortId(agent.id)}'s question ${ask.request} could not be declined (${failureText(failure)}): left to its own route`,
+						`[devhub] ${shortId(agent.id)}'s question ${ask.requestId} could not be declined (${failureText(failure)}): left to its own route`,
 					);
 					this.ports.observe();
 				});
@@ -416,7 +416,11 @@ export class CliAsks {
 			if (ask === undefined || !this.#nobodys(agent, agents)) continue;
 			this.ports.telling.raiseDevhub(
 				{
-					condition: agentCondition("question_untasked", agent.id, ask.request),
+					condition: agentCondition(
+						"question_untasked",
+						agent.id,
+						ask.requestId,
+					),
 					agentId: agent.id,
 					title: cutTo(
 						`管理下のエージェント ${agent.name} がタスクなしで質問して待っている`,
@@ -485,7 +489,7 @@ export class CliAsks {
 			const ask = agent.question;
 			if (
 				ask !== undefined &&
-				sameAsk({ agentId: agent.id, request: ask.request }, marks) &&
+				sameAsk({ agentId: agent.id, request: ask.requestId }, marks) &&
 				takesAgent(task, this.ports.store.tasks(), agent.id, agents)
 			)
 				return { agent, ask };
@@ -562,7 +566,7 @@ export class CliAsks {
 			taskId: task.id,
 			condition: taskCondition("question", task.id, {
 				agentId: agent.id,
-				request: ask.request,
+				request: ask.requestId,
 			}),
 			agentId: agent.id,
 			...(leader ? { origin: "leader" as const } : {}),
@@ -604,7 +608,7 @@ export class CliAsks {
 	): Escalation {
 		const agent = this.ports.host.agent(agentId);
 		const ask = agent?.question;
-		if (agent === undefined || ask?.request !== request)
+		if (agent === undefined || ask?.requestId !== request)
 			throw new EscalationError(
 				`${agentId} は問い ${request} を待っていません (答え済みか、聞かれていません)。${seeItsRequests(agentId)}`,
 			);
@@ -748,11 +752,11 @@ const askTitle = (what: string, task: Task, agent: Agent): string =>
 function promptCondition(
 	task: Task,
 	agent: Agent,
-	ask: { readonly request: RequestId },
+	ask: { readonly requestId: RequestId },
 ): Condition<"permission"> {
 	return taskCondition("permission", task.id, {
 		agentId: agent.id,
-		request: ask.request,
+		request: ask.requestId,
 	});
 }
 
@@ -779,7 +783,7 @@ export function memberQuestionMessage(
 	ask: QuestionAsk,
 ): string {
 	return [
-		`[${QUESTION_TAG}] ${taskMark(task.number)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
+		`[${QUESTION_TAG}] ${taskMark(task.number)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.requestId} --option <番号>…`,
 		questionWords(ask),
 	].join("\n\n");
 }

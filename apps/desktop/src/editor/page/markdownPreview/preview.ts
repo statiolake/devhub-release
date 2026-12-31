@@ -38,7 +38,7 @@ export interface PreviewController
   readonly line: Pick<LineOwner, "cancelLine">;
 }
 
-export interface PreviewSource extends Pick<Mounted, "buffer" | "model"> {
+export interface DrawnSource extends Pick<Mounted, "bufferId" | "model"> {
   /** As `:ls` names it. */
   readonly name: string;
   /**
@@ -50,10 +50,10 @@ export interface PreviewSource extends Pick<Mounted, "buffer" | "model"> {
   readonly line: number | undefined;
 }
 
-/** The file is being read, or was not opened (`UnreadWindows.tsx`). */
-export interface PreviewUnread {
-  readonly unread: BufferId;
-}
+export type PreviewSource =
+  | ({ readonly kind: "drawn" } & DrawnSource)
+  /** The file is being read, or was not opened (`UnreadWindows.tsx`). */
+  | { readonly kind: "unread"; readonly bufferId: BufferId };
 
 export const NOT_MARKDOWN = uncoded(
   "Markdown バッファではありません: プレビューは Markdown ファイルを描画します",
@@ -71,15 +71,15 @@ export class PreviewWindowsModel {
   constructor(private readonly controller: PreviewController) {}
 
   /** By its name while its file is not read. */
-  private isMarkdown(buffer: BufferId): boolean {
+  private isMarkdown(bufferId: BufferId): boolean {
     const language =
-      this.controller.modelOf(buffer)?.getLanguageId() ??
-      languageForPath(bufferOf(this.controller.session, buffer).file?.path);
+      this.controller.modelOf(bufferId)?.getLanguageId() ??
+      languageForPath(bufferOf(this.controller.session, bufferId).file?.path);
     return language === "markdown";
   }
 
-  isPreview(buffer: BufferId): boolean {
-    return this.controller.session.buffers.get(buffer)?.kind === "preview";
+  isPreview(bufferId: BufferId): boolean {
+    return this.controller.session.buffers.get(bufferId)?.kind === "preview";
   }
 
   toggle(): void {
@@ -87,9 +87,9 @@ export class PreviewWindowsModel {
     const win = currentWindowIfAny(s);
     if (
       win === undefined ||
-      (!this.isPreview(win.buffer) &&
+      (!this.isPreview(win.bufferId) &&
         previewWindow(s, win.id) === undefined &&
-        !this.isMarkdown(win.buffer))
+        !this.isMarkdown(win.bufferId))
     ) {
       this.controller.runStep(failed(s, NOT_MARKDOWN));
       return;
@@ -112,34 +112,37 @@ export class PreviewWindowsModel {
   get current(): boolean {
     const s = this.controller.session;
     const win = currentWindowIfAny(s);
-    return win !== undefined && this.isPreview(win.buffer);
+    return win !== undefined && this.isPreview(win.bufferId);
   }
 
   /**
    * What `preview` draws now: what its bound window shows when that is
    * Markdown, else what it drew last.
    */
-  source(preview: BufferId): PreviewSource | PreviewUnread | undefined {
+  source(preview: BufferId): PreviewSource | undefined {
     const s = this.controller.session;
     const bound = previewOf(s, preview);
-    const drawable = (buffer: BufferId | undefined) =>
-      buffer !== undefined && isLoaded(s, buffer) && this.isMarkdown(buffer);
+    const drawable = (bufferId: BufferId | undefined) =>
+      bufferId !== undefined &&
+      isLoaded(s, bufferId) &&
+      this.isMarkdown(bufferId);
     const shown =
-      bound === undefined ? undefined : s.windows.get(bound)?.buffer;
+      bound === undefined ? undefined : s.windows.get(bound)?.bufferId;
     const of = drawable(shown) ? shown : this.last.get(preview);
     if (of === undefined || !drawable(of)) return undefined;
     this.last.set(preview, of);
     const entry = bufferOf(s, of);
     const model = this.controller.modelOf(of);
-    if (model === undefined) return { unread: of };
+    if (model === undefined) return { kind: "unread", bufferId: of };
     const m = [...this.controller.windows.mounted.values()].find(
-      (one) => one.window === bound && one.buffer === of,
+      (one) => one.windowId === bound && one.bufferId === of,
     );
     const cursors = m?.engine.cursors;
     const line =
       cursors === undefined ? undefined : primaryOf(cursors)?.head.lineNumber;
     return {
-      buffer: of,
+      kind: "drawn",
+      bufferId: of,
       model,
       name: bufferName(s, entry),
       folder:

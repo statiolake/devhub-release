@@ -418,8 +418,8 @@ export class Agent extends Closable {
     return this.sessionValue;
   }
 
-  setSession(session: SessionId): void {
-    this.sessionValue = session;
+  setSession(sessionId: SessionId): void {
+    this.sessionValue = sessionId;
   }
 
   /** The person has written something to it and not sent it (main's `Drafts`, which says so). */
@@ -475,7 +475,7 @@ export class Agent extends Closable {
   get declining(): boolean {
     return (
       this.decliningValue !== undefined &&
-      this.question?.request === this.decliningValue
+      this.question?.requestId === this.decliningValue
     );
   }
 
@@ -485,8 +485,8 @@ export class Agent extends Closable {
   }
 
   /** DevHub is declining its question `request`; undefined: no longer, declined or not. */
-  declineQuestion(request: RequestId | undefined): void {
-    this.decliningValue = request;
+  declineQuestion(requestId: RequestId | undefined): void {
+    this.decliningValue = requestId;
   }
 
   get reading(): AgentRoundReading {

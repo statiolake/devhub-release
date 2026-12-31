@@ -7,7 +7,7 @@ import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import { type At, findSentence, TextWalk, posOf, atOf } from "../textWalk";
 import { firstNonBlankIndex, lastGraphemeStart } from "../text";
-import { type Cursor, type Pos, charwise } from "../types";
+import { type Cursor, charwise } from "../types";
 
 interface Paragraph extends Readonly<At> {
   /** Ended on the last character of the last line: the motion includes it. */
@@ -56,7 +56,7 @@ function sentence(forward: boolean) {
     ctx: MotionContext,
     cursor: Cursor,
     count: number,
-  ): Pos | undefined => {
+  ): MotionResult | undefined => {
     const at = findSentence(
       new TextWalk(ctx.buffer),
       forward ? 1 : -1,
@@ -70,7 +70,7 @@ function sentence(forward: boolean) {
       ctx.operator === undefined && at.col >= text.length && text !== ""
         ? lastGraphemeStart(text)
         : at.col;
-    return posOf({ line: at.line, col: c });
+    return { pos: posOf({ line: at.line, col: c }) };
   };
 }
 

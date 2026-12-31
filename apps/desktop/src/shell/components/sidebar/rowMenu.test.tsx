@@ -72,7 +72,7 @@ function agent(overrides: Partial<AgentWire> = {}): AgentWire {
     profile: {
       id: anAgentProfileId("p"),
       kind: "codex",
-      chosenModel: undefined,
+      chosen: {},
     },
     ...overrides,
   });
@@ -190,7 +190,7 @@ describe("what a right-click on an Agent offers", () => {
         profile: {
           id: anAgentProfileId("codex"),
           kind: "codex",
-          chosenModel: undefined,
+          chosen: {},
         },
       },
       { failure: { code: "conversation_failed" } },
@@ -209,7 +209,7 @@ describe("what a right-click on an Agent offers", () => {
             profile: {
               id: agentProfileId(profileKind),
               kind: profileKind,
-              chosenModel: undefined,
+              chosen: {},
             },
           }),
           none,
@@ -259,7 +259,7 @@ describe("what a right-click on an Agent offers", () => {
             profile: {
               id: agentProfileId("custom"),
               kind: "custom",
-              chosenModel: undefined,
+              chosen: {},
             },
           }),
           none,

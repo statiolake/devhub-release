@@ -385,8 +385,8 @@ export type OwnedSessionRecord = { readonly sessionName: string } & (
  * session of no owner that carries one this DevHub's.
  */
 export interface StateNames {
-	readonly workspaces: ReadonlySet<WorkspaceId>;
-	readonly agents: ReadonlySet<AgentId>;
+	readonly workspaceIds: ReadonlySet<WorkspaceId>;
+	readonly agentIds: ReadonlySet<AgentId>;
 }
 
 export interface MarkedSession {

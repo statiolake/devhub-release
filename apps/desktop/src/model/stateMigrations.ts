@@ -279,6 +279,7 @@ function sayLaunchProfile(
       "profile_env",
       "profile_secret_env",
       "profile_chosen_model",
+      "profile_chosen_effort",
       "profile_bare",
     ])
       delete agent[key];
@@ -357,7 +358,10 @@ function migrateToVersion23(
     : `${untold.join("、")}がどの CLI で動いていたかを、保存されていた状態からは確かめられませんでした。エージェントは起動していないものとして残しています。行から再試行するか、閉じてください。`;
 }
 
-/** What was closed is named by its `kind`; the panes' arrangement is not read. */
+/**
+ * What was closed, and where the Smart Buttons are, is named by its `kind`; the
+ * panes' arrangement is not read.
+ */
 function migrateToVersion24(
   object: Record<string, unknown>,
 ): string | undefined {
@@ -369,6 +373,14 @@ function migrateToVersion24(
       of === "page"
         ? { ...rest, kind: "extension", extension }
         : { ...rest, kind: of };
+  }
+  const buttons = object["smart_buttons"];
+  if (isRecord(buttons) && isRecord(buttons["gui"])) {
+    const { anchored, ...at } = buttons["gui"];
+    buttons["gui"] =
+      anchored === undefined
+        ? { ...at, kind: "free" }
+        : { ...at, kind: "anchored", edge: anchored };
   }
   return recordsIn(object["workspaces"]).some(
     (workspace) => workspace["terminal_layout"] !== undefined,

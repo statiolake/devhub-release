@@ -137,7 +137,7 @@ export function HandleGrip({
 }
 
 export interface PaneHandleProps {
-  readonly pane: PaneId;
+  readonly paneId: PaneId;
   readonly style: CSSProperties;
   /** It was asked for from the card's corner (`handleZone.ts`). */
   readonly near: boolean;
@@ -161,7 +161,7 @@ export interface PaneHandleProps {
 }
 
 export function PaneHandle({
-  pane,
+  paneId: pane,
   style,
   near,
   beneath,

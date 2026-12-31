@@ -4,6 +4,7 @@
  * everything outside it is one list, in the order it did it (`log`).
  */
 
+import { CANCELLED, type PickAnswer } from "../../ipc/quickPick";
 import { aWindow } from "../core/tree.testKit";
 import { aPaneId, aWorkspaceId } from "../../model/ids.testKit";
 import { anEditorHotExitBufferWire } from "../../ipc/editorHotExit.testKit";
@@ -95,8 +96,8 @@ export interface TestEditorOptions {
 }
 
 /** The pane the harness's tree shows an Editor window in. */
-export const paneOfWindow = (window: PageId): PaneId =>
-  aPaneId(`pane-${window}`);
+export const paneOfWindow = (windowId: PageId): PaneId =>
+  aPaneId(`pane-${windowId}`);
 
 export class TestEditor {
   readonly controller: EditorController;
@@ -117,13 +118,13 @@ export class TestEditor {
   /** What the next write answers instead of writing. */
   nextWrite: EditorFileWrittenWire | Error | undefined;
   /** What the next question in the quick pick is answered. */
-  nextAnswer: number | string = -1;
+  nextAnswer: PickAnswer = CANCELLED;
   /** Each window's page notices, as last declared. */
   readonly pageNotices = new Map<PageId, readonly PageNotice[]>();
   readonly reported: EditorNoticeWire[] = [];
   /** Run as each message about a document is posted to the host. */
   onHostMessage: () => void = () => undefined;
-  private readonly windows: PageId[] = [];
+  private readonly windowIds: PageId[] = [];
   private host: ((message: unknown) => void) | undefined;
 
   constructor(options: TestEditorOptions = {}) {
@@ -138,7 +139,7 @@ export class TestEditor {
       held,
       floats,
       {
-        workspace: aWorkspaceId("w"),
+        workspaceId: aWorkspaceId("w"),
         root: "/w",
         home: "/home/user",
         commands: [],
@@ -173,10 +174,10 @@ export class TestEditor {
       resolve: (key) => {
         said(`resolve ${key}`);
       },
-      declareNotices: (window, notices) => {
-        this.pageNotices.set(window, notices);
+      declareNotices: (windowId, notices) => {
+        this.pageNotices.set(windowId, notices);
         said(
-          `notices ${String(window)}: ${notices.map((one) => one.key).join(",")}`,
+          `notices ${String(windowId)}: ${notices.map((one) => one.key).join(",")}`,
         );
       },
       readClipboard: () => Promise.resolve(""),
@@ -363,38 +364,38 @@ export class TestEditor {
 
   /** A window of `path`'s at a place of the tree, the keyboard in it; its file read. */
   async open(path: string): Promise<PageId> {
-    const window = this.openUnread({
-      file: { path },
+    const windowId = this.openUnread({
+      on: { kind: "file", path },
     });
     await settled();
-    return window;
+    return windowId;
   }
 
   /** The same, its file still being read. */
   openUnread(args: Parameters<EditorController["openWindowFor"]>[1]): PageId {
-    const window = aWindow(this.windows.length + 1);
-    this.controller.openWindowFor(window, args);
-    this.place(window);
-    return window;
+    const windowId = aWindow(this.windowIds.length + 1);
+    this.controller.openWindowFor(windowId, args);
+    this.place(windowId);
+    return windowId;
   }
 
   /** The place of `window` drawn and given the keyboard, as the tree does. */
-  place(window: PageId): void {
-    if (!this.windows.includes(window)) {
-      this.windows.push(window);
+  place(windowId: PageId): void {
+    if (!this.windowIds.includes(windowId)) {
+      this.windowIds.push(windowId);
       const slot = document.createElement("div");
       document.body.append(slot);
-      this.controller.setSlot(window, slot);
+      this.controller.setSlot(windowId, slot);
     }
     this.controller.places.set({
       tabs: [
         {
-          panes: this.windows.map((one) => ({
+          panes: this.windowIds.map((one) => ({
             id: paneOfWindow(one),
             page: { id: one, content: { kind: "editor" as const } },
             label: "",
           })),
-          focusedId: paneOfWindow(window),
+          focusedId: paneOfWindow(windowId),
         },
       ],
       active: 0,
@@ -452,7 +453,7 @@ export class TestEditor {
     return this.controller.current().engine.mode;
   }
 
-  modified(number: BufferId = this.controller.current().buffer): boolean {
+  modified(number: BufferId = this.controller.current().bufferId): boolean {
     return isModified(bufferOf(this.controller.session, number));
   }
 
@@ -462,8 +463,8 @@ export class TestEditor {
   }
 
   /** What stands about buffer `buffer`'s file, over its windows' text. */
-  asks(buffer: BufferId = 1): readonly PageNotice[] {
-    return this.controller.files.asks(buffer);
+  asks(bufferId: BufferId = 1): readonly PageNotice[] {
+    return this.controller.files.asks(bufferId);
   }
 
   /** Press the button `label` over a file's text, of a page's notice, or of the last one reported. */

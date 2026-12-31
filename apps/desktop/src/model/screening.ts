@@ -6,6 +6,7 @@
  */
 import { isOneOf } from "./oneOf.js";
 import { type AgentId, readId } from "./ids.js";
+import { isRecord } from "./record.js";
 
 /** `leader` is an outside caller too. */
 const RAISED_BY = ["member", "leader", "devhub"] as const;
@@ -61,15 +62,30 @@ export interface Reported {
  */
 const NO_AGENT = ["outside", "screener", "devhub", "leader", "person"] as const;
 
-export type ReportActor = AgentId | (typeof NO_AGENT)[number];
+export type ReportActor =
+  | { readonly kind: "agent"; readonly agentId: AgentId }
+  | { readonly kind: (typeof NO_AGENT)[number] };
 
 /** Undefined: it names nobody. */
 export function reportActorWritten(value: unknown): ReportActor | undefined {
-  return NO_AGENT.find((one) => one === value) ?? readId<AgentId>(value);
+  if (!isRecord(value)) return undefined;
+  const { kind } = value;
+  if (kind === "agent") {
+    const agentId = readId<AgentId>(value["agentId"]);
+    return agentId === undefined ? undefined : { kind, agentId };
+  }
+  return isOneOf(NO_AGENT, kind) ? { kind } : undefined;
 }
 
 export function actorOf(agentId: AgentId | undefined): ReportActor {
-  return agentId ?? "outside";
+  return agentId === undefined
+    ? { kind: "outside" }
+    : { kind: "agent", agentId };
+}
+
+/** As a line for an Agent or the log names them. */
+export function actorNamed(by: ReportActor): string {
+  return by.kind === "agent" ? by.agentId : by.kind;
 }
 
 export const OUTSIDE_RAISER = "外部の呼び出し元";

@@ -112,7 +112,7 @@ export function readByKey(
 
 export interface AgentInTasks {
 	/** The open task it is bound to. */
-	readonly task?: TaskId;
+	readonly taskId?: TaskId;
 	readonly needs?: StateEvent;
 }
 
@@ -134,7 +134,7 @@ export interface LeaderCondition {
 
 export interface ItemInTasks {
 	readonly item: KnownItem;
-	readonly tasks: readonly TaskId[];
+	readonly taskIds: readonly TaskId[];
 }
 
 /**
@@ -529,14 +529,17 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	for (const [key, item] of byKey)
 		itemsInTasks.set(key, {
 			item,
-			tasks: [...new Set(owners.get(key) ?? [])],
+			taskIds: [...new Set(owners.get(key) ?? [])],
 		});
 	// The agents.
 	for (const agent of agents) {
 		const task = taskOf.get(agent.id);
 		// Its own escalation stands for it: the person has it.
 		if (!agent.managed || task !== undefined || input.escalated.has(agent.id)) {
-			agentsInTasks.set(agent.id, task === undefined ? {} : { task: task.id });
+			agentsInTasks.set(
+				agent.id,
+				task === undefined ? {} : { taskId: task.id },
+			);
 			continue;
 		}
 		const text = `${shortId(agent.id)} はどのタスクにも紐づいていません。`;

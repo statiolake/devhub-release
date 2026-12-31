@@ -192,7 +192,7 @@ export const insertRegister = defineInsertAction({
     if (!value) return;
     const textOf = eachText(ctx, value);
     // `<C-r>` is logged before it: the register's name is the key that types.
-    ctx.logAs([{ key: name, typed: textOf(ctx.cursors.primary) }]);
+    ctx.logAs([{ kind: "key", key: name, typed: textOf(ctx.cursors.primary) }]);
     putAtCursors(ctx, textOf);
   },
 });
@@ -214,7 +214,7 @@ export const insertLastInserted = defineInsertAction({
       ctx.fail();
       return;
     }
-    ctx.logAs([{ key: "<C-a>", typed: text }]);
+    ctx.logAs([{ kind: "key", key: "<C-a>", typed: text }]);
     text.split("\n").forEach((part, i) => {
       if (i > 0) ctx.insert.newline();
       if (part !== "") ctx.insert.type(part);
@@ -286,7 +286,7 @@ function copyChar(ctx: InsertContext, key: Key, step: 1 | -1): void {
     }
     copies.push({ head, text: graphemeAt(there, col) });
   }
-  ctx.logAs([{ key, typed: copies[ctx.cursors.primary].text }]);
+  ctx.logAs([{ kind: "key", key, typed: copies[ctx.cursors.primary].text }]);
   for (const { head, text } of copies) ctx.edit(empty(head), text);
 }
 

@@ -1,94 +1,83 @@
 import { anAgentProfileId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
-  modelKindProblem,
-  modelOf,
-  modelOverride,
+  effortProblem,
   modelProblem,
-  switchedModel,
-  withArgument,
-  withModel,
+  profileRunsOn,
+  runsOnProblems,
+  startedOn,
+  switchedOver,
 } from "./agentModel.js";
+import { BUILT_IN_CLI_DEFAULTS } from "./cliDefaults.js";
 
-describe("an Agent's model", () => {
-  it("takes Claude's aliases and full ids, passed through, and nothing else", () => {
+describe("a model's and an effort's name", () => {
+  it("is one word the CLI is left to know", () => {
     for (const name of [
       "haiku",
-      "sonnet",
-      "opus",
-      "fable",
-      "claude-sonnet-4-5",
       "claude-opus-4-1[1m]",
       "us.anthropic.claude-sonnet-4-5-v1:0",
+      "gpt-6.3-astra",
     ])
       expect(modelProblem(name)).toBeUndefined();
     for (const name of ["", "-p", "two words", "a\u0000b", "x".repeat(129)])
       expect(modelProblem(name)).toMatch(
         /--model にはモデル名を渡してください/u,
       );
-  });
-
-  it("replaces the profile's --model, in either spelling, and never adds a second", () => {
-    expect(
-      withModel(["--model", "opus", "--verbose", "--model=opus[1m]"], "haiku"),
-    ).toEqual(["--verbose", "--model", "haiku"]);
-    expect(withModel(["--permission-mode", "plan"], "sonnet")).toEqual([
-      "--permission-mode",
-      "plan",
-      "--model",
-      "sonnet",
-    ]);
-    const twice = withModel(withModel(["--model", "opus"], "haiku"), "sonnet");
-    expect(twice.filter((arg) => arg === "--model")).toHaveLength(1);
-    expect(modelOf(twice)).toBe("sonnet");
-  });
-
-  it("says a model only where it differs from the profile's own", () => {
-    expect(modelOverride(["--model", "haiku"], ["--model", "opus"])).toBe(
-      "haiku",
-    );
-    expect(modelOverride(["--model", "opus"], ["--model", "opus"])).toBe(
-      undefined,
-    );
-    expect(modelOverride(["--model", "haiku"], [])).toBe("haiku");
-    expect(modelOverride([], ["--model", "opus"])).toBeUndefined();
-  });
-
-  it("refuses every kind but Claude's", () => {
-    expect(
-      modelKindProblem("claude", anAgentProfileId("claude")),
-    ).toBeUndefined();
-    expect(modelKindProblem("codex", anAgentProfileId("codex"))).toMatch(
-      /--model を付けられるのは Claude のプロファイルだけです。'codex' は codex を動かし/u,
-    );
-    expect(modelKindProblem("custom", anAgentProfileId("shell"))).toMatch(
-      /'shell' は custom を動かし/u,
-    );
+    expect(effortProblem("xhigh")).toBeUndefined();
+    for (const name of ["", "High", "-e", "a b"])
+      expect(effortProblem(name)).toMatch(/--effort には/u);
   });
 });
 
-describe("the model a switch of profile goes on on", () => {
-  it("is the new profile's own --model, else DevHub's default, never the one the session ran on", () => {
-    expect(switchedModel("claude", ["--model", "sonnet"], "opus")).toBe(
-      "sonnet",
-    );
-    expect(switchedModel("claude", ["--model=haiku"], "opus")).toBe("haiku");
-    expect(switchedModel("claude", [], "opus")).toBe("opus");
-    expect(switchedModel("codex", ["-m", "gpt"], "opus")).toBeUndefined();
-  });
-});
+describe("a start's model and effort", () => {
+  const claude = { id: anAgentProfileId("claude"), kind: "claude" } as const;
+  const codex = { id: anAgentProfileId("codex"), kind: "codex" } as const;
+  const agy = { id: anAgentProfileId("agy"), kind: "acp" } as const;
+  const profiles = [
+    { ...claude, model: "opus", effort: "medium" },
+    { ...codex, model: "gpt-6.2-sol", effort: "medium" },
+    agy,
+  ];
 
-describe("an argument set", () => {
-  it("is said once, in place of the one there was, in either form", () => {
-    expect(withArgument(["--effort=low", "-x"], "--effort", "high")).toEqual([
-      "--effort",
-      "high",
-      "-x",
+  it("are taken by Claude and Codex alike", () => {
+    for (const [profile, asked] of [
+      [claude, { model: "haiku", effort: "max" }],
+      [codex, { model: "gpt-6.3-astra", effort: "low" }],
+      [codex, { model: "my-provider/model" }],
+      [agy, {}],
+    ] as const)
+      expect(runsOnProblems(profile, asked, profiles)).toEqual([]);
+  });
+
+  it("are refused where they cannot be right, with what to name instead", () => {
+    expect(runsOnProblems(codex, { model: "opus" }, profiles)).toEqual([
+      "モデル opus は Claude Code のものなので、Codex のプロファイル「codex」では使えません。Codex のモデルを指定するか、--profile を Claude Code のものに変えてください: claude (opus、medium)",
     ]);
-    expect(withArgument(["-x"], "--effort", "high")).toEqual([
-      "-x",
-      "--effort",
-      "high",
+    expect(
+      runsOnProblems(claude, { model: "gpt-6.3", effort: "turbo" }, profiles),
+    ).toEqual([
+      "モデル gpt-6.3 は Codex のものなので、Claude Code のプロファイル「claude」では使えません。Claude Code のモデルを指定するか、--profile を Codex のものに変えてください: codex (gpt-6.2-sol、medium)",
+      "effort turbo は Claude Code にありません。--effort には low、medium、high、xhigh、max のどれかを指定してください",
     ]);
+    expect(
+      runsOnProblems(agy, { model: "x", effort: "low" }, profiles),
+    ).toEqual([
+      "プロファイル「agy」(acp) では --model と --effort を指定できません。--model と --effort を外せば、プロファイルの設定どおりに始まります。指定できるのは Claude Code と Codex のプロファイルです: claude (opus、medium)、codex (gpt-6.2-sol、medium)",
+    ]);
+  });
+
+  it("are the profile's arguments', else DevHub's default", () => {
+    const starts = BUILT_IN_CLI_DEFAULTS;
+    expect(
+      profileRunsOn({ kind: "codex", args: ["-m", "gpt-6.3-astra"] }, starts),
+    ).toEqual({ model: "gpt-6.3-astra", effort: starts.codex.effort });
+    expect(profileRunsOn({ kind: "acp", args: [] }, starts)).toEqual({});
+    expect(switchedOver({ kind: "claude", args: [] }, starts)).toEqual({
+      model: { name: starts.claude.model, chosen: false },
+      effort: { name: starts.claude.effort, chosen: false },
+    });
+    expect(startedOn({ kind: "claude", args: ["--effort=low"] })).toEqual({
+      effort: "low",
+    });
   });
 });

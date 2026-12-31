@@ -27,7 +27,7 @@ export function useGraphPriorityDrag(
   nodes: readonly GraphNode[],
   canvas: RefObject<HTMLDivElement | null>,
   fit: number,
-  move: (task: TaskId, place: BesideTask) => void,
+  move: (taskId: TaskId, place: BesideTask) => void,
 ) {
   const roots = nodes.filter(
     (node): node is RootTask => node.layer === 0 && node.taskId !== undefined,
@@ -37,7 +37,7 @@ export function useGraphPriorityDrag(
   now.current = { roots, fit };
   const giveUp = useGiveUp();
   const [preview, setPreview] = useState<
-    { readonly task: TaskId; readonly drop?: Drop } | undefined
+    { readonly taskId: TaskId; readonly drop?: Drop } | undefined
   >(undefined);
 
   /** In the diagram's own pixels. */
@@ -50,13 +50,13 @@ export function useGraphPriorityDrag(
 
   /** Where `task`, held `offset` below its middle, would go let go at `clientY`. */
   function dropAt(
-    task: TaskId,
+    taskId: TaskId,
     offset: number,
     clientY: number,
   ): Drop | undefined {
     const { roots } = now.current;
     const at = downTo(clientY);
-    const source = roots.find((root) => root.taskId === task);
+    const source = roots.find((root) => root.taskId === taskId);
     if (at === undefined || source === undefined) return undefined;
     const y = at - offset;
     const above = roots.find((root) => root.y < source.y && y < middleOf(root));
@@ -72,17 +72,18 @@ export function useGraphPriorityDrag(
 
   return {
     preview,
-    canMove: (task: TaskId) =>
-      roots.length > 1 && roots.some((root) => root.taskId === task),
-    forNode(task: TaskId, toggle: () => void) {
-      const at = roots.findIndex((root) => root.taskId === task);
+    canMove: (taskId: TaskId) =>
+      roots.length > 1 && roots.some((root) => root.taskId === taskId),
+    forNode(taskId: TaskId, toggle: () => void) {
+      const at = roots.findIndex((root) => root.taskId === taskId);
       const root = roots.length > 1 ? roots[at] : undefined;
       if (root === undefined) return { onClick: toggle };
       const keys = (["up", "down"] as const).flatMap(
         (way) => placeKeys("move", way) ?? [],
       );
       return {
-        "data-priority-drag": preview?.task === task ? "active" : "available",
+        "data-priority-drag":
+          preview?.taskId === taskId ? "active" : "available",
         "aria-keyshortcuts": placeShortcuts("move", "up", "down"),
         title: withKeys("上下にドラッグして優先度を変更", keys.join(" / ")),
         onClick: toggle,
@@ -92,7 +93,7 @@ export function useGraphPriorityDrag(
           event.preventDefault();
           const beside = roots[at + (way === "up" ? -1 : 1)]?.taskId;
           if (beside !== undefined)
-            move(task, {
+            move(taskId, {
               kind: way === "up" ? "before" : "after",
               taskId: beside,
             });
@@ -116,16 +117,16 @@ export function useGraphPriorityDrag(
             on: event.currentTarget,
             moved: ({ clientY }) => {
               at = clientY;
-              const drop = dropAt(task, offset, at);
-              setPreview(drop === undefined ? { task } : { task, drop });
+              const drop = dropAt(taskId, offset, at);
+              setPreview(drop === undefined ? { taskId } : { taskId, drop });
             },
             ended: (how, moved) => {
               giveUp.current = undefined;
               setPreview(undefined);
               if (!moved) return;
               const drop =
-                how === "let-go" ? dropAt(task, offset, at) : undefined;
-              if (drop !== undefined) move(task, drop.place);
+                how === "let-go" ? dropAt(taskId, offset, at) : undefined;
+              if (drop !== undefined) move(taskId, drop.place);
             },
           });
         },

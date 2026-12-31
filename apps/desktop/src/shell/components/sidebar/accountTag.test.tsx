@@ -27,7 +27,7 @@ describe("an Agent moved to another account, on API billing", () => {
               profile: {
                 id: anAgentProfileId("claude"),
                 kind: "claude",
-                chosenModel: "opus",
+                chosen: { model: "opus" },
               },
               name: "Fixer",
               named: true,

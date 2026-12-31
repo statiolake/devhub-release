@@ -43,7 +43,7 @@ interface AgentSaid {
 	readonly managed?: true;
 	readonly unread?: true;
 	/** The Agent whose conversation it is shown in: a session of DevHub's own. */
-	readonly parent?: AgentId;
+	readonly parentId?: AgentId;
 }
 
 /** What a test says of a Workspace; what it leaves out is an open one's of the person's. */
@@ -126,7 +126,12 @@ function groundSaid({
 		if (one.pinned !== false) model.pinWorkspace(one.id);
 		if (one.managed) model.setWorkspaceManaged(one.id, true);
 		if (one.container) model.setWorkspaceContainer(one.id, one.container);
-		for (const { id, kind = "claude", managed, parent } of one.agents) {
+		for (const {
+			id,
+			kind = "claude",
+			managed,
+			parentId: parent,
+		} of one.agents) {
 			const profile = AgentProfile.create(
 				agentProfileId(kind),
 				kind,
@@ -155,9 +160,12 @@ function groundSaid({
 		if (one.state === "failed")
 			model.workspaceOpeningFailed(one.id, "no such folder");
 	}
-	if (orchestratorWorkspaceId)
-		model.setOrchestratorRoot(rootOf(orchestratorWorkspaceId));
-	model.setOrchestratorAgent(orchestratorAgentId);
+	model.setOrchestrator({
+		root: orchestratorWorkspaceId
+			? rootOf(orchestratorWorkspaceId)
+			: "/orchestrator",
+		agentId: orchestratorAgentId,
+	});
 	if (view) model.showOrchestratorView(view);
 	if (keepAwake) model.setKeepAwake(true);
 	model.selectContext(context, "explicit");
@@ -461,7 +469,7 @@ describe("the tab cycle", () => {
 		const shown = workspace(aWorkspaceId("one"), [], {
 			agents: [
 				{ id: anAgentId("a1") },
-				{ id: anAgentId("a1-fork"), parent: anAgentId("a1") },
+				{ id: anAgentId("a1-fork"), parentId: anAgentId("a1") },
 				{ id: anAgentId("a2") },
 			],
 		});
@@ -1174,16 +1182,16 @@ describe("the order every cycle walks", () => {
 
 	function opened() {
 		const model = scratchModel("/src/daily/20260923");
-		for (const [workspace, path] of [
+		for (const [workspaceId, path] of [
 			[ZEBRA_WT, "/src/zebra_topic"],
 			[ALPHA, "/src/alpha"],
 			[ZEBRA, "/src/zebra"],
 			[MIDDLE, "/src/middle"],
 		] as const) {
 			model.addWorkspace(
-				new Workspace(workspace, workspaceLocation({ kind: "local", path })),
+				new Workspace(workspaceId, workspaceLocation({ kind: "local", path })),
 			);
-			model.pinWorkspace(workspace);
+			model.pinWorkspace(workspaceId);
 		}
 		addRunningAgent(model, ZEBRA, agentOf("4000b1"), codexProfile);
 		addRunningAgent(model, ZEBRA_WT, agentOf("4000b2"), codexProfile);

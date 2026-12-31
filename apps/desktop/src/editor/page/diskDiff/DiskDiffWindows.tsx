@@ -32,12 +32,12 @@ export function DiskDiffWindows({
               controller.diskDiff.begin();
             }}
           >
-            <InWindow controller={controller} window={m.window}>
+            <InWindow controller={controller} windowId={m.windowId}>
               <Suspense fallback={null}>
                 <PageView
                   page={page}
-                  title={`${bufferName(controller.session, bufferOf(controller.session, m.buffer))} のディスクとの差分`}
-                  keys={controller.session.current === m.window}
+                  title={`${bufferName(controller.session, bufferOf(controller.session, m.bufferId))} のディスクとの差分`}
+                  keys={controller.session.current === m.windowId}
                 />
               </Suspense>
             </InWindow>

@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * A record DevHub keeps of what values in its secret store are for: the logins
  * (`logins.ts`), and the SSH keys whose passphrases are remembered
@@ -93,16 +94,16 @@ export abstract class SecretRecords<T> {
 
 	list(): readonly T[] {
 		const read = this.#read();
-		if (read instanceof Refusal) throw read;
-		return read;
+		if (read.kind === "refused") throw read.refusal;
+		return read.value;
 	}
 
 	/** The records, or why they cannot be read, for what goes on without them. */
 	look(): RecordsSeen<T> {
 		const read = this.#read();
-		return read instanceof Refusal
-			? { records: [], unread: read.shown }
-			: { records: read, unread: undefined };
+		return read.kind === "refused"
+			? { records: [], unread: read.refusal.shown }
+			: { records: read.value, unread: undefined };
 	}
 
 	/**
@@ -116,7 +117,7 @@ export abstract class SecretRecords<T> {
 		);
 	}
 
-	#read(): readonly T[] | Refusal {
+	#read(): Result<readonly T[], Refusal> {
 		const { under, decode, unread, anew } = this.#shape;
 		let records: readonly T[];
 		let said: FileSaid | undefined;
@@ -153,9 +154,9 @@ export abstract class SecretRecords<T> {
 				this.#told = true;
 				this.#onUnread(said);
 			}
-			return error;
+			return refused(error);
 		}
 		this.#told = false;
-		return records;
+		return ok(records);
 	}
 }

@@ -121,11 +121,11 @@ function EditorRegion({ instance, workspaceId }: RegionInstanceWire) {
       instance,
       ...editorTreeOptions(bridge, workspaceId),
       workspaceId,
-      statusKey: (window) =>
-        keyedPage(ownPageKey(window), {
+      statusKey: (windowId) =>
+        keyedPage(ownPageKey(windowId), {
           kind: "page",
           workspaceId,
-          pageId: window,
+          pageId: windowId,
         }),
       pageCard: (repository, title) => (
         <StatusPageCard

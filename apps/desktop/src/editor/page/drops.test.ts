@@ -26,7 +26,7 @@ function world(): Session {
   const made = openWindow(oneWindow("a.ts"), aWindow(2), {});
   return openPath(made.session, {
     file: machineFile("b.ts"),
-    window: aWindow(2),
+    windowId: aWindow(2),
   }).session;
 }
 
@@ -38,8 +38,8 @@ class FakeTarget implements DropTarget {
   textWindow() {
     return undefined;
   }
-  markJump(window: PageId) {
-    this.jumps.push(window);
+  markJump(windowId: PageId) {
+    this.jumps.push(windowId);
   }
   runStep(step: SessionStep) {
     expect(step.error).toBeUndefined();
@@ -73,8 +73,10 @@ describe("carrying out a drop", () => {
     );
     const s = target.session;
     // An Editor window shows its buffers in turn: the drop switches it.
-    expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe("/work/c.ts");
-    expect(bufferOf(s, windowOf(s, aWindow(1)).buffer).file?.path).toBe(
+    expect(bufferOf(s, windowOf(s, left).bufferId).file?.path).toBe(
+      "/work/c.ts",
+    );
+    expect(bufferOf(s, windowOf(s, aWindow(1)).bufferId).file?.path).toBe(
       "/work/a.ts",
     );
     expect(target.jumps).toEqual([left]);
@@ -136,10 +138,12 @@ describe("carrying out a drop", () => {
         y,
       }) as const;
     expect(files!.over(at(250, 250))).toEqual({
+      kind: "lands",
       effect: "copy",
       mark: element,
     });
     expect(files!.over(at(120, 250))).toEqual({
+      kind: "lands",
       effect: "copy",
       mark: element,
       side: "left",
@@ -157,8 +161,8 @@ describe("carrying out a drop", () => {
     });
     expect(JSON.stringify(sent[0]!.effects)).toContain('"split","left"');
     expect(
-      bufferOf(target.session, windowOf(target.session, aWindow(2)).buffer).file
-        ?.path,
+      bufferOf(target.session, windowOf(target.session, aWindow(2)).bufferId)
+        .file?.path,
     ).toBe("/work/b.ts");
   });
 
@@ -172,7 +176,7 @@ describe("carrying out a drop", () => {
 });
 
 describe("an Editor window dragged onto another", () => {
-  const over = (window: PageId, workspace = "w1"): PageOver => ({
+  const over = (windowId: PageId, workspace = "w1"): PageOver => ({
     page: "p",
     element: document.body,
     target: document.body,
@@ -181,7 +185,7 @@ describe("an Editor window dragged onto another", () => {
     again: () => {},
     dragged: {
       by: "pane",
-      pageId: window,
+      pageId: windowId,
       content: { kind: "editor" },
       workspaceId: aWorkspaceId(workspace),
     },
@@ -199,7 +203,7 @@ describe("an Editor window dragged onto another", () => {
   it("moves its buffer there, with its cursors, and closes", async () => {
     const target = new FakeTarget(world());
     const cursors = windowOf(target.session, aWindow(1)).cursorsByBuffer;
-    const moved = windowOf(target.session, aWindow(1)).buffer;
+    const moved = windowOf(target.session, aWindow(1)).bufferId;
     expect(drop(target).over(over(aWindow(1)))).toMatchObject({
       says: "ここに a.ts を移す",
     });
@@ -211,7 +215,7 @@ describe("an Editor window dragged onto another", () => {
     };
     await drop(target).take(over(aWindow(1)));
     const into = windowOf(target.session, aWindow(2));
-    expect(into.buffer).toBe(moved);
+    expect(into.bufferId).toBe(moved);
     expect(into.cursorsByBuffer.get(moved)).toEqual(cursors.get(moved));
     expect(target.session.current).toBe(aWindow(2));
     expect(JSON.stringify(effects)).toContain('"close"');

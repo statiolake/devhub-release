@@ -21,7 +21,7 @@ import {
 } from "./decode.js";
 import { ASIDES_NAME } from "../../../../model/aside.js";
 
-export interface AsideTurn extends Omit<AsideFork, "session"> {
+export interface AsideTurn extends Omit<AsideFork, "sessionId"> {
 	readonly thread: string;
 	readonly cwd: string;
 }

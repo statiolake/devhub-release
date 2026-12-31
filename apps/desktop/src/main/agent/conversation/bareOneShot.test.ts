@@ -25,7 +25,7 @@ const RESULT = {
 	result: "YES",
 	session_id: "0b1c",
 };
-const YES = { text: "YES", session: "0b1c" };
+const YES = { text: "YES", sessionId: "0b1c" };
 
 const refusalOf = (read: () => unknown): Refusal => {
 	try {
@@ -78,7 +78,7 @@ describe("a bare profile's one-shot run", () => {
 					}),
 				),
 			),
-		).toEqual({ text: "YES", session: "0b1c" });
+		).toEqual({ text: "YES", sessionId: "0b1c" });
 	});
 
 	it("reads Claude's result out of the array of every message (its verbose output)", () => {
@@ -213,7 +213,7 @@ describe("a bare profile's one-shot run", () => {
 					`not json\n${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
 				),
 			),
-		).toEqual({ text: "NONE", session: "019a-thread" });
+		).toEqual({ text: "NONE", sessionId: "019a-thread" });
 	});
 
 	it("fails on Codex's failed turn, in its words", () => {
@@ -242,7 +242,7 @@ describe("a bare profile's one-shot run", () => {
 				"codex",
 				exit(lines.map((line) => JSON.stringify(line)).join("\n")),
 			),
-		).toEqual({ text: "YES", session: "t" });
+		).toEqual({ text: "YES", sessionId: "t" });
 	});
 
 	it("says Codex's last error when its turn never completed", () => {

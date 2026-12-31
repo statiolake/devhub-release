@@ -73,7 +73,7 @@ export interface CardRereadsPorts
 	readonly cards: Pick<TaskCards, "cardFacts">;
 	readonly acts: TaskActs;
 	readonly cardReads: CardReads;
-	readonly overdueBlocks: (gate: GateId) => readonly TaskId[] | undefined;
+	readonly overdueBlocks: (gateId: GateId) => readonly TaskId[] | undefined;
 	readonly githubPolled: () => void;
 }
 
@@ -313,12 +313,15 @@ export class CardRereads {
 	 * A fresh read of `tasks`' cards started now (`readCards`): one a telling
 	 * about them may rest on (`freshBefore`).
 	 */
-	noteFresh(tasks: readonly TaskId[], done: Promise<readonly unknown[]>): void {
+	noteFresh(
+		taskIds: readonly TaskId[],
+		done: Promise<readonly unknown[]>,
+	): void {
 		const outcome = done.then(
 			(unreadable) => unreadable.length === 0,
 			() => false,
 		);
-		for (const id of tasks)
+		for (const id of taskIds)
 			this.#freshReads.set(id, { at: this.ports.now(), outcome });
 	}
 

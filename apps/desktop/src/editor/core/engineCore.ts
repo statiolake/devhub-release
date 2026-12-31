@@ -1,5 +1,5 @@
+import type { Result } from "../../model/result";
 import {
-  type EditorFailure,
   type ErrorCode,
   type EditorError,
   uncoded,
@@ -15,6 +15,7 @@ import type {
   CommandQuestion,
   ChangeContext,
   InsertContext,
+  Deadline,
 } from "./context";
 import type { ChangeRecord, InsertLogItem } from "./repeat";
 import type { PendingAnswer, WaitedFor } from "./pending";
@@ -170,7 +171,7 @@ export interface EngineCore
    */
   suspendForResult<T>(
     pending: PendingAnswer<T>,
-    deadlineMs: number | "person" | "none",
+    deadline: Deadline,
     resume: (value: T) => boolean,
     ignoreChanges?: boolean,
   ): void;
@@ -208,14 +209,10 @@ export interface EngineCore
 
 /**
  * Where keys fed after a window change go (`EngineOptions.elsewhere`): the
- * new current window's engine; `error` when they cannot go on (its file is
+ * new current window's engine; refused when they cannot go on (its file is
  * still being read); `undefined` while this engine's window is current.
  */
-export type KeyHandoff = EngineCore | EditorFailure | undefined;
-
-export const takesNoKeys = (
-  there: object | undefined,
-): there is EditorFailure => there !== undefined && "error" in there;
+export type KeyHandoff = Result<EngineCore, EditorError> | undefined;
 
 export type Executor = (command: Command, core: EngineCore) => Outcome;
 
@@ -230,9 +227,9 @@ export class EngineShared {
   /** The cursors `stepFrom` kept, by the buffer and its version before the step. */
   private readonly steps = new Map<BufferId, Map<number, CursorPlaces>>();
 
-  stepsFrom(buffer: BufferId): Map<number, CursorPlaces> {
-    let of = this.steps.get(buffer);
-    if (!of) this.steps.set(buffer, (of = new Map()));
+  stepsFrom(bufferId: BufferId): Map<number, CursorPlaces> {
+    let of = this.steps.get(bufferId);
+    if (!of) this.steps.set(bufferId, (of = new Map()));
     return of;
   }
 }

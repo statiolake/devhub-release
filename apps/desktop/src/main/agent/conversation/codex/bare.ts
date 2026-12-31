@@ -92,7 +92,7 @@ export const CODEX_ONE_SHOT: OneShotCli = {
 };
 
 function reply(read: OneShotRead): OneShotReply {
-	let session: SessionId | undefined;
+	let sessionId: SessionId | undefined;
 	let text: string | undefined;
 	let completed = false;
 	const failed: string[] = [];
@@ -106,7 +106,7 @@ function reply(read: OneShotRead): OneShotReply {
 				: undefined;
 		switch (event["type"]) {
 			case "thread.started":
-				session = asSessionId(event["thread_id"]) ?? session;
+				sessionId = asSessionId(event["thread_id"]) ?? sessionId;
 				break;
 			case "item.completed": {
 				const item = event["item"];
@@ -137,5 +137,5 @@ function reply(read: OneShotRead): OneShotReply {
 					`ended without completing its turn (last said: ${lastError})`,
 				);
 	if (read.failed) return read.fail("failed after completing its turn");
-	return { text: (text ?? "").trim(), session };
+	return { text: (text ?? "").trim(), sessionId };
 }

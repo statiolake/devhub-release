@@ -43,7 +43,7 @@ import { recordedMessage } from "./spoken.js";
  * line is logged by its number, never by its content.
  */
 function claudeRecords(
-	session: SessionId,
+	sessionId: SessionId,
 	text: string,
 ): {
 	readonly records: readonly Record<string, unknown>[];
@@ -59,7 +59,7 @@ function claudeRecords(
 	});
 	if (broken.length > 0) {
 		console.warn(
-			`[devhub] Claude's session ${session}: line ${broken.join(", ")} of its file is not a JSON object (an unclean end's NUL bytes, or a line cut short); read past, as the CLI's own resume does`,
+			`[devhub] Claude's session ${sessionId}: line ${broken.join(", ")} of its file is not a JSON object (an unclean end's NUL bytes, or a line cut short); read past, as the CLI's own resume does`,
 		);
 	}
 	return { records, broken };
@@ -74,21 +74,21 @@ const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
 export async function claudeHistory(
 	at: ProfileOnMachine,
 	root: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<readonly string[]> {
 	const { runtime } = at;
 	const directory = await claudeSessionProject(
 		at,
 		await runtime.realpath(root),
-		session,
+		sessionId,
 	);
-	const path = claudeSessionFile(directory, session);
+	const path = claudeSessionFile(directory, sessionId);
 	const found = await readSettled(runtime, path, {
 		atMost: MAX_HISTORY_BYTES,
 	});
 	if (found.kind === "absent")
 		throw new SessionNotResumable(
-			`${machinePrefix(runtime.names)}${root} に Claude のセッション ${session} がありません（${path} がない）。`,
+			`${machinePrefix(runtime.names)}${root} に Claude のセッション ${sessionId} がありません（${path} がない）。`,
 		);
 	if (found.kind === "large")
 		return [
@@ -100,10 +100,10 @@ export async function claudeHistory(
 		throw unread(runtime, path, found, MAX_HISTORY_BYTES);
 	const text = found.bytes.toString("utf8");
 	return [
-		...claudeHistoryLines(session, text),
+		...claudeHistoryLines(sessionId, text),
 		...(await workflowEnds(
 			runtime,
-			claudeSessionFolder(directory, session),
+			claudeSessionFolder(directory, sessionId),
 			text,
 		)),
 	];
@@ -162,10 +162,10 @@ export function workflowLaunches(text: string): readonly WorkflowLaunch[] {
  * records it is.
  */
 export function claudeHistoryLines(
-	session: SessionId,
+	sessionId: SessionId,
 	text: string,
 ): readonly string[] {
-	const { records, broken } = claudeRecords(session, text);
+	const { records, broken } = claudeRecords(sessionId, text);
 	// Where each uuid is written. Claude writes some records again under the
 	// same uuid (an attachment carried across a compaction), so a uuid can
 	// name more than one line.

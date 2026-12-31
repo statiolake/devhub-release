@@ -29,7 +29,7 @@ const question = (
 ): CredentialQuestion => ({
 	id,
 	since: 1,
-	who: "Claude",
+	who: { kind: "named", name: "Claude" },
 	what: "例のログイン",
 	title: `鍵 ${id}`,
 	question: "渡しますか？",

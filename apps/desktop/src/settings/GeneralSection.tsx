@@ -61,7 +61,7 @@ function ClaudeKey({
   const ref = first ?? DEFAULT_API_KEY;
   // One that may be there is not offered to be registered: why it cannot be
   // read is the row's help.
-  if (first !== undefined && typeof status === "object")
+  if (first !== undefined && status?.kind === "unread")
     return (
       <div className="sf-actions">
         <span className="mac-caption">読めない</span>
@@ -70,10 +70,10 @@ function ClaudeKey({
         </button>
       </div>
     );
-  if (first !== undefined && status !== "missing")
+  if (first !== undefined && status?.kind !== "missing")
     return (
       <span className="mac-caption">
-        {status === "registered" ? "登録済み" : "設定済み"}
+        {status?.kind === "registered" ? "登録済み" : "設定済み"}
       </span>
     );
   return (
@@ -256,8 +256,8 @@ export function GeneralSection({
           help={
             config.claude.api_keys.length === 0
               ? "登録すると、下の一覧にも加わる。"
-              : typeof runtime.claudeApiKey === "object"
-                ? runtime.claudeApiKey.unread
+              : runtime.claudeApiKey?.kind === "unread"
+                ? runtime.claudeApiKey.why
                 : undefined
           }
         >

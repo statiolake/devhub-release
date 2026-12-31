@@ -32,6 +32,7 @@ export type WorkspaceEdit = readonly WorkspaceEditStep[];
 export type WorkspaceEditStep = FileTextEdit | FileOperation;
 
 export interface FileTextEdit {
+  readonly kind: "edit";
   readonly file: FileRef;
   /**
    * The version (the page's, `PageHosts.version`) the edits were made for;
@@ -67,7 +68,7 @@ export type FileOperation =
 export function isFileOperation(
   step: WorkspaceEditStep,
 ): step is FileOperation {
-  return "kind" in step;
+  return step.kind !== "edit";
 }
 
 // ---- answers -------------------------------------------------------------------------
@@ -353,8 +354,14 @@ export interface SemanticTokensEdit {
 }
 
 export type SemanticTokensAnswer =
-  | { readonly resultId: string; readonly data: readonly number[] }
   | {
+      readonly kind: "whole";
+      readonly resultId: string;
+      readonly data: readonly number[];
+    }
+  /** Against the result the page named. */
+  | {
+      readonly kind: "delta";
       readonly resultId: string;
       readonly edits: readonly SemanticTokensEdit[];
     };

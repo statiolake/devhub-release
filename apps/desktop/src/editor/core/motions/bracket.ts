@@ -11,7 +11,7 @@
 import { BRACKETS, type BracketPair } from "../brackets";
 import { type Lines, lineWithin } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
-import { defineMotion } from "../registry";
+import { defineMotion, landsOn } from "../registry";
 import type { Cursor, Pos } from "../types";
 import { toLine } from "../options/startofline";
 import { isEscaped } from "../text";
@@ -142,7 +142,7 @@ export const matchPair = defineMotion({
   type: "inclusive",
   jump: true,
   absolute: (count) => count !== undefined,
-  run(ctx, cursor, count): Pos | MotionResult | undefined {
+  run(ctx, cursor, count): MotionResult | undefined {
     if (ctx.count !== undefined) {
       if (count > 100) return undefined;
       const lineNumber = lineWithin(
@@ -159,10 +159,12 @@ export const matchPair = defineMotion({
     for (let at = column - 1; at < text.length; at++) {
       const pair = pairAt(text[at]);
       if (pair === undefined) continue;
-      return findUnmatched(
-        ctx.buffer,
-        { lineNumber, column: at + 1 },
-        scanFor(text, at, pair),
+      return landsOn(
+        findUnmatched(
+          ctx.buffer,
+          { lineNumber, column: at + 1 },
+          scanFor(text, at, pair),
+        ),
       );
     }
     return undefined;
@@ -174,7 +176,7 @@ function unmatched(pair: BracketPair, forward: boolean) {
     ctx: MotionContext,
     cursor: Pick<Cursor, "head">,
     count: number,
-  ): Pos | undefined => {
+  ): MotionResult | undefined => {
     let pos = cursor.head;
     let found: Pos | undefined;
     for (let n = 0; n < count; n++) {
@@ -188,7 +190,7 @@ function unmatched(pair: BracketPair, forward: boolean) {
       if (next === undefined) break;
       found = pos = next;
     }
-    return found;
+    return landsOn(found);
   };
 }
 

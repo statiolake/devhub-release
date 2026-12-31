@@ -50,7 +50,7 @@ export interface EditedBuffer {
 export interface EditTarget
   extends Pick<EditorController, "session" | "moved"> {
   /** Undefined when it is not loaded. */
-  text(buffer: BufferId): EditedBuffer | undefined;
+  text(bufferId: BufferId): EditedBuffer | undefined;
   /**
    * Adds a hidden buffer when the session has none of `path`; rejected with why
    * the file could not be read.
@@ -71,7 +71,7 @@ class Refused extends Refusal {}
 
 interface Resolved {
   readonly step: FileTextEdit;
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   /** In the buffer's coordinates (`fromDocument`). */
   readonly edits: readonly TextEdit[];
 }
@@ -137,13 +137,13 @@ export class EditApplier {
           ? (resolved as Resolved[])
           : resolved.filter(
               (one): one is Resolved =>
-                one !== undefined && one.buffer === here.buffer.id,
+                one !== undefined && one.bufferId === here.buffer.id,
             );
       for (const one of now) this.check(one);
       for (const one of now) {
-        if (one.buffer === here.buffer.id)
+        if (one.bufferId === here.buffer.id)
           for (const e of sorted(one.edits)) here.edit(e.range, e.text);
-        else this.target.edit(one.buffer, [sorted(one.edits)]);
+        else this.target.edit(one.bufferId, [sorted(one.edits)]);
       }
       const done = new Set(now.map((one) => one.step));
       return later(edit.filter((step) => !done.has(step as FileTextEdit)));
@@ -170,15 +170,15 @@ export class EditApplier {
     // first is checked against the text now.
     const first = new Set<BufferId>();
     for (const one of resolved) {
-      if (first.has(one.buffer)) continue;
-      first.add(one.buffer);
+      if (first.has(one.bufferId)) continue;
+      first.add(one.bufferId);
       this.check(one);
     }
     const batches = new Map<BufferId, TextEdit[][]>();
     for (const one of resolved) {
-      const list = batches.get(one.buffer) ?? [];
+      const list = batches.get(one.bufferId) ?? [];
       list.push(sorted(one.edits));
-      batches.set(one.buffer, list);
+      batches.set(one.bufferId, list);
     }
     for (const [buffer, list] of batches) this.target.edit(buffer, list);
   }
@@ -186,9 +186,9 @@ export class EditApplier {
   private async inOrder(edit: WorkspaceEdit): Promise<void> {
     let done = 0;
     const left: LeftTexts = new Map();
-    const leave = (buffer: BufferId) => {
-      const text = this.target.text(buffer);
-      if (text !== undefined) left.set(buffer, text.lines.getVersionId());
+    const leave = (bufferId: BufferId) => {
+      const text = this.target.text(bufferId);
+      if (text !== undefined) left.set(bufferId, text.lines.getVersionId());
     };
     try {
       for (const step of edit) {
@@ -212,8 +212,8 @@ export class EditApplier {
           if (one === undefined)
             throw new Refused(closedMeanwhile(step.file.path));
           this.check(one, left);
-          this.target.edit(one.buffer, [sorted(one.edits)]);
-          leave(one.buffer);
+          this.target.edit(one.bufferId, [sorted(one.edits)]);
+          leave(one.bufferId);
         }
         done += 1;
       }
@@ -323,12 +323,15 @@ export class EditApplier {
     return this.resolved(step, buffer);
   }
 
-  private resolved(step: FileTextEdit, buffer: BufferId): Resolved | undefined {
-    const text = this.target.text(buffer);
+  private resolved(
+    step: FileTextEdit,
+    bufferId: BufferId,
+  ): Resolved | undefined {
+    const text = this.target.text(bufferId);
     if (text === undefined) return undefined;
     return {
       step,
-      buffer,
+      bufferId,
       edits: fromDocument(text.lines, step.edits),
     };
   }
@@ -351,7 +354,7 @@ export class EditApplier {
    */
   private madeFor(
     { file: { path }, version }: FileTextEdit,
-    buffer: BufferId,
+    bufferId: BufferId,
     lines: EditedBuffer["lines"],
     left: number | undefined,
   ): void {
@@ -363,13 +366,13 @@ export class EditApplier {
       return;
     }
     if (version === undefined) {
-      if (isModified(bufferOf(this.target.session, buffer)))
+      if (isModified(bufferOf(this.target.session, bufferId)))
         throw new Refused(
           `編集はディスク上の ${path} に対して作られましたが、${baseName(path)} には${UNSAVED}があります: 何も変更していません。保存してから、もう一度実行してください`,
         );
       return;
     }
-    const now = this.target.version(buffer);
+    const now = this.target.version(bufferId);
     if (now !== version)
       throw new Refused(
         now === undefined
@@ -378,7 +381,10 @@ export class EditApplier {
       );
   }
 
-  private check({ step, buffer, edits }: Resolved, left?: LeftTexts): void {
+  private check(
+    { step, bufferId: buffer, edits }: Resolved,
+    left?: LeftTexts,
+  ): void {
     const path = step.file.path;
     const text = this.target.text(buffer);
     if (text === undefined)

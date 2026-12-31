@@ -80,12 +80,12 @@ export function TaskComposer(props: TaskComposerProps) {
 function useCredentialQuestion(
   escalation: EscalationWire | undefined,
 ): CredentialQuestionWire | undefined {
-  const agent = escalation?.agentId;
+  const agentId = escalation?.agentId;
   const id = escalation?.credentialQuestion;
   return useModel(["snapshot"], ({ snapshot }) =>
     id === undefined
       ? undefined
-      : agentById(snapshot, agent)?.credentialQuestions?.find(
+      : agentById(snapshot, agentId)?.credentialQuestions?.find(
           (one) => one.id === id,
         ),
   );

@@ -78,7 +78,7 @@ export class EndedTaskAgents {
 			stopped.map(async (agent) => {
 				const run = recordedRun(agent);
 				if (run.kind === "refused") return;
-				const { session, folder, machine, profileId } = run.value;
+				const { sessionId: session, folder, machine, profileId } = run.value;
 				const place = { machine, root: folder };
 				await Promise.all([
 					(async () => {
@@ -113,8 +113,8 @@ export class EndedTaskAgents {
 		this.refresh();
 	}
 
-	sessionGone(agentId: AgentId, session: SessionId): void {
-		this.#ports.services.tasks.sessionGone(agentId, session);
+	sessionGone(agentId: AgentId, sessionId: SessionId): void {
+		this.#ports.services.tasks.sessionGone(agentId, sessionId);
 		this.refresh();
 	}
 
@@ -188,8 +188,8 @@ export class EndedTaskAgents {
 				`${found.agent.name} は動いています。そのページで見てください`,
 			);
 		const { agent } = found;
-		const session = lastSession(agent);
-		if (session === undefined)
+		const sessionId = lastSession(agent);
+		if (sessionId === undefined)
 			return {
 				kind: "unreadable",
 				reason: `${agent.name} には会話が残っていません。`,
@@ -206,9 +206,9 @@ export class EndedTaskAgents {
 			);
 		const place = requestedOnMachine(ran.machine, ran.root);
 		const on = await this.#ports.profiles.forSessions(place, agent.profileId);
-		const history = await claudeHistory(on, ran.root, session);
+		const history = await claudeHistory(on, ran.root, sessionId);
 		const adapter = new ClaudeAdapter(`ended-${agentId}`);
-		const events = [resumeMark(session), ...history].flatMap(
+		const events = [resumeMark(sessionId), ...history].flatMap(
 			(line) => adapter.received(line).events,
 		);
 		return { kind: "events", events };

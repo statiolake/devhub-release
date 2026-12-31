@@ -14,7 +14,8 @@ import { isOneOf } from "./oneOf.js";
 import { FILES_NAME, PREVIEW_NAME } from "./editorSession.js";
 import { sequenceId, typedOf } from "./keySequence.js";
 import { failureText } from "./failure.js";
-import { type ExtensionKey, PAGE_KIND } from "./page.js";
+import { PAGE_KIND } from "./page.js";
+import { type ExtensionKey } from "./extensionKey.js";
 import { joined } from "./japaneseSpacing.js";
 import {
   isPaneCommandName,
@@ -190,7 +191,12 @@ export interface Binding extends Line {
 }
 
 /** Where a binding was written: DevHub's own table, or the person's row there. */
-export type BindingSource = "default" | readonly ["keybindings", number];
+export type BindingSource =
+  | { readonly kind: "default" }
+  /** `[[keybindings]]`, counted from 0. */
+  | { readonly kind: "person"; readonly row: number };
+
+const rowPath = (row: number) => ["keybindings", row] as const;
 
 export type EditorBinding = Binding & { readonly place: EditorMode };
 
@@ -383,7 +389,7 @@ export function defaultBindings(platform: Platform): readonly Binding[] {
   const known = defaultsByPlatform.get(platform);
   if (known !== undefined) return known;
   const rows = defaultRows();
-  const read = readRows(rows, platform, () => "default");
+  const read = readRows(rows, platform, () => ({ kind: "default" }));
   const problem = read.problems[0];
   if (problem !== undefined)
     throw new Error(
@@ -445,7 +451,7 @@ export function readKeybindings(
   specs: readonly KeybindingSpec[],
   platform: Platform,
 ): KeybindingsRead {
-  return readRows(specs, platform, (index) => ["keybindings", index]);
+  return readRows(specs, platform, (row) => ({ kind: "person", row }));
 }
 
 /**
@@ -464,7 +470,7 @@ function readRows(
       code: KeybindingProblem["code"],
       field: string,
       detail: string,
-    ) => problems.push({ code, path: ["keybindings", index, field], detail });
+    ) => problems.push({ code, path: [...rowPath(index), field], detail });
     let keys: Key[];
     try {
       keys = parseKeys(spec.keys);
@@ -604,7 +610,9 @@ export function overlaps(a: readonly Key[], b: readonly Key[]): boolean {
 }
 
 export function bindingSourceSaid(source: BindingSource): string {
-  return source === "default" ? "DevHub の既定" : spelled(source);
+  return source.kind === "default"
+    ? "DevHub の既定"
+    : spelled(rowPath(source.row));
 }
 
 function said(binding: Binding): string {
@@ -640,17 +648,17 @@ export function conflicts(seen: readonly Binding[]): KeybindingProblem[] {
       const a = seen[i];
       const b = seen[j];
       if (!overlaps(a.keys, b.keys)) continue;
-      const theirs = [a.source, b.source].find((one) => one !== "default");
+      const theirs = [a.source, b.source].find((one) => one.kind === "person");
       if (theirs === undefined) continue;
       const same = a.keys.length === b.keys.length;
       problems.push({
         code:
           same && a.place === b.place ? "duplicate_key" : "conflicting_keys",
-        path: [...theirs, "keys"],
+        path: [...rowPath(theirs.row), "keys"],
         detail: same
           ? `${joined(said(a), "と", said(b), "は")}同じキーです`
           : `${joined(said(a), "と", said(b), "は")}、${ONE_BEGINS_OTHER}なので、どちらかは動きません${
-              a.source === "default" || b.source === "default"
+              a.source.kind === "default" || b.source.kind === "default"
                 ? `。先に、DevHub の割り当てをそのキーの ${UNBIND_IT}`
                 : ""
             }`,
@@ -871,7 +879,7 @@ export function rebindLine(
   // goes right after it).
   const own = bindings
     .flatMap(({ source, place }) =>
-      source === "default" ? [] : [{ at: source[1], place }],
+      source.kind === "default" ? [] : [{ at: source.row, place }],
     )
     .sort((x, y) => y.at - x.at);
   for (const { at, place } of own) {
@@ -881,7 +889,7 @@ export function rebindLine(
       ...rows.slice(at + 1),
     ];
   }
-  for (const b of bindings.filter((one) => one.source === "default"))
+  for (const b of bindings.filter((one) => one.source.kind === "default"))
     rows.push({
       keys: printKeys(b.keys),
       in: [b.place],
@@ -1000,7 +1008,7 @@ export function toPressFirst(
           ? 0
           : 2) *
       3 +
-    (b.source !== "default" ? 0 : b.on !== undefined ? 1 : 2);
+    (b.source.kind === "person" ? 0 : b.on !== undefined ? 1 : 2);
   const lines = new Map<string, Binding[]>();
   for (const b of bindings) {
     const line = lineText(b);

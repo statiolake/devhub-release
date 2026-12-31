@@ -291,7 +291,7 @@ export class LeaderLines {
 			if (
 				item.item.kind !== "issue" ||
 				!inPopulation(item.item) ||
-				item.tasks.length > 0
+				item.taskIds.length > 0
 			)
 				continue;
 			// A paused state, or one whose tasks are dropped by rule, is not

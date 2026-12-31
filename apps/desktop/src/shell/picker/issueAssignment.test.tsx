@@ -233,6 +233,7 @@ describe("assigning an Issue", () => {
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
+        kind: "agent",
         item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget_128" },
         profileId: "claude",
@@ -261,9 +262,9 @@ describe("assigning an Issue", () => {
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
+        kind: "editor",
         item: itemAt(ISSUE),
         place: { kind: "local", path: "/projects/widget_128" },
-        editorOnly: true,
       });
     });
     expect(assignIssue).toHaveBeenCalledTimes(1);
@@ -1191,6 +1192,7 @@ describe("going on with an earlier session", () => {
     expect(listAgentSessions).toHaveBeenCalledWith(checkout, "claude");
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
+        kind: "agent",
         item: itemAt(PULL_REQUEST),
         place: checkout,
         profileId: "claude",

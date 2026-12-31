@@ -93,7 +93,7 @@ function sceneOf(
   const tab = tabOnScreen(layout);
   return {
     body: tree.rect,
-    tab: layout.activeId,
+    tabId: layout.activeId,
     tabs: layout.tabs.length,
     zoomed: tab?.zoomedId,
     panes: treePanes(layout, tree.rect, input.dividing)[
@@ -117,17 +117,17 @@ function elementsOf(
   tree: WorkspaceTree,
   layout: WorkspaceLayout,
   treeElement: HTMLElement,
-  pane: PaneId,
+  paneId: PaneId,
 ): PaneElements {
   const find = (selector: string) =>
     [...treeElement.querySelectorAll<HTMLElement>(selector)].find(
-      (one) => one.dataset["pane"] === pane,
+      (one) => one.dataset["pane"] === paneId,
     );
-  const node = paneShown(layout, pane);
+  const node = paneShown(layout, paneId);
   let page: HTMLElement | undefined = find(".pane-placeholder");
   if (
     node !== undefined &&
-    !drawnElsewhere(layout).has(pane) &&
+    !drawnElsewhere(layout).has(paneId) &&
     // A browser pane's page does not travel (`docs/pane-motion.md`).
     pageOf(tree, node.pageId).content.kind !== "browser"
   ) {
@@ -218,7 +218,7 @@ const FADE_IN = [{ opacity: 0 }, { opacity: 1 }];
 
 function draw(
   transition: Transition<PaneId>,
-  elements: (pane: PaneId) => PaneElements,
+  elements: (paneId: PaneId) => PaneElements,
   ghosts: HTMLElement,
 ): Running {
   const animations: Animation[] = [];
@@ -439,14 +439,14 @@ export function usePaneMotion(
       const treeElement = regionElement("tree", key);
       // A glance: a page that arrives over a pane's page arrives inside
       // the card, which does not move.
-      if (change !== "at once" && treeElement !== undefined)
-        for (const pane of glancesArrived(state.depths, depths)) {
-          const page = elementsOf(entry, layout, treeElement, pane).page;
+      if (change.kind !== "at_once" && treeElement !== undefined)
+        for (const paneId of glancesArrived(state.depths, depths)) {
+          const page = elementsOf(entry, layout, treeElement, paneId).page;
           if (page !== undefined) arrive(page);
         }
       state.depths = depths;
       state.scene = after;
-      if (change === "same") continue;
+      if (change.kind === "same") continue;
       const now = performance.now();
       const repeated = goesOnStepping(
         change,
@@ -454,11 +454,11 @@ export function usePaneMotion(
         after,
         now - (state.steppedAt ?? -Infinity),
       );
-      if (repeated || (change !== "at once" && change.kind === "step"))
+      if (repeated || (change.kind !== "at_once" && change.kind === "step"))
         state.steppedAt = now;
       const running = state.running;
       if (
-        change === "at once" ||
+        change.kind === "at_once" ||
         repeated ||
         input.dividing !== undefined ||
         layer === null ||
@@ -486,8 +486,8 @@ export function usePaneMotion(
       // A pane just dropped is seen where its drag was: it travels from
       // there (`paneDropOrigin.ts`). The others are as in any move.
       const dropped = takeDropOrigin(now);
-      if (dropped !== undefined && after.panes.has(dropped.pane))
-        shown.set(dropped.pane, {
+      if (dropped !== undefined && after.panes.has(dropped.paneId))
+        shown.set(dropped.paneId, {
           rect: dropped.rect,
           x: dropped.rect.left,
           y: dropped.rect.top,
@@ -503,7 +503,7 @@ export function usePaneMotion(
       });
       state.running = draw(
         transition,
-        (pane) => elementsOf(entry, layout, treeElement, pane),
+        (paneId) => elementsOf(entry, layout, treeElement, paneId),
         layer,
       );
     }
@@ -516,7 +516,7 @@ export function usePaneMotion(
 }
 
 /** A tree as last rendered: its tab on screen of how many, and how much that tab's panes cover. */
-interface LastTree extends Pick<PaneScene, "tab" | "tabs"> {
+interface LastTree extends Pick<PaneScene, "tabId" | "tabs"> {
   readonly depths: PaneDepths;
 }
 
@@ -539,7 +539,7 @@ export function useGlanceLeft(input: LayoutInput | undefined): boolean {
     const layout = tree.layout;
     if (layout === undefined) continue;
     const now = {
-      tab: layout.activeId,
+      tabId: layout.activeId,
       tabs: layout.tabs.length,
       depths: depthsOf(layout),
     };

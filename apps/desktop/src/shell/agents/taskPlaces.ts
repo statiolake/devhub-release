@@ -77,11 +77,11 @@ export interface TaskWorkspace extends Pick<WorkspaceWire, "id" | "label"> {
  */
 export function useTaskWorkspaces(
   task: TaskWire,
-  contact: AgentId | undefined,
+  contactId: AgentId | undefined,
 ): readonly TaskWorkspace[] {
   const open = useContext(LinkWorkspaces) ?? [];
-  const first = useTaskLinks(task)(contact)?.workspaceId;
-  const agents = shownAgents(task.agents, contact).map((agent) => ({
+  const first = useTaskLinks(task)(contactId)?.workspaceId;
+  const agents = shownAgents(task.agents, contactId).map((agent) => ({
     beside: agent.agentId,
     id: workspaceOfTaskAgent(agent, open),
   }));

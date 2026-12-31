@@ -621,7 +621,7 @@ describe("tasks and their gates", () => {
 				),
 			),
 		).rejects.toThrow(/task drop を実行できるのはリーダーだけです/u);
-		const task = idsIn(ports.store).task(1);
+		const taskId = idsIn(ports.store).task(1);
 		// Its done escalation is a draft until its raiser stops.
 		const done = await viaSocket(
 			service,
@@ -632,7 +632,7 @@ describe("tasks and their gates", () => {
 		expect(
 			ports.service.escalations
 				.all()
-				.find((one) => one.kind === "done" && one.taskId === task)?.draft,
+				.find((one) => one.kind === "done" && one.taskId === taskId)?.draft,
 		).toBeDefined();
 		withAgent(ports, "bbbb2222-0000-4000-8000-000000000000", {
 			status: "idle",
@@ -640,12 +640,12 @@ describe("tasks and their gates", () => {
 		ports.service.observe();
 		const review = ports.service.escalations
 			.all()
-			.find((one) => one.kind === "done" && one.taskId === task)!;
+			.find((one) => one.kind === "done" && one.taskId === taskId)!;
 		expect(review.draft).toBeUndefined();
 		expect(review.screening).toBeUndefined();
 		await ports.service.answers.give(review.id, "完了", "完了");
 		await nextMoment();
-		expect(ports.store.task(task)).toBeUndefined();
+		expect(ports.store.task(taskId)).toBeUndefined();
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
 		).toMatch(/^開いているタスクはありません/u);

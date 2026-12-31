@@ -294,7 +294,7 @@ describe("the pages Agents operate", () => {
 			world();
 		const id = workspaces[0]!.id;
 		browsers.operatedTabs.mockReturnValue([
-			{ workspaceId: id, tabs: [aPageId("tab3")] },
+			{ workspaceId: id, tabIds: [aPageId("tab3")] },
 		]);
 		pages.publishLayoutState();
 		const [toast] = notices.board.toasts();

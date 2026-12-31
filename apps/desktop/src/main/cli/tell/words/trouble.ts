@@ -1,3 +1,4 @@
+import { actorNamed } from "../../../../model/screening.js";
 import { taskMark } from "../../../../model/orchestrationNumbers.js";
 import { troubleRef } from "../../../../model/raised.js";
 import { dateTime } from "../../../../model/clockTime.js";
@@ -38,7 +39,7 @@ export function troubleLines(one: TroubleWire): string[] {
 		raisedLine(troubleRef(one.number), one.title, troubleStateWord(one)),
 		originLine(one.origin, how.join(", ")),
 		...(one.revised ?? []).map(
-			(each) => `revised: by ${each.by}, ${dateTime(each.at)}`,
+			(each) => `revised: by ${actorNamed(each.by)}, ${dateTime(each.at)}`,
 		),
 		`--- the report, ${dateTime(one.at)}`,
 		troubleText(one),

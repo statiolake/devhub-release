@@ -149,7 +149,7 @@ function transcript(
  * once the copy there is known to be older, and replaces it.
  */
 export const localSessionFiles: SessionFiles = {
-	projects(configDir, session) {
+	projects(configDir, sessionId) {
 		let names: string[];
 		try {
 			names = readdirSync(claudeProjects(configDir));
@@ -157,28 +157,28 @@ export const localSessionFiles: SessionFiles = {
 			return [];
 		}
 		return names.filter(
-			(project) => this.modified(configDir, project, session) !== undefined,
+			(project) => this.modified(configDir, project, sessionId) !== undefined,
 		);
 	},
-	modified(configDir, project, session) {
+	modified(configDir, project, sessionId) {
 		return statSync(
-			claudeSessionFile(join(claudeProjects(configDir), project), session),
+			claudeSessionFile(join(claudeProjects(configDir), project), sessionId),
 			{ throwIfNoEntry: false },
 		)?.mtimeMs;
 	},
-	copy(from, to, project, session) {
+	copy(from, to, project, sessionId) {
 		if (project.includes("/") || project.startsWith("."))
-			throw new Error(`not a session to copy: ${project}/${session}`);
+			throw new Error(`not a session to copy: ${project}/${sessionId}`);
 		const source = join(claudeProjects(from), project);
 		const target = join(claudeProjects(to), project);
 		mkdirSync(target, { recursive: true, mode: PRIVATE_FOLDER });
 		copyFileSync(
-			claudeSessionFile(source, session),
-			claudeSessionFile(target, session),
+			claudeSessionFile(source, sessionId),
+			claudeSessionFile(target, sessionId),
 		);
-		const beside = claudeSessionFolder(source, session);
+		const beside = claudeSessionFolder(source, sessionId);
 		if (existsSync(beside))
-			cpSync(beside, claudeSessionFolder(target, session), {
+			cpSync(beside, claudeSessionFolder(target, sessionId), {
 				recursive: true,
 				force: true,
 			});

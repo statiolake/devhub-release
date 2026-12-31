@@ -1033,7 +1033,7 @@ describe("closing a workspace", () => {
       unsavedEditors: unsavedEditors(["main.ts"]),
     });
     const { root } = driver.coordinator.model.workspace(WS_A)!;
-    driver.dispatch({ kind: "orchestrator_root_resolved", root });
+    driver.dispatch({ kind: "orchestrator_placed", place: { root } });
     driver.drainEffects();
     expect(() =>
       driver.dispatch({

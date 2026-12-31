@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import { kitMarks } from "./taskStore.testKit.js";
 import { isTask } from "../../model/subject.js";
 import { itemAt } from "../../model/github.testKit.js";
@@ -156,7 +157,7 @@ describe("a task", () => {
 		// Screened on its way up, then released to the board.
 		expect(stateOf(run, one)).toBe("screening");
 		run.service.escalations.screen(one.id, {
-			by: aNumberedAgentId(1),
+			agentId: aNumberedAgentId(1),
 			reason: "他人への連絡",
 		});
 		expect(stateOf(run, one)).toBe("open");
@@ -293,10 +294,10 @@ describe("a task", () => {
 	it("a blocking trouble stands, and a CLI's prompt is not raised beside it on the same task nor on a tracking task (a trouble is stronger: never both); a prompt's own stands while the prompt holds, the re-check notwithstanding", async () => {
 		const run = world();
 		const task = taskWithMember(run, { title: "A" });
-		const prompt = (id: AgentId, request: RequestId) => {
+		const prompt = (id: AgentId, requestId: RequestId) => {
 			const agent = agentIn(run, id);
 			agent.permission = aPermissionAsk({
-				request,
+				requestId,
 				choices: [aRequestChoice({ id: "allow", tone: "allow" })],
 			});
 			run.status(id, "waiting");
@@ -401,7 +402,7 @@ describe("a task", () => {
 			expect(moved).toMatchObject({
 				blocking: false,
 				aboutId: task.id,
-				moved: { by: "devhub" },
+				moved: { by: { kind: "devhub" } },
 			});
 			expect(moved.handled).toBeUndefined();
 			const own = run.store.requireTask(moved.taskId as TaskId);
@@ -495,8 +496,7 @@ describe("a task", () => {
 					agentId: WORKER,
 				}),
 			);
-			expect(done.closed).toBeUndefined();
-			return run.service.escalations.byId(done.escalation!.id)!;
+			return run.service.escalations.byId(declaredOf(done).id)!;
 		};
 		const first = await declare(REVIEW_BODY);
 		expect(first).toMatchObject({
@@ -530,7 +530,7 @@ describe("a task", () => {
 			agentId: WORKER,
 		});
 		const before = run.to.length;
-		await run.service.answers.give(done.escalation!.id, "完了", "完了");
+		await run.service.answers.give(declaredOf(done).id, "完了", "完了");
 		await loopTurn();
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(
@@ -539,7 +539,7 @@ describe("a task", () => {
 				.filter(
 					(one) =>
 						one.agent === ORCH &&
-						one.text.includes(`!${String(done.escalation!.number)}`),
+						one.text.includes(`!${String(declaredOf(done).number)}`),
 				),
 		).toEqual([]);
 		expect(run.logs.join("\n")).toContain("no leader is told");
@@ -554,7 +554,7 @@ describe("a task", () => {
 			agentId: WORKER,
 		});
 		await run.service.answers.give(
-			done.escalation!.id,
+			declaredOf(done).id,
 			"次は API の移行も",
 			"完了",
 		);
@@ -579,12 +579,12 @@ describe("a task", () => {
 		const done = await run.service.endings.finishTask(task.id, {
 			markdown: REVIEW_BODY,
 		});
-		expect(done.escalation).toMatchObject({ kind: "done", origin: "leader" });
+		expect(declaredOf(done)).toMatchObject({ kind: "done", origin: "leader" });
 		run.service.observe();
 		await nextMoment();
 		const state = (id: EscalationId) =>
 			escalationState(run.service.escalations.byId(id)!);
-		expect([state(asked.id), state(done.escalation!.id)]).toEqual([
+		expect([state(asked.id), state(declaredOf(done).id)]).toEqual([
 			"open",
 			"draft",
 		]);
@@ -592,10 +592,10 @@ describe("a task", () => {
 		await nextMoment();
 		run.service.observe();
 		await nextMoment();
-		expect(state(done.escalation!.id)).toBe("draft");
+		expect(state(declaredOf(done).id)).toBe("draft");
 		run.routerDone();
 		await nextMoment();
-		expect(state(done.escalation!.id)).toBe("open");
+		expect(state(declaredOf(done).id)).toBe("open");
 	});
 
 	/** One state of the workflow allows task done. */
@@ -659,7 +659,7 @@ describe("a task", () => {
 				/工程は acme\/7 の「work」のままです \(完了を報告する工程: 「published」/u,
 			),
 		});
-		expect(noted.escalation?.question.markdown).toMatch(/^> 工程は /u);
+		expect(declaredOf(noted).question.markdown).toMatch(/^> 工程は /u);
 		const unread = doneWorld(undefined);
 		const early = await unread.run.inTurn(() =>
 			unread.run.service.endings.finishTask(unread.task.id, { markdown: BODY }),
@@ -675,7 +675,7 @@ describe("a task", () => {
 				agentId: WORKER,
 			}),
 		);
-		expect(done.escalation).toMatchObject({ kind: "done" });
+		expect(declaredOf(done)).toMatchObject({ kind: "done" });
 	});
 
 	it('task done in a done = "self" state closes the task at once, as 「完了」 would: no escalation, the cleanup run, the log has it, the main leader is told nothing', async () => {
@@ -695,8 +695,7 @@ describe("a task", () => {
 				raisedBy: WORKER,
 			}),
 		);
-		expect(done.escalation).toBeUndefined();
-		expect(done.closed).toMatchObject({ id: task.id });
+		expect(done).toMatchObject({ kind: "closed", closed: { id: task.id } });
 		expect(run.service.escalations.all()).toEqual([]);
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.service.taskFinished(task.id)).toBe(true);
@@ -758,8 +757,7 @@ describe("a task", () => {
 				agentId: WORKER,
 			}),
 		);
-		expect(done.closed).toBeUndefined();
-		expect(done.escalation).toMatchObject({ kind: "done" });
+		expect(declaredOf(done)).toMatchObject({ kind: "done" });
 		expect(run.store.task(task.id)).toBeDefined();
 	});
 
@@ -776,13 +774,13 @@ describe("a task", () => {
 			});
 		};
 		const named = await leaderDone();
-		expect(named.escalation).toMatchObject({
+		expect(declaredOf(named)).toMatchObject({
 			kind: "done",
 			origin: "leader",
 			agentId: WORKER,
 		});
 		const chosen = await leaderDone(OTHER);
-		expect(chosen.escalation).toMatchObject({
+		expect(declaredOf(chosen)).toMatchObject({
 			origin: "leader",
 			agentId: OTHER,
 		});
@@ -808,8 +806,7 @@ describe("a task", () => {
 		const done = await run.service.endings.finishTask(task.id, {
 			markdown: "確認した",
 		});
-		expect(done.closed).toBeDefined();
-		expect(done.escalation).toBeUndefined();
+		expect(done.kind).toBe("closed");
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.service.escalations.byId(asked.id)?.withdrawn?.note).toBe(
 			TASK_CLOSED_NOTE,
@@ -1021,7 +1018,7 @@ describe("a task", () => {
 	it("keeps a stopped agent's sessions, and takes a resumed one in its place", async () => {
 		const run = world();
 		const task = taskWithMember(run, { title: "A" });
-		const said = { name: "fix", named: true, session: sessionId("s1") };
+		const said = { name: "fix", named: true, sessionId: sessionId("s1") };
 		const live = followed(WORKER, said);
 		observeAll(run, [live]);
 		// The observation that stops it answers it, for main to ask once
@@ -1061,13 +1058,17 @@ describe("a task", () => {
 
 	it("knows a closed task's agent by its old ids while another agent runs its session", () => {
 		const session = sessionId("s1");
-		const run = world({ worker: { status: "idle", session } });
+		const run = world({ worker: { status: "idle", sessionId: session } });
 		const task = taskWithMember(run, { title: "A" });
-		observeAll(run, [followed(WORKER, { name: "fix", session })]);
+		observeAll(run, [followed(WORKER, { name: "fix", sessionId: session })]);
 		closeInStore(run, task.id);
 		expect(run.service.tasks.agentNow("90090090")).toBeUndefined();
 		const now = anAgentId("c0ffee00-0000-4000-8000-000000000000");
-		run.agents.splice(0, run.agents.length, aWorldAgent(now, { session }));
+		run.agents.splice(
+			0,
+			run.agents.length,
+			aWorldAgent(now, { sessionId: session }),
+		);
 		expect(run.service.tasks.agentNow(WORKER)).toBe(now);
 		run.agents.splice(0, run.agents.length);
 		expect(run.service.tasks.agentNow(WORKER)).toBeUndefined();
@@ -1075,10 +1076,10 @@ describe("a task", () => {
 
 	it("a gate waits on a closed task's agent under the id it goes on by", () => {
 		const session = sessionId("s1");
-		const run = world({ worker: { status: "idle", session } });
+		const run = world({ worker: { status: "idle", sessionId: session } });
 		const task = taskWithMember(run, { title: "A" });
 		const next = run.service.tasks.newTask({ title: "B" });
-		observeAll(run, [followed(WORKER, { name: "fix", session })]);
+		observeAll(run, [followed(WORKER, { name: "fix", sessionId: session })]);
 		run.service.gates.newGate({
 			conditions: [{ kind: "external", what: "リリース" }],
 			by: { kind: "agent", agentId: WORKER, name: "fix" },
@@ -1086,7 +1087,11 @@ describe("a task", () => {
 		});
 		closeInStore(run, task.id);
 		const now = anAgentId("c0ffee00-0000-4000-8000-000000000000");
-		run.agents.splice(0, run.agents.length, aWorldAgent(now, { session }));
+		run.agents.splice(
+			0,
+			run.agents.length,
+			aWorldAgent(now, { sessionId: session }),
+		);
 		run.store.followAgents((id) => run.service.tasks.agentNow(id));
 		expect(run.store.gates().map((one) => one.by)).toEqual([
 			{ kind: "agent", agentId: now, name: "fix" },
@@ -1097,7 +1102,11 @@ describe("a task", () => {
 		const run = world();
 		const task = taskWithMember(run, { title: "A" });
 		observeAll(run, [
-			followed(WORKER, { name: "fix", named: true, session: sessionId("s1") }),
+			followed(WORKER, {
+				name: "fix",
+				named: true,
+				sessionId: sessionId("s1"),
+			}),
 		]);
 		// Its Agent closes: only a closed one is resumable.
 		closeIn(run, WORKER);
@@ -1113,7 +1122,7 @@ describe("a task", () => {
 	it("carries what a task's agent runs on to the board: its session's words, kept once stopped; of one that never said, the model it was started on", async () => {
 		const run = world();
 		const task = taskWithMember(run, { title: "A" });
-		const said = { name: "fix", named: true, session: sessionId("s1") };
+		const said = { name: "fix", named: true, sessionId: sessionId("s1") };
 		const live = followed(WORKER, said);
 		const runsOf = () => taskWireOf(run, task.id).agents[0]!.runs;
 		observeAll(run, [live]);

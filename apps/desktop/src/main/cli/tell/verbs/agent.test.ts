@@ -174,8 +174,8 @@ describe("agent stop and agent restart", () => {
 		ports.restarted = { busy: true };
 		ports.switched = {
 			conversation: "carried",
-			model: "sonnet",
-			dropped: "opus",
+			runsOn: { model: "sonnet", effort: "medium" },
+			dropped: { model: "opus" },
 		};
 		const answer = await viaSocket(
 			service,
@@ -186,7 +186,7 @@ describe("agent stop and agent restart", () => {
 			"switch aaaa1111-0000-4000-8000-000000000000 claude-work",
 		]);
 		expect(answer.message).toBe(
-			"Claude 1 (aaaa1111) をプロファイル claude-work で起動し直した。同じ会話を新しいプロファイルで続けている。モデルはプロファイルの sonnet (前に --model で選んだ opus は引き継がない)。working だったので、そのターンはここで止まった。",
+			"Claude 1 (aaaa1111) をプロファイル claude-work で起動し直した。同じ会話を新しいプロファイルで続けている。プロファイルのモデル sonnet と effort medium で動く (前に選んだモデル opus は引き継がない)。working だったので、そのターンはここで止まった。",
 		);
 		expect(answer.data).toEqual({
 			agentId: "aaaa1111-0000-4000-8000-000000000000",
@@ -195,11 +195,12 @@ describe("agent stop and agent restart", () => {
 			busy: true,
 			conversation: "carried",
 			model: "sonnet",
-			dropped: "opus",
+			effort: "medium",
+			dropped: { model: "opus" },
 		});
 		ports.calls.length = 0;
 		ports.restarted = { busy: false };
-		ports.switched = { conversation: "unfollowed" };
+		ports.switched = { conversation: "unfollowed", runsOn: {}, dropped: {} };
 		expect(
 			(
 				await viaSocket(
@@ -302,6 +303,9 @@ describe("agent show", () => {
 			model: null,
 			chosenModel: null,
 			profileModel: null,
+			effort: null,
+			chosenEffort: null,
+			profileEffort: null,
 			workspace: {
 				id: "f0000000-0000-4000-8000-000000000001",
 				name: "app",
@@ -684,27 +688,31 @@ describe("agent rename and agent meta", () => {
 });
 
 describe("an agent's model", () => {
-	it("shows an agent's model, and whether it is the profile's, in agents and agent show", async () => {
+	it("shows an agent's model and effort, and whether they are the profile's, in agents and agent show", async () => {
 		const { service, ports } = setup();
 		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
-			args: ["--model", "haiku"],
-			chosenModel: "haiku",
+			kind: "codex",
+			args: ["-c", 'model="gpt-b"', "-c", 'model_reasoning_effort="low"'],
+			chosen: { model: "gpt-b" },
 		});
-		ports.profileModel = () => "opus";
+		ports.profileRunsOn = () => ({ model: "gpt-a", effort: "low" });
 		const list = await viaSocket(service, ["agent", "list"], self);
-		expect(list.message).toContain("model haiku");
+		expect(list.message).toMatch(/model gpt-b.*effort low/u);
 		const status = await viaSocket(
 			service,
 			["--json", "agent", "show", "aaaa"],
 			self,
 		);
 		expect(status.message).toContain(
-			"\nmodel     haiku (開始時に --model で、プロファイルの opus に代えて選んだもの)",
+			"\nmodel     gpt-b (開始時に --model で、プロファイルの gpt-a に代えて選んだもの)\neffort    low (プロファイルのもの)",
 		);
 		expect(status.data).toMatchObject({
-			model: "haiku",
-			chosenModel: "haiku",
-			profileModel: "opus",
+			model: "gpt-b",
+			chosenModel: "gpt-b",
+			profileModel: "gpt-a",
+			effort: "low",
+			chosenEffort: null,
+			profileEffort: "low",
 		});
 	});
 

@@ -45,8 +45,8 @@ export function highlightHost(
   {
     options,
     state,
-    window,
-  }: Pick<ExecutorServices, "options" | "state" | "window">,
+    windowId: window,
+  }: Pick<ExecutorServices, "options" | "state" | "windowId">,
   buffer: HighlightHost["buffer"] & TextBuffer,
   view: HighlightHost["view"],
 ): HighlightHost {

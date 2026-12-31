@@ -106,8 +106,9 @@ function world(ports: Partial<RecentlyClosedPorts> = {}) {
 		listChanged: () => undefined,
 		notices,
 		homeOf: () => "/home/user",
-		leaving: async () => ({ session: sessionId("session-1"), carries: [] }),
-		closing: (agent, session) => written.push({ agent: agent.id, session }),
+		leaving: async () => ({ sessionId: sessionId("session-1"), carries: [] }),
+		closing: (agent, sessionId) =>
+			written.push({ agent: agent.id, session: sessionId }),
 		conversationGone: () => undefined,
 		dispatch: async (intent) => {
 			dispatched.push(intent);
@@ -228,7 +229,7 @@ describe("an entry", () => {
 		const line = '{"type":"devhub_loop","record":{}}';
 		let carries: readonly string[] = [line];
 		const { model, addAgent, closed } = world({
-			leaving: async () => ({ session: sessionId("session-1"), carries }),
+			leaving: async () => ({ sessionId: sessionId("session-1"), carries }),
 		});
 		const one = addAgent(model.scratchWorkspaceId);
 		closed.rememberClosedEntry((await closed.closedAgentEntry(one.id))!);
@@ -255,7 +256,7 @@ describe("an entry", () => {
 
 	it("of an Agent whose session cannot be told has none", async () => {
 		const { model, addAgent, written, closed } = world({
-			leaving: async () => ({ session: undefined, carries: [] }),
+			leaving: async () => ({ sessionId: undefined, carries: [] }),
 		});
 		const one = addAgent(model.scratchWorkspaceId);
 		const { entry } = (await closed.closedAgentEntry(one.id))!;
@@ -266,7 +267,7 @@ describe("an entry", () => {
 	it("says, once it has closed, which Agents were not read in time", async () => {
 		const { model, addAgent, said, closed } = world({
 			leaving: async () => ({
-				session: sessionId("session-1"),
+				sessionId: sessionId("session-1"),
 				carries: [],
 				unread: true,
 			}),
@@ -526,7 +527,7 @@ describe("a closed Workspace", () => {
 	it("brings back what it can, and says which Agent did not come", async () => {
 		const { state, started, said, closed } = world();
 		present.mockImplementation(
-			async (_at, _folder, session) => session !== "session-b",
+			async (_at, _folder, sessionId) => sessionId !== "session-b",
 		);
 		state.recently_closed = [workspaceEntry(FOLDER, [agent("a"), agent("b")])];
 		await closed.reopenClosed();
@@ -580,7 +581,7 @@ describe("a closed Agent", () => {
 			{
 				session: "session-a",
 				name: undefined,
-				context: { role: "worker", task: aTaskId(4) },
+				context: { role: "worker", taskId: aTaskId(4) },
 			},
 		]);
 	});

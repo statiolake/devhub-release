@@ -499,10 +499,10 @@ function memoryLacked(
     given.session !== now.session
   )
     return { due: "context", next: fresh };
-  const session = now?.session ?? given.session;
+  const sessionId = now?.session ?? given.session;
   const kept: MemoryGiven = {
     ...fresh,
-    ...(session === undefined ? {} : { session }),
+    ...(sessionId === undefined ? {} : { session: sessionId }),
     compactions: now?.compactions ?? given.compactions,
   };
   if (now !== undefined && now.compactions !== given.compactions)

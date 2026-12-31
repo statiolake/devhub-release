@@ -59,11 +59,11 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
     const tool = (
       command: string,
       status: "succeeded" | "failed",
-      parent: EntryId | null = null,
+      parentId: EntryId | null = null,
     ) =>
       toolEntry({
         id: id(`t-${command}`),
-        parent,
+        parentId,
         tool: "Bash",
         title: { verb: "Bash", target: `${command}` },
         input: { command },

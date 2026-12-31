@@ -172,6 +172,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			contents === shellDocument()
 				? keyboard.surface(shellWindow().focusedRegion())
 				: {
+						kind: "page",
 						url: contents.getURL(),
 						...(browsers.isTabPage(contents)
 							? { browserTab: true as const }
@@ -312,8 +313,11 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 				workspace: now.selectedWorkspaceId() !== undefined,
 				agent: selectedAgent(now) !== undefined,
 			});
-			const chosen =
-				rows[await shellWindow().modals.choose({ kind: "chord-help", rows })];
+			const index = await shellWindow().modals.choose({
+				kind: "chord-help",
+				rows,
+			});
+			const chosen = index === undefined ? undefined : rows[index];
 			if (chosen === undefined) return;
 			const answer = await runNamedCommand(host, chosen.command, chosen.args);
 			if (answer?.kind === "refused") throw new Refusal(answer.reason);

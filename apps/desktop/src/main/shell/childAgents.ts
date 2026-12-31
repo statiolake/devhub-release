@@ -39,7 +39,7 @@ import type { Operations } from "./operations.js";
 export interface ChildAgentRequest
 	extends Pick<
 		AskForAgent,
-		"workspaceId" | "profileId" | "model" | "resume" | "name"
+		"workspaceId" | "profileId" | "model" | "effort" | "resume" | "name"
 	> {
 	readonly parent: Agent;
 	readonly text: string;
@@ -51,7 +51,7 @@ export interface ChildAnswer {
 		| { readonly kind: "answered"; readonly text: string }
 		| { readonly kind: "failed"; readonly why: string };
 	/** What it is gone on with by; absent: its CLI had named no session. */
-	readonly session?: SessionId;
+	readonly sessionId?: SessionId;
 	/** The profile it ran on, where that is not its parent's. */
 	readonly profileId?: AgentProfileId;
 }
@@ -112,7 +112,7 @@ export function childReplyOf(
 
 /** `answer` as its parent reads it, with how to go on with the child. */
 export function childAnswerSaid(answer: ChildAnswer): string {
-	const { name, outcome, session, profileId } = answer;
+	const { name, outcome, sessionId: session, profileId } = answer;
 	const said =
 		outcome.kind === "answered"
 			? outcome.text === ""
@@ -150,6 +150,7 @@ export class ChildAgents {
 						focus: "none",
 						meta: ownSessionMeta("child", parent.id),
 						...(request.model === undefined ? {} : { model: request.model }),
+						...(request.effort === undefined ? {} : { effort: request.effort }),
 						...(request.resume === undefined ? {} : { resume: request.resume }),
 					}),
 				ownSessions: this.#ports.ownSessions,
@@ -173,9 +174,9 @@ export class ChildAgents {
 	}
 
 	/** `child`'s answer, said to its parent once it is there, for nobody waits for it. */
-	tellParent(parent: AgentId, child: Child): void {
+	tellParent(parentId: AgentId, child: Child): void {
 		void child.answer.then((answer) => {
-			this.#say(parent, answer);
+			this.#say(parentId, answer);
 		});
 	}
 
@@ -198,11 +199,11 @@ export class ChildAgents {
 			}
 	}
 
-	#say(parent: AgentId, answer: ChildAnswer): void {
+	#say(parentId: AgentId, answer: ChildAnswer): void {
 		// Closed meanwhile: there is nobody to tell.
-		if (this.#ports.model().agent(parent) === undefined) return;
+		if (this.#ports.model().agent(parentId) === undefined) return;
 		this.#ports.agents().adapter.queueInjection({
-			agentId: parent,
+			agentId: parentId,
 			text: `[子エージェント「${answer.name}」の答え]\n${childAnswerSaid(answer)}`,
 			origin: "command",
 		});
@@ -228,7 +229,7 @@ export class ChildAgents {
 
 	async #outcome(
 		id: AgentId,
-		parent: AgentId,
+		parentId: AgentId,
 		seen: () => Agent | undefined,
 	): Promise<ChildAnswer["outcome"]> {
 		const undeclinable = new Set<RequestId>();
@@ -239,7 +240,7 @@ export class ChildAgents {
 			const child = model.agent(id);
 			if (child === undefined || isClosing(child))
 				return { kind: "failed", why: "途中で閉じられました" };
-			if (model.agent(parent) === undefined)
+			if (model.agent(parentId) === undefined)
 				return { kind: "failed", why: "親エージェントが閉じられました" };
 			const conversation = await this.#ports.agents().conversations.of(id);
 			const { transcript } = await conversation.snapshot();
@@ -258,7 +259,7 @@ export class ChildAgents {
 				try {
 					await conversation.command({
 						kind: "answer",
-						request: request.id,
+						requestId: request.id,
 						answer,
 					});
 				} catch (error) {
@@ -269,7 +270,7 @@ export class ChildAgents {
 					model.declineAgentQuestion(id, undefined);
 				}
 			}
-			await this.#ports.moves.after(mark, [id, parent], UNTIL_IT_MOVES_MS);
+			await this.#ports.moves.after(mark, [id, parentId], UNTIL_IT_MOVES_MS);
 		}
 	}
 }
@@ -284,12 +285,12 @@ function answerOf(
 	parent: Agent,
 	outcome: ChildAnswer["outcome"],
 ): ChildAnswer {
-	const session = child?.session;
+	const sessionId = child?.session;
 	const profileId = child?.profile.id;
 	return {
 		name,
 		outcome,
-		...(session === undefined ? {} : { session }),
+		...(sessionId === undefined ? {} : { sessionId }),
 		...(profileId === undefined || profileId === parent.profile.id
 			? {}
 			: { profileId }),

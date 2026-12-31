@@ -167,8 +167,8 @@ export class VoiceSetup {
 			return true;
 		}
 		const turned = await this.enable(pin.id, false);
-		if (turned !== true) {
-			if (!(await this.#deps.ask(turned.asks))) return false;
+		if (turned.kind === "asks") {
+			if (!(await this.#deps.ask(turned.consent))) return false;
 			await this.enable(pin.id, true);
 		}
 		return true;
@@ -183,7 +183,7 @@ export class VoiceSetup {
 		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
 		if (!this.#deps.recogniser) throw new Refusal(NO_RECOGNISER);
 		if (!agreed && this.#needsDownload(pin))
-			return { asks: this.#consent(pin) };
+			return { kind: "asks", consent: this.#consent(pin) };
 		const before = this.#deps.settings.read();
 		try {
 			await this.#deps.settings.write({ enabled: true, model });
@@ -198,9 +198,12 @@ export class VoiceSetup {
 			(this.#running.model !== model || this.#running.stopping !== undefined)
 		)
 			await this.#stop();
-		if (this.#startIfDue(pin)) return true;
-		if (before.enabled !== true || before.model !== model) this.#changed();
-		return true;
+		if (
+			!this.#startIfDue(pin) &&
+			(before.enabled !== true || before.model !== model)
+		)
+			this.#changed();
+		return { kind: "on" };
 	}
 
 	#consent(pin: VoiceModelPin): VoiceConsentWire {

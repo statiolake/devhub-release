@@ -80,7 +80,7 @@ export function allPending<T>(
 export interface JumpLocation {
   readonly pos: Pos;
   readonly file?: FileRef;
-  readonly buffer?: BufferId;
+  readonly bufferId?: BufferId;
 }
 
 export interface EngineClock extends Pick<Clock, "after"> {

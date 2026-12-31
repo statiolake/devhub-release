@@ -34,7 +34,7 @@ describe("the Orchestrator row's Workspace", () => {
       sidebarWorkspaces(model.snapshot()).rows.map((one) => one.id),
     ).toContain(WS_ROOT);
 
-    model.setOrchestratorRoot(ROOT);
+    model.setOrchestrator({ root: ROOT });
     const snapshot = model.snapshot();
     expect(snapshot.orchestratorWorkspaceId).toBe(WS_ROOT);
     const { orchestrator, scratch, rows } = sidebarWorkspaces(snapshot);
@@ -47,10 +47,10 @@ describe("the Orchestrator row's Workspace", () => {
 
   it("is the orchestrator agent's Workspace while one is assigned, whatever the root", () => {
     const model = withRootOpen();
-    model.setOrchestratorRoot("/somewhere/else");
+    model.setOrchestrator({ root: "/somewhere/else" });
     expect(model.orchestratorWorkspaceId).toBeUndefined();
     addRunningAgent(model, WS_ROOT, ORCH, claude);
-    model.setOrchestratorAgent(ORCH);
+    model.setOrchestrator({ root: "/somewhere/else", agentId: ORCH });
     expect(model.orchestratorWorkspaceId).toBe(WS_ROOT);
     // It stopped.
     model.agentExited(ORCH);
@@ -62,13 +62,13 @@ describe("the Orchestrator row's Workspace", () => {
 
   it("is never Scratch", () => {
     const model = scratchModel();
-    model.setOrchestratorRoot(SCRATCH_PATH);
+    model.setOrchestrator({ root: SCRATCH_PATH });
     expect(model.orchestratorWorkspaceId).toBeUndefined();
   });
 
   it("cannot be closed, as Scratch cannot", () => {
     const model = withRootOpen();
-    model.setOrchestratorRoot(ROOT);
+    model.setOrchestrator({ root: ROOT });
     expect(codeOf(() => model.closeWorkspace(WS_ROOT, drawn(model)))).toBe(
       DomainErrorCode.OrchestratorCannotClose,
     );
@@ -77,10 +77,10 @@ describe("the Orchestrator row's Workspace", () => {
 
   it("selects its agents and its editor like any Workspace's, the orchestrator itself being the row", () => {
     const model = withRootOpen();
-    model.setOrchestratorRoot(ROOT);
+    model.setOrchestrator({ root: ROOT });
     addRunningAgent(model, WS_ROOT, ORCH, claude);
     addRunningAgent(model, WS_ROOT, HELPER, claude);
-    model.setOrchestratorAgent(ORCH);
+    model.setOrchestrator({ root: ROOT, agentId: ORCH });
 
     // A helper is a place in the Workspace's tree.
     model.selectContext({ kind: "agent", agentId: HELPER });
@@ -95,11 +95,11 @@ describe("the Orchestrator row's Workspace", () => {
 
   it("lands a close of its last helper on the Orchestrator row, not on its agent's pane", () => {
     const model = withRootOpen();
-    model.setOrchestratorRoot(ROOT);
+    model.setOrchestrator({ root: ROOT });
     addRunningAgent(model, WS_ROOT, ORCH, claude);
     addRunningAgent(model, WS_ROOT, HELPER, claude);
     addRunningAgent(model, WS_APP, OTHER, claude);
-    model.setOrchestratorAgent(ORCH);
+    model.setOrchestrator({ root: ROOT, agentId: ORCH });
     model.selectContext({ kind: "agent", agentId: HELPER });
     model.agentExited(HELPER);
     expect(model.selection).toEqual({
@@ -111,7 +111,7 @@ describe("the Orchestrator row's Workspace", () => {
 describe("a Workspace the person opened", () => {
   it("stays among the person's rows when it is managed, and under the Orchestrator row too", () => {
     const model = withRootOpen();
-    model.setOrchestratorRoot(ROOT);
+    model.setOrchestrator({ root: ROOT });
     // Opened by the orchestrator: not the person's.
     model.workspace(WS_APP)?.setPinned(false);
     model.setWorkspaceManaged(WS_APP, true);

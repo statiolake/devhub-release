@@ -152,33 +152,33 @@ const DOCKER_RUN: PackageRunner = {
 };
 
 /**
- * `project`: what it runs is the project's own, a script or an installed
+ * No runner: what it runs is the project's own, a script or an installed
  * program, and no package is fetched.
  */
 const COMMANDS: readonly (readonly [
   command: string,
-  runs: PackageRunner | "project",
+  runner?: PackageRunner,
 ])[] = [
   ["npx", NPX],
   ["npm exec", NPM_EXEC],
   ["npm x", NPM_EXEC],
-  ["npm run", "project"],
-  ["npm", "project"],
+  ["npm run"],
+  ["npm"],
   ["pnpx", PNPM_DLX],
   ["pnpm dlx", PNPM_DLX],
-  ["pnpm exec", "project"],
-  ["pnpm run", "project"],
-  ["pnpm", "project"],
+  ["pnpm exec"],
+  ["pnpm run"],
+  ["pnpm"],
   ["yarn dlx", YARN_DLX],
-  ["yarn exec", "project"],
-  ["yarn run", "project"],
-  ["yarn", "project"],
+  ["yarn exec"],
+  ["yarn run"],
+  ["yarn"],
   ["bunx", BUNX],
   ["bun x", BUNX],
-  ["bun run", "project"],
+  ["bun run"],
   ["uvx", UVX],
   ["uv tool run", UVX],
-  ["uv run", "project"],
+  ["uv run"],
   ["pipx run", PIPX_RUN],
   ["docker run", DOCKER_RUN],
   ["podman run", DOCKER_RUN],
@@ -192,7 +192,8 @@ export function takesValue(runner: PackageRunner, flag: string): boolean {
 }
 
 interface RunnerCalled {
-  readonly runs: PackageRunner | "project";
+  /** Absent: it runs the project's own. */
+  readonly runner?: PackageRunner;
   readonly rest: readonly string[];
 }
 
@@ -206,7 +207,7 @@ export function runnerOf(words: readonly string[]): RunnerCalled | undefined {
   const name = baseName(program);
   // The one of the most words: `npm exec` before `npm`.
   let best: (RunnerCalled & { readonly verbs: number }) | undefined;
-  for (const [command, runs] of COMMANDS) {
+  for (const [command, runner] of COMMANDS) {
     const [called, ...verbs] = command.split(" ");
     if (called !== name || (best !== undefined && best.verbs >= verbs.length))
       continue;
@@ -218,7 +219,12 @@ export function runnerOf(words: readonly string[]): RunnerCalled | undefined {
       rest.splice(at, 1);
       return true;
     });
-    if (found) best = { runs, rest, verbs: verbs.length };
+    if (found)
+      best = {
+        ...(runner === undefined ? {} : { runner }),
+        rest,
+        verbs: verbs.length,
+      };
   }
   return best;
 }

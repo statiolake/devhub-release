@@ -36,7 +36,7 @@ import {
   useFocusComposer,
 } from "./ConversationContext";
 import { ImageStrip } from "./EntryParts";
-import { PersonBubble } from "./UserView";
+import { ORIGIN_NOTES, PersonBubble } from "./UserView";
 import { ClockIcon, CloseIcon, EditIcon, SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { submitKeys } from "../../editor/page/personKeymap";
@@ -314,7 +314,7 @@ function PendingItem({
         <div className="conversation-user" data-origin={origin}>
           <ImageStrip images={message.images} />
           {draft === undefined ? (
-            <PersonBubble origin={origin}>
+            <PersonBubble note={ORIGIN_NOTES[origin]}>
               {message.text !== "" ? (
                 <Clip>
                   <SkillText text={message.text} />

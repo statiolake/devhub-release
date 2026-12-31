@@ -140,7 +140,7 @@ function withTroubleLeft(
   const apart = separated(file, one, now);
   return withTrouble(apart.file, {
     ...apart.trouble,
-    moved: { at: now, by: "devhub", reason: "タスクが閉じた" },
+    moved: { at: now, by: { kind: "devhub" }, reason: "タスクが閉じた" },
   });
 }
 

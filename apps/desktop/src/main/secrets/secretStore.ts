@@ -437,9 +437,9 @@ export class KeychainSecretStore implements StoreToMove {
 		const end = await this.#find(service, "-g");
 		if (end === undefined) return undefined;
 		const read = valueIn(end.stderr);
-		if ("problem" in read)
+		if (read.kind === "refused")
 			throw new Refusal(
-				`キーチェーンにある ${service} の値を読めませんでした（${read.problem}）。${VALUE_LEFT_ALONE}macOS の「キーチェーンアクセス」で中身を確かめ、要らなければ ${SECRETS_PAGE}で削除してから登録し直してください。`,
+				`キーチェーンにある ${service} の値を読めませんでした（${read.refusal}）。${VALUE_LEFT_ALONE}macOS の「キーチェーンアクセス」で中身を確かめ、要らなければ ${SECRETS_PAGE}で削除してから登録し直してください。`,
 			);
 		return read.value === "" ? undefined : read.value;
 	}

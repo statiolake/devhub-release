@@ -76,7 +76,10 @@ const pageNotice: Take<PageNoticeSaidWire> = noticeWith({
 
 export interface PageNoticePressWire
 	extends Pick<PageNoticeSaidWire, "page" | "key"> {
-	readonly press: number | "close";
+	readonly press:
+		| { readonly kind: "close" }
+		/** One of its `actions`. */
+		| { readonly kind: "action"; readonly index: number };
 }
 
 export const PAGE_NOTICE_CALLS = family(

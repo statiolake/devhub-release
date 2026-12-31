@@ -1,3 +1,4 @@
+import { ok, refused } from "../../../../model/result.js";
 import { signInCommand } from "../../../../model/providerWords.js";
 import type { AppServerAnswer } from "./askAppServer.js";
 import { usageRefused } from "../usageSource.js";
@@ -79,9 +80,9 @@ export class CodexUsageSource implements UsageSource {
 		const answer = this.#pending.wait(String(id));
 		this.child.send({ id, method, params });
 		const outcome = await answer;
-		if ("refusal" in outcome)
+		if (outcome.kind === "refused")
 			throw usageRefused("codex", method, outcome.refusal.message);
-		return outcome.result;
+		return outcome.value;
 	}
 
 	#line(line: string): void {
@@ -95,15 +96,11 @@ export class CodexUsageSource implements UsageSource {
 						`codex asked ${message.method}, which a usage reader does not answer`,
 					);
 				case "response":
-					return this.#pending.answer(String(message.id), {
-						result: message.result,
-					});
+					return this.#pending.answer(String(message.id), ok(message.result));
 				case "error":
 					return this.#pending.answer(
 						message.id === null ? "null" : String(message.id),
-						{
-							refusal: new Error(refusalWords(message)),
-						},
+						refused(new Error(refusalWords(message))),
 					);
 			}
 		} catch (failure) {

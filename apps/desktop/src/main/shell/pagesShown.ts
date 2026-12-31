@@ -25,7 +25,8 @@ import {
 	panesOfTab,
 	tabWith,
 } from "../../model/layoutShape.js";
-import { type ExtensionKey, isPageOf, type Page } from "../../model/page.js";
+import { isPageOf, type Page } from "../../model/page.js";
+import { type ExtensionKey } from "../../model/extensionKey.js";
 import { newPage, onePage, pageOf } from "../../model/workspacePages.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
@@ -286,10 +287,10 @@ export class PagesShown {
 		agentId: AgentId,
 	): Promise<void> {
 		const tree = this.#ports.layout();
-		const pane = await paneOfAgent(tree, workspaceId, agentId);
+		const paneId = await paneOfAgent(tree, workspaceId, agentId);
 		const pages = this.#ports.model().pages(workspaceId);
-		if (pane === undefined || pages.layout === undefined) return;
-		const around = tabWith(pages.layout, pane);
+		if (paneId === undefined || pages.layout === undefined) return;
+		const around = tabWith(pages.layout, paneId);
 		if (
 			around === undefined ||
 			panesOfTab(around).some(({ pageId }) =>
@@ -297,7 +298,7 @@ export class PagesShown {
 			)
 		)
 			return;
-		await tree.split(workspaceId, pane, "right", {
+		await tree.split(workspaceId, paneId, "right", {
 			focus: false,
 			what: {
 				kind: "existing",
@@ -410,7 +411,7 @@ export class PagesShown {
 		workspaceId: WorkspaceId,
 		window: NewTerminalTab,
 	): Promise<PaneId> {
-		const pane = await this.#ports.layout().newTab(workspaceId, {
+		const paneId = await this.#ports.layout().newTab(workspaceId, {
 			focus: true,
 			what: {
 				kind: "new",
@@ -423,7 +424,7 @@ export class PagesShown {
 			},
 		});
 		await this.showWorkspacePage(workspaceId, "terminal", { focus: true });
-		return pane;
+		return paneId;
 	}
 
 	/**

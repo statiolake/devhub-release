@@ -53,16 +53,16 @@ export const TARGET = anAgentId("aaaa1111-0000-4000-8000-000000000000");
 const SCREENED = anEscalationId(1);
 
 /** Of the first task (`task`), and of an escalation and a gate that are gone. */
-const forksOf = (task: TaskId): Readonly<Record<string, SessionContext>> => ({
-	[FORK]: { role: "handler", task, delivery: "fork-1" },
+const forksOf = (taskId: TaskId): Readonly<Record<string, SessionContext>> => ({
+	[FORK]: { role: "handler", taskId, delivery: "fork-1" },
 	[SCREENER]: {
 		role: "handler",
-		task,
-		escalation: SCREENED,
+		taskId,
+		escalationId: SCREENED,
 		screening: [SCREENED],
 		delivery: "fork-2",
 	},
-	[CHECKER]: { role: "gate-check", gate: aGateId(1), delivery: "fork-3" },
+	[CHECKER]: { role: "gate-check", gateId: aGateId(1), delivery: "fork-3" },
 });
 
 const terminal = parsePaneOrigin(

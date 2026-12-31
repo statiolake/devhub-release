@@ -508,8 +508,7 @@ export function requireEscalationTask(raw: unknown, what: string): TaskId {
 }
 
 /**
- * Required on a `suppress_event`, refused on any other. A subject: the event of
- * one pull request alone, by its URL.
+ * Required on a `suppress_event`, refused on any other.
  */
 export function checkSuppression(
   kind: EscalationKind,
@@ -522,12 +521,12 @@ export function checkSuppression(
   if (suppress === undefined) refuse(SUPPRESS_NEEDS);
   const unknown = suppressRefusal(suppress.event);
   if (unknown !== undefined) refuse(unknown);
-  const subject = suppress.subject.trim();
-  if (subject !== "" && parseGitHubItemUrl(subject)?.kind !== "pull")
+  const pull = suppress.pull?.trim();
+  if (pull !== undefined && parseGitHubItemUrl(pull)?.kind !== "pull")
     refuse(
-      `--pr ${JSON.stringify(subject)} は pull request の URL ではありません (${PULL_URL_FORM})。`,
+      `--pr ${JSON.stringify(pull)} は pull request の URL ではありません (${PULL_URL_FORM})。`,
     );
-  return { suppress: suppressionOf(suppress.event, subject)! };
+  return { suppress: suppressionOf(suppress.event, pull)! };
 }
 
 /** What is raised that is no step's approval. */

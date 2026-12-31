@@ -23,6 +23,8 @@ const ONLY_ALIKE: Readonly<Record<string, string>> = {
     "what an element is waited to be; the other what a page's loading is",
   "browserScript/worker.ts: Waiting = WaitingCall":
     "a script's operation, answered over its own port; the other an engine's or main's call",
+  "model/browserContainer.ts: BrowserContainer.of = GroupRosterAgent":
+    "an Agent, and a session's name among its own; the other an Agent and what it is called",
   "editor/session/buffers.ts: editBuffer.args = ShownBuffer":
     "a buffer to show, in the current window when none is named",
   "ipc/extensionBroker.ts: BrokerMethods.lsp/part/asked = BrokerMethods.lsp/part/request":

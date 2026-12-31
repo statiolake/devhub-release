@@ -258,7 +258,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
 
   return (
     <Picker
-      preview="rows"
+      preview={{ kind: "rows" }}
       title="移動"
       question={undefined}
       items={items}

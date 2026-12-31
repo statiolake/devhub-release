@@ -54,25 +54,25 @@ export function entryTree(
 ): EntryTree {
   const children = new Map<EntryId | null, TranscriptEntry[]>();
   for (const entry of transcript.entries) {
-    const parent = entryParent(entry);
-    let group = children.get(parent);
+    const parentId = entryParent(entry);
+    let group = children.get(parentId);
     if (!group) {
       group = [];
-      children.set(parent, group);
+      children.set(parentId, group);
     }
     group.push(entry);
   }
   const requests = new Map<EntryId, PendingRequest[]>();
   const unattached: PendingRequest[] = [];
   for (const request of transcript.requests) {
-    if (request.entry === undefined) {
+    if (request.entryId === undefined) {
       unattached.push(request);
       continue;
     }
-    let group = requests.get(request.entry);
+    let group = requests.get(request.entryId);
     if (!group) {
       group = [];
-      requests.set(request.entry, group);
+      requests.set(request.entryId, group);
     }
     group.push(request);
   }
@@ -83,10 +83,10 @@ export function entryTree(
       previous && sameList(previous.unattached, unattached)
         ? previous.unattached
         : unattached,
-    latestPlan: latestPlan(transcript)?.entry,
+    latestPlan: latestPlan(transcript)?.entryId,
     foreground: sameIds(
       previous?.foreground ?? NO_CALLS,
-      new Set(transcript.foregroundTasks.map((task) => task.call)),
+      new Set(transcript.foregroundTasks.map((task) => task.callId)),
     ),
   };
 }
@@ -97,8 +97,8 @@ export function lineage(
   id: EntryId,
 ): readonly EntryId[] {
   const entry = entries.find((each) => each.id === id);
-  const parent = entry === undefined ? null : entryParent(entry);
-  return parent === null ? [id] : [id, ...lineage(entries, parent)];
+  const parentId = entry === undefined ? null : entryParent(entry);
+  return parentId === null ? [id] : [id, ...lineage(entries, parentId)];
 }
 
 const NO_CALLS: ReadonlySet<EntryId> = new Set();
@@ -132,10 +132,10 @@ export function changedParts(
   };
   compare(before.children, after.children);
   compare(before.requests, after.requests);
-  for (const call of before.foreground)
-    if (!after.foreground.has(call)) changed.add(call);
-  for (const call of after.foreground)
-    if (!before.foreground.has(call)) changed.add(call);
+  for (const callId of before.foreground)
+    if (!after.foreground.has(callId)) changed.add(callId);
+  for (const callId of after.foreground)
+    if (!before.foreground.has(callId)) changed.add(callId);
   if (before.latestPlan !== after.latestPlan) {
     if (before.latestPlan !== undefined) changed.add(before.latestPlan);
     if (after.latestPlan !== undefined) changed.add(after.latestPlan);

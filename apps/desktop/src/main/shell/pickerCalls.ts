@@ -48,8 +48,8 @@ export function answerPickerCalls(
 	} = parts;
 	answerCalls(ipc, PICKER_CALLS, {
 		onModals: () => shellWindow().modals.shown(),
-		closeModal: (id, response) => {
-			shellWindow().modals.closeModal(id, response);
+		closeModal: (id, answer) => {
+			shellWindow().modals.closeModal(id, answer);
 		},
 		// Refused with words when the message is no longer there: an Agent that ended
 		// while its sheet stood is exactly the case a silent success would hide. The
@@ -99,8 +99,8 @@ export function answerPickerCalls(
 		missingAgentClis: () => agentProfiles.missingHere(),
 		listAgentSessions: (place, profileId) =>
 			pastSessions.listed(place, profileId),
-		previewAgentSession: (place, profileId, session, cwd) =>
-			pastSessions.preview(place, profileId, session, cwd),
+		previewAgentSession: (place, profileId, sessionId, cwd) =>
+			pastSessions.preview(place, profileId, sessionId, cwd),
 		resumeSessionElsewhere: async (request) => {
 			return (
 				(await worktreeResume.resumeElsewhereAnswered(request)) ?? {

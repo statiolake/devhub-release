@@ -51,7 +51,7 @@ export const changes = defineEx({
     const list = ctx.get(changeList);
     ctx.output(
       formatChanges(list, (pos) =>
-        describePlace(ctx, { buffer: ctx.buffer.id, pos }),
+        describePlace(ctx, { bufferId: ctx.buffer.id, pos }),
       ),
       ":changes",
     );

@@ -71,13 +71,13 @@ describe("the cause a wait shares", () => {
   it.each(ACTS)(
     "%s keeps failing: the cause it shares, else its own",
     (act) => {
-      for (const leader of [LEADER, undefined]) {
+      for (const leaderId of [LEADER, undefined]) {
         const shared: Partial<Record<TaskAct, Cause>> = {
           words: { kind: "no_leader" },
           read: { kind: "github" },
-          ...(leader ? {} : { leader_turn: { kind: "no_leader" } }),
+          ...(leaderId ? {} : { leader_turn: { kind: "no_leader" } }),
         };
-        expect(causeOf(retry(act), leader)).toEqual(shared[act]);
+        expect(causeOf(retry(act), leaderId)).toEqual(shared[act]);
       }
     },
   );

@@ -36,13 +36,13 @@ const TERMINAL = pageSurfaceKey(PAGE);
 function layTerminal(
 	model: AppModel,
 	workspaceId: WorkspaceId,
-	page: PageId,
+	pageId: PageId,
 ): void {
 	model.setPages(
 		workspaceId,
 		openPage(
 			model.pages(workspaceId),
-			{ id: page, content: { kind: "terminal", ptyId: aPtyId("pty1") } },
+			{ id: pageId, content: { kind: "terminal", ptyId: aPtyId("pty1") } },
 			{ kind: "tab", focus: true },
 		).now,
 	);

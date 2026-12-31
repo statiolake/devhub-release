@@ -101,7 +101,7 @@ describe("special marks", () => {
 
 describe("a file mark in another buffer", () => {
   const markIn2 = new Map([
-    ["A", { buffer: 2, pos: { lineNumber: 3, column: 2 } }],
+    ["A", { bufferId: 2, pos: { lineNumber: 3, column: 2 } }],
   ]);
 
   it("`A has the window show it, at the mark; the jump is on the list", () => {
@@ -122,7 +122,7 @@ describe("a file mark in another buffer", () => {
       column: 2,
     });
     expect(v.services?.state.get(jumpList, 1).entries.at(-1)).toEqual({
-      buffer: 1,
+      bufferId: 1,
       pos: { lineNumber: 1, column: 2 },
     });
   });
@@ -155,7 +155,7 @@ describe("a file mark in another buffer", () => {
     v.services?.state.set(
       fileMarks,
       1,
-      new Map([["A", { buffer: 9, pos: { lineNumber: 1, column: 1 } }]]),
+      new Map([["A", { bufferId: 9, pos: { lineNumber: 1, column: 1 } }]]),
     );
     v.keys("`A");
     expect(v.engine.lastFailed).toBe(true);

@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * What a git worktree needs from its dev container to still be a repository.
  * DevHub's own git runs on the machine and never needs this; a toolchain that
@@ -252,7 +253,7 @@ const noGitInside = (directory: string) =>
 export function planWorktreeMount(
 	facts: WorktreeFacts | undefined,
 	layout: ContainerLayout | undefined,
-	workspace?: WorkspaceOverride | NotPlaced,
+	workspace?: Result<WorkspaceOverride>,
 ): WorktreeMount {
 	if (facts === undefined || !isLinkedWorktree(facts)) {
 		return { kind: "none" };
@@ -302,20 +303,19 @@ export function planWorktreeMount(
 		containerDotGit: posix.join(layout.containerToplevel, ".git"),
 		...(workspace === undefined
 			? {}
-			: "unsupported" in workspace
-				? { note: workspace.unsupported }
-				: { workspace }),
+			: workspace.kind === "refused"
+				? { note: workspace.refusal }
+				: { workspace: workspace.value }),
 	} as const;
-	const mounts = mountable(() => [
-		quoted(facts.toplevel),
-		...upArguments(overlay),
-	]);
-	return "unsupported" in mounts
+	const mounts = mountable(() =>
+		ok([quoted(facts.toplevel), ...upArguments(overlay)]),
+	);
+	return mounts.kind === "refused"
 		? {
 				kind: "unsupported",
 				commonDir,
 				reason:
-					`${mounts.unsupported} So ${noGitInside(theGit)} ` +
+					`${mounts.refusal} So ${noGitInside(theGit)} ` +
 					`Take the " out of that path: rename the folder, or change the ` +
 					`path in the definition if it is the container's.`,
 			}
@@ -347,17 +347,12 @@ const bind = (source: string, target: string, ...options: string[]): string =>
 		...options,
 	].join(",");
 
-/** Of a worktree, or of a mount: why, as a sentence. */
-export interface NotPlaced {
-	readonly unsupported: string;
-}
-
-function mountable<T extends object>(make: () => T): T | NotPlaced {
+/** Refused: why it cannot be a mount, as a sentence. */
+function mountable<T>(make: () => Result<T>): Result<T> {
 	try {
 		return make();
 	} catch (failure: unknown) {
-		if (failure instanceof Unmountable)
-			return { unsupported: `${failure.message}.` };
+		if (failure instanceof Unmountable) return refused(`${failure.message}.`);
 		throw failure;
 	}
 }
@@ -494,10 +489,10 @@ function workspacePlan(
 	hostFolder: string,
 	{ toplevel, gitDir }: Pick<WorktreeFacts, "toplevel" | "gitDir">,
 	main: string,
-): WorkspaceOverride | NotPlaced {
+): Result<WorkspaceOverride> {
 	const sub = pathBelow(tidyPath(hostFolder), toplevel);
 	if (sub === undefined) {
-		return { unsupported: `${hostFolder} is not inside ${toplevel}.` };
+		return refused(`${hostFolder} is not inside ${toplevel}.`);
 	}
 	const mainFolder = posix.join(main, sub);
 	const asMain = (text: string): string => withFolder(text, mainFolder);
@@ -515,23 +510,21 @@ function workspacePlan(
 		const resolved = asMain(stated);
 		const bound = boundFolders(resolved);
 		if (bound === undefined) {
-			return {
-				unsupported:
-					`its workspaceMount (${stated}) is not a bind of a host folder, so ` +
+			return refused(
+				`its workspaceMount (${stated}) is not a bind of a host folder, so ` +
 					`DevHub leaves it as written and paths derived from the folder ` +
 					`name follow the worktree's (${posix.basename(toplevel)}).`,
-			};
+			);
 		}
 		const { source, target } = bound;
 		const from = tidyPath(source);
 		if (!isWithin(main, from)) {
-			return {
-				unsupported:
-					`its workspaceMount source (${source}) is neither the main ` +
+			return refused(
+				`its workspaceMount source (${source}) is neither the main ` +
 					`checkout (${main}) nor a folder above it, so DevHub cannot tell ` +
 					`where the worktree belongs and leaves it as written. Use ` +
 					"${localWorkspaceFolder} or a folder above it as the source.",
-			};
+			);
 		}
 		containerToplevel = landsAt(main, target, from);
 		if (from === main) {
@@ -541,18 +534,18 @@ function workspacePlan(
 			mounts = [bind(toplevel, containerToplevel)];
 		}
 	} else {
-		return { unsupported: "its workspaceMount is not a string." };
+		return refused("its workspaceMount is not a string.");
 	}
 	const workspaceFolder =
 		typeof folder === "string"
 			? asMain(folder)
 			: posix.join(containerToplevel, sub);
-	return {
+	return ok({
 		file: posix.join(gitDir, CONTAINER_OVERRIDE_FILE),
 		content: `${JSON.stringify({ ...raw, workspaceMount, workspaceFolder }, null, "\t")}\n`,
 		mounts,
 		containerToplevel,
-	};
+	});
 }
 
 /** For every `devcontainer` command, not `up` alone. */

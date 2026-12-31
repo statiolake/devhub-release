@@ -1067,41 +1067,52 @@ reads). An open row on the
 session that is broken (a failure on it, a Stop that did not finish) is
 stopped first and the session started afresh.
 
-### Choosing the model
+### Choosing the model and the effort
 
-An agent the orchestrator starts runs on the model its work needs, not
-always the profile's (often the strongest and dearest): `agent new`, `issue
-assign` and `agent resume` take `--model <name>` — Claude's aliases
-`haiku`, `sonnet`, `opus`, `fable`, or a full model id, passed through as it is
-(`model/agentModel.ts`). Only a Claude profile takes it; any other kind is
-refused, saying so, before anything starts (Codex has a `--model` of its
-own, but not these names, and a GUI Codex agent's model is chosen over its
-app-server: no mapping is safe).
+Whatever starts an Agent — `agent new`, `agent child`, `agent resume`, `issue
+assign`, `tab new` and `pane split` with `--kind agent` — goes by one rule:
 
-The model goes into the agent's profile snapshot in place of the profile's own
-(`model/agentModel.ts`). So a restart of DevHub and Restart Session, which start
-the snapshot again, keep it. That it was chosen is kept beside it
-(`AgentProfile.chosenModel`, `profile_chosen_model` in `state.json`): DevHub
-also names `[agents.claude] model` on the command line of a session whose
-profile names none (`model/cliDefaults.ts`), so the arguments alone cannot say
-whether `--model` was given. It is also written down under the agent's CLI
-session in `session-meta.json` (beside its metadata and management) whenever it
-differs from the profile's own, and a launch that resumes that session — `agent
-resume` (by session or `%T`), the picker's earlier sessions, Reopen Closed — is
-started on it again; the task keeps it too (`TaskAgent.model`). `agent resume
---model` is the one way to change it: a stronger model for an agent that failed
-or looped on a cheaper one.
+- `--profile` gives what the profile starts on: the model and effort its
+  arguments name, else `[agents.<cli>]`'s. `profile list` shows both.
+- `--model <name>` and `--effort <name>` each replace that one.
+- What cannot be right is refused before anything starts (`runsOnProblems`,
+  `model/agentModel.ts`), with the profiles to name instead: either flag on a
+  profile that is neither Claude's nor Codex's (DevHub has no way to start its
+  CLI on one), a model that is plainly the other CLI's (`opus` on Codex,
+  `gpt-…` on Claude), an effort Claude does not have. DevHub keeps no list of
+  model ids or of Codex's efforts, which differ by model: any other name goes to
+  the CLI as it is, and the CLI says so if it has none such.
 
-It is shown where the agent is: `agent list` (`model <m>`), `agent show` (its
-model, and where it came from as far as that is known: chosen with
-`--model`, the profile's, or else named by the profile, DevHub's default or
-the session it resumes, never a `--model` that was not given; `--json`
-`model`, `chosenModel` and `profileModel`), `profile list` (each Claude
-profile's own `model`). In the window a quiet badge follows an agent row's
-words only when its start chose its model (`AgentProfile.chosenModel`) — and a
-word after the agent's chip in a task's view; the row's tooltip says
-`モデル: <m>`. The charter
-and `worker_guide` say which member fits which work.
+Claude's models have the aliases `haiku`, `sonnet`, `opus` and `fable`; Codex's
+are named in full.
+
+Both go into the agent's profile snapshot in place of the profile's own
+(`withRunsOn`, `model/cliDefaults.ts`: Claude's `--model` / `--effort`, Codex's
+`-c model=…` / `-c model_reasoning_effort=…`). So a restart of DevHub and
+Restart Session, which start the snapshot again, keep them. That they were
+chosen is kept beside it (`AgentProfile.chosen`; `profile_chosen_model` and
+`profile_chosen_effort` in `state.json`): DevHub also names its default on the
+command line, so the arguments alone cannot say whether a flag was given. They
+are also written down under the agent's CLI session in `session-meta.json`
+(beside its metadata and management) — a Claude session's model whenever it
+differs from the profile's own — and a launch that resumes that session —
+`agent resume` (by session or `%T`), the picker's earlier sessions, Reopen
+Closed — is started on them again; the task keeps them too (`TaskAgent.model`,
+`TaskAgent.effort`). A child on its parent's profile is started on what was
+chosen for its parent. `agent resume --model` or `--effort` is the one way to
+change them: a stronger model for an agent that failed or looped on a cheaper
+one. Under another profile (`agent resume --profile`, `agent restart
+--profile`) nothing is carried over: the session goes on on that profile's.
+
+They are shown where the agent is: `agent list` (`model <m>`, `effort <e>`),
+`agent show` (each, and where it came from as far as that is known: chosen with
+its flag, the profile's, or else named by the profile, DevHub's default or the
+session it resumes, never a flag that was not given; `--json` `model`,
+`chosenModel`, `profileModel` and `effort`, `chosenEffort`, `profileEffort`). In
+the window a quiet badge follows an agent row's words only when its start chose
+one (`AgentProfile.chosen`) — and a word after the agent's chip in a task's view;
+the row's tooltip says `モデル: <m>` and `Effort: <e>`. The charter and
+`worker_guide` say which member fits which work.
 
 ## Workflows
 
@@ -5425,7 +5436,8 @@ switching it is the same choice); a member that is open switches in place
 with `agent restart <a> --profile <p>` (the same session and pane, a
 profile of the same CLI only; its running turn stops with it; the CLI is
 started in a host of its own under `<p>`'s variables, secrets and account,
-on `<p>`'s model, a model chosen with `--model` before not carried over;
+on `<p>`'s model and effort, ones chosen with `--model` and `--effort` before
+not carried over;
 a stopped task member is resumed the same way), which the
 leader may run on any member but one in direct talk, as `agent restart`. A member that hits its limit mid-run is
 handled by "Usage limits"; the next member, after
@@ -5666,7 +5678,7 @@ history, taken down when that saving ends.
 - **DevHub's own sessions are the leader's subagents.** A session DevHub
   starts for itself (`purpose=<role>`: a fork, a gate check, a `quick_text`
   step, the screener) has one place on screen, the conversation of the Agent
-  it was started for (`AppModel.parentOf`; `AgentSnapshot.parent`): the main
+  it was started for (`AppModel.parentOf`; `AgentSnapshot.parentId`): the main
   leader, or the one there is now when that one is gone. It has no tab, no
   row in the Sidebar and no entry in a picker, the tab order or Reopen
   Closed (`listedAgents`); starting it, its work, its question and its end
@@ -5692,7 +5704,7 @@ history, taken down when that saving ends.
 - **Which Workspace that is** is read, never stored: the orchestrator agent's
   Workspace while one is assigned, else the open Workspace on this Mac at
   `[orchestrator] root` (main resolves `~` and symlinks and tells the model,
-  `orchestrator_root_resolved`). Never Scratch. So a root that was already
+  `orchestrator_placed`). Never Scratch. So a root that was already
   open as an ordinary row — persisted by the earlier design, or opened by
   hand — becomes the Orchestrator row's on startup with no duplicate, and
   `state.json` is unchanged (an older DevHub reads it as an ordinary row).

@@ -59,7 +59,7 @@ export function go(
       }
       after.jumpTo(jumpOf(locations[0]), { split: options.split === true });
     },
-    { deadlineMs: DEADLINE_MS.short },
+    { deadline: { kind: "after", ms: DEADLINE_MS.short } },
   );
 }
 

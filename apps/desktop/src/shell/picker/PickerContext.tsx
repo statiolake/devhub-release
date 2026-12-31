@@ -318,8 +318,8 @@ export function PickerProvider({
       missingAgentClis: () => bridge.missingAgentClis(),
       listAgentSessions: (place, profileId) =>
         bridge.listAgentSessions(place, profileId),
-      previewAgentSession: (place, profileId, session, cwd) =>
-        bridge.previewAgentSession(place, profileId, session, cwd),
+      previewAgentSession: (place, profileId, sessionId, cwd) =>
+        bridge.previewAgentSession(place, profileId, sessionId, cwd),
       resumeSessionElsewhere: async (request) =>
         applyOpening(await bridge.resumeSessionElsewhere(request)),
 

@@ -8,8 +8,9 @@
  * engine still using it.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
-import { refused } from "../../model/result.js";
+import type { BufferStart } from "../../model/editorIds";
+import type { ExtensionKey } from "../../model/extensionKey.js";
+import { ok as found, refused } from "../../model/result.js";
 import type { EditorBridge } from "../../ipc/contract";
 import type { StepAgain } from "../session/afterWrites";
 import { emitJump } from "../core/run";
@@ -63,7 +64,12 @@ import { WindowViews } from "./windowViews";
 import { LineOwner, type LineOwnerTarget } from "./lineOwner";
 import { HeldTyping, type HeldTypingTarget } from "./heldTyping";
 import { BufferFiles, type BufferFilesTarget } from "./bufferFiles";
-import { hearRead, STILL_READING, type UnopenedFile } from "./files";
+import {
+  hearRead,
+  STILL_READING,
+  type Shown,
+  type UnopenedFile,
+} from "./files";
 import { BufferTexts, type BufferTextsTarget } from "./bufferTexts";
 import {
   EditorPersistence,
@@ -165,7 +171,11 @@ import {
 } from "../session/model";
 import type { PageId } from "../../model/ids";
 import { closeWindows, goToWindow, openWindow } from "../session/windows";
-import type { QuickPickRequestWire } from "../../ipc/quickPick";
+import {
+  type PickAnswer,
+  type QuickPickRequestWire,
+  rowOf,
+} from "../../ipc/quickPick";
 import type { EditorBackupWire } from "../../ipc/editorHotExit";
 import type {
   EditorFileReadWire,
@@ -199,7 +209,6 @@ import {
   lspHost,
   pageServerPorts,
   type ServersTarget,
-  rowChosen,
 } from "./languageServers";
 import { ExtensionDiagnostics } from "./diagnostics";
 import {
@@ -258,7 +267,7 @@ export interface EditorPagePorts
    * The whole set of `window`'s page notices, replacing the last (`[]` resolves
    * them).
    */
-  declareNotices(window: PageId, notices: readonly PageNotice[]): void;
+  declareNotices(windowId: PageId, notices: readonly PageNotice[]): void;
   /** Native: the id chosen, if any. */
   showMenu(request: ContextMenu): Promise<string | undefined>;
   /** In this Workspace's browser, as a clicked link. */
@@ -286,8 +295,8 @@ export interface EditorPagePorts
     large?: boolean,
   ): Promise<EditorFileReadWire>;
   containerName(): Promise<string | null>;
-  /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
-  ask(request: QuickPickRequestWire): Promise<number | string>;
+  /** A question in DevHub's quick pick. */
+  ask(request: QuickPickRequestWire): Promise<PickAnswer>;
   writeFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
   watchFiles(files: readonly FileRef[]): void;
   /** Whether anything shown here is git's to say something of (`gitMarks.ts`). */
@@ -409,7 +418,7 @@ export class EditorController {
 
   /** This Workspace's (`EditorSettingsWire.untrusted`). */
   private untrusted: string | undefined;
-  private readonly workspace: WorkspaceId;
+  private readonly workspaceId: WorkspaceId;
 
   constructor(
     private readonly windowsEl: HTMLElement,
@@ -419,7 +428,7 @@ export class EditorController {
     theme: EditorThemeWire,
     private readonly ports: EditorPagePorts,
   ) {
-    this.workspace = start.workspace;
+    this.workspaceId = start.workspaceId;
     this.views = new WindowViews(start.views);
     this.registry = builtinRegistry(hostPlatform()).with(
       extensionCommandEntries(this.extensions, start.commands, (repository) =>
@@ -432,7 +441,7 @@ export class EditorController {
       keymap: this.keymap,
       option: (name) => {
         const m = this.current();
-        return this.shared.options.get(name, m.lines, m.window);
+        return this.shared.options.get(name, m.lines, m.windowId);
       },
       devhubLine: (line) => this.line.devhubLines.owns(line),
     });
@@ -518,7 +527,7 @@ export class EditorController {
       event: (model, item, event) => {
         const m = this.windows.showing(model);
         if (m === undefined || item.server === undefined) return;
-        this.hosts.inlineEvent(m.buffer, item.server, {
+        this.hosts.inlineEvent(m.bufferId, item.server, {
           ...event,
           item: item.source as JsonValue,
         });
@@ -538,7 +547,7 @@ export class EditorController {
     // buffer (`docs/editor.md`).
     hub.fallback = (buffer) => {
       const m = this.windows.current;
-      return m?.buffer === buffer ? m.engine : undefined;
+      return m?.bufferId === buffer ? m.engine : undefined;
     };
     const options = new OptionStore(this.registry, {
       setRun: (name, value, language) =>
@@ -573,14 +582,14 @@ export class EditorController {
         lastSearch: () =>
           state.get(
             lastSearch,
-            currentWindowIfAny(this.store.state)?.buffer ?? 0,
+            currentWindowIfAny(this.store.state)?.bufferId ?? 0,
           )?.pattern,
         lastInserted: () => hub.engines.lastInserted,
         fileName: () => {
           const s = this.store.state;
           const entry = bufferOf(
             s,
-            (currentWindowIfAny(s) ?? { buffer: 0 }).buffer,
+            (currentWindowIfAny(s) ?? { bufferId: 0 }).bufferId,
           );
           return entry.file === undefined ? undefined : bufferName(s, entry);
         },
@@ -644,7 +653,7 @@ export class EditorController {
           return;
         }
         if (this.line.toLine([key])) return;
-        if (this.held.typed({ key })) return;
+        if (this.held.typed({ kind: "key", key })) return;
         const m = current();
         this.run(m, () => {
           m.engine.handleKey(key);
@@ -660,7 +669,7 @@ export class EditorController {
         }
         if (this.windows.asking()) return;
         if (this.line.toLine(typedText(text))) return;
-        if (this.held.typed({ commit: text })) return;
+        if (this.held.typed({ kind: "commit", text })) return;
         this.commits += 1;
         const m = current();
         this.run(m, () => {
@@ -690,22 +699,22 @@ export class EditorController {
    * (`UnreadWindows.tsx`), and nothing is typed in it or run on it
    * (`heldTyping.ts`, `elsewhere`).
    */
-  beingRead(buffer: BufferId): boolean {
-    return this.texts.models.get(buffer)?.beingRead === true;
+  beingRead(bufferId: BufferId): boolean {
+    return this.texts.models.get(bufferId)?.beingRead === true;
   }
 
-  unopened(buffer: BufferId): UnopenedFile | undefined {
-    return this.files.unopened(buffer);
+  unopened(bufferId: BufferId): UnopenedFile | undefined {
+    return this.files.unopened(bufferId);
   }
 
-  askedToRead(buffer: BufferId): boolean {
-    const status = this.texts.models.get(buffer)?.file?.status;
+  askedToRead(bufferId: BufferId): boolean {
+    const status = this.texts.models.get(bufferId)?.file?.status;
     return status?.kind === "loading" && status.asking === true;
   }
 
   /** Once its file is read. */
-  modelOf(buffer: BufferId): monaco.editor.ITextModel | undefined {
-    const loaded = this.texts.models.get(buffer);
+  modelOf(bufferId: BufferId): monaco.editor.ITextModel | undefined {
+    const loaded = this.texts.models.get(bufferId);
     return loaded?.textAbsent === undefined ? loaded?.model : undefined;
   }
 
@@ -713,11 +722,12 @@ export class EditorController {
    * Once its file is read: its model, or why it was not opened; nothing when it
    * is not loaded.
    */
-  async whenShown(
-    buffer: BufferId,
-  ): Promise<monaco.editor.ITextModel | UnopenedFile | undefined> {
-    await this.files.whenRead(buffer);
-    return this.modelOf(buffer) ?? this.unopened(buffer);
+  async whenShown(bufferId: BufferId): Promise<Shown | undefined> {
+    await this.files.whenRead(bufferId);
+    const model = this.modelOf(bufferId);
+    if (model !== undefined) return { kind: "model", model };
+    const file = this.unopened(bufferId);
+    return file && { kind: "unopened", file };
   }
 
   subscribe(listener: () => void): () => void {
@@ -779,8 +789,8 @@ export class EditorController {
 
   private shellSeq = 0;
 
-  private pathOf(buffer: BufferId) {
-    return machinePath(this.store.state.buffers.get(buffer));
+  private pathOf(bufferId: BufferId) {
+    return machinePath(this.store.state.buffers.get(bufferId));
   }
 
   private shellHost(mountedNow: () => Mounted | undefined): ShellHost {
@@ -851,8 +861,8 @@ export class EditorController {
     }
   }
 
-  whenRead(buffer: BufferId): Promise<void> {
-    return this.files.whenRead(buffer);
+  whenRead(bufferId: BufferId): Promise<void> {
+    return this.files.whenRead(bufferId);
   }
 
   /**
@@ -889,9 +899,9 @@ export class EditorController {
   runStep(step: SessionStep, asked?: StepAgain): Promise<void> {
     if (isFailed(step)) {
       const at =
-        asked?.window === undefined
+        asked?.windowId === undefined
           ? undefined
-          : this.windows.mounted.get(asked.window);
+          : this.windows.mounted.get(asked.windowId);
       if (step.unsaved !== undefined && asked !== undefined && at !== undefined)
         this.line.askUnsaved(step.unsaved, asked.again, at);
       else this.stepFailed(step.error ?? uncoded("実行できませんでした"));
@@ -906,14 +916,17 @@ export class EditorController {
     this.handedTo.clear();
     // The buffer's own last cursor is where the command was: noted last.
     for (const other of this.windows.mounted.values())
-      if (!ran.includes(other) && ran.some((r) => r.buffer === other.buffer))
+      if (
+        !ran.includes(other) &&
+        ran.some((r) => r.bufferId === other.bufferId)
+      )
         this.noteCursorsOf(other);
     for (const one of ran) {
       this.messages.note(one.engine);
       const error = this.messages.takeError();
       if (error !== undefined) this.line.sayError(error, one);
       const output = this.messages.takeOutput();
-      if (output !== undefined) this.showOutput(output, one.buffer);
+      if (output !== undefined) this.showOutput(output, one.bufferId);
       const info = this.messages.takeInfo();
       if (info !== undefined) this.say(info);
       this.showQuestion(one);
@@ -972,7 +985,7 @@ export class EditorController {
   }
 
   private isMounted(m: Mounted): boolean {
-    return this.windows.mounted.get(m.window) === m;
+    return this.windows.mounted.get(m.windowId) === m;
   }
 
   /**
@@ -981,10 +994,10 @@ export class EditorController {
    */
   private noteCursorsOf(m: Mounted): void {
     if (!this.isMounted(m)) return;
-    if (this.modelOf(m.buffer) === undefined) return;
+    if (this.modelOf(m.bufferId) === undefined) return;
     if (!showsStill(m, this.store.state, this.texts.models)) return;
     this.store.update((now) =>
-      noteCursors(now, m.window, placesOf(m.engine.cursors)),
+      noteCursors(now, m.windowId, placesOf(m.engine.cursors)),
     );
   }
 
@@ -1007,15 +1020,15 @@ export class EditorController {
       m = this.windows.current;
     }
     if (m === undefined || m === from) return undefined;
-    if (this.beingRead(m.buffer)) {
-      return {
-        error: uncoded(
-          `"${this.nameOf(m.buffer)}" は${STILL_READING}: 残りのキーは実行しません`,
+    if (this.beingRead(m.bufferId)) {
+      return refused(
+        uncoded(
+          `"${this.nameOf(m.bufferId)}" は${STILL_READING}: 残りのキーは実行しません`,
         ),
-      };
+      );
     }
     this.handedTo.add(m);
-    return { core: m.engine, services: m.services };
+    return found({ core: m.engine, services: m.services });
   }
 
   /** `session` with which loaded buffers' writes are queued or under way. */
@@ -1044,8 +1057,8 @@ export class EditorController {
     return m !== undefined && hasKeys(m.frame);
   }
 
-  setSlot(window: PageId, element: HTMLElement | undefined): void {
-    if (!this.windows.setSlot(window, element) || this.running) return;
+  setSlot(windowId: PageId, element: HTMLElement | undefined): void {
+    if (!this.windows.setSlot(windowId, element) || this.running) return;
     this.windows.reconcile(new Set());
     this.windows.layout();
     this.windows.syncActive();
@@ -1072,25 +1085,27 @@ export class EditorController {
     });
   }
 
-  /**
-   * A window for a place the tree is making: on `buffer`, else `from`'s, else a
-   * new empty one.
-   */
-  openWindowFor(window: PageId, args: NewEditorWindow): void {
+  /** A window for a place the tree is making. */
+  openWindowFor(windowId: PageId, args: NewEditorWindow): void {
     const files: ReturnType<typeof fileBufferAt> | undefined =
-      args.buffer === "files"
+      args.on?.kind === "files"
         ? withOwnBuffer(this.store.state, "files")
-        : args.file !== undefined
-          ? fileBufferAt(this.store.state, args.file)
+        : args.on?.kind === "file"
+          ? fileBufferAt(this.store.state, args.on)
           : undefined;
     const s = files?.session ?? this.store.state;
-    const buffer = files?.buffer ?? (args.buffer as BufferId | "new");
-    if (buffer !== undefined && buffer !== "new" && !s.buffers.has(buffer))
-      throw new Refusal(vimError.noBufferNumbered(buffer).words);
+    const on: BufferStart | undefined =
+      files !== undefined
+        ? { kind: "buffer", bufferId: files.bufferId }
+        : args.on?.kind === "buffer" || args.on?.kind === "new"
+          ? args.on
+          : undefined;
+    if (on?.kind === "buffer" && !s.buffers.has(on.bufferId))
+      throw new Refusal(vimError.noBufferNumbered(on.bufferId).words);
     if (args.fromId !== undefined && !s.windows.has(args.fromId))
       throw new Refusal("分割する元のエディタのペーンはもうありません");
-    const made = openWindow(s, window, {
-      ...(buffer === undefined ? {} : { buffer }),
+    const made = openWindow(s, windowId, {
+      ...(on === undefined ? {} : { on }),
       ...(args.fromId === undefined ? {} : { from: args.fromId }),
     });
     const place: SessionEffect[] =
@@ -1099,8 +1114,8 @@ export class EditorController {
         : [
             {
               type: "placeCursor",
-              buffer: files.buffer,
-              window,
+              bufferId: files.bufferId,
+              windowId,
               at: files.at,
               ...(files.to === undefined ? {} : { to: files.to }),
             },
@@ -1113,13 +1128,13 @@ export class EditorController {
    * the name of the first that was not written, whose reason is said here.
    */
   async saveFor(
-    windows: readonly PageId[] | undefined,
+    windowIds: readonly PageId[] | undefined,
   ): Promise<string | undefined> {
     const s = this.store.state;
     const buffers =
-      windows === undefined
+      windowIds === undefined
         ? [...s.buffers.keys()]
-        : new Set(windows.map((one) => windowOf(s, one).buffer));
+        : new Set(windowIds.map((one) => windowOf(s, one).bufferId));
     for (const buffer of buffers)
       if (
         isModified(bufferOf(this.store.state, buffer)) &&
@@ -1133,8 +1148,8 @@ export class EditorController {
    * The tree closed these windows' places. With `force`, a modified buffer no
    * window shows any more drops its changes.
    */
-  closeWindowsFor(windows: readonly PageId[], force: boolean): void {
-    this.apply(closeWindows(this.store.state, windows, force));
+  closeWindowsFor(windowIds: readonly PageId[], force: boolean): void {
+    this.apply(closeWindows(this.store.state, windowIds, force));
   }
 
   private sendPane(words: readonly string[]): PendingAnswer<void> {
@@ -1163,49 +1178,49 @@ export class EditorController {
         case "loadBuffer": {
           // Shown on the way and deleted by the same step (`:1,9bd`): the
           // session has it as it is now, without a text or not at all.
-          if (!isLoaded(this.store.state, effect.buffer)) break;
-          const loaded = this.texts.load(effect.buffer);
+          if (!isLoaded(this.store.state, effect.bufferId)) break;
+          const loaded = this.texts.load(effect.bufferId);
           this.store.update((now) =>
-            updateBuffer(now, effect.buffer, { text: loaded }),
+            updateBuffer(now, effect.bufferId, { text: loaded }),
           );
           this.persistence.restoreUntitled(
             loaded,
-            bufferOf(this.store.state, effect.buffer),
+            bufferOf(this.store.state, effect.bufferId),
           );
           if (loaded.file) this.files.readFile(loaded);
           break;
         }
         case "unloadBuffer":
-          this.texts.unload(effect.buffer);
-          this.opened.delete(effect.buffer);
-          this.files.unloaded(effect.buffer);
-          this.persistence.unloaded(effect.buffer);
+          this.texts.unload(effect.bufferId);
+          this.opened.delete(effect.bufferId);
+          this.files.unloaded(effect.bufferId);
+          this.persistence.unloaded(effect.bufferId);
           break;
         case "wipeBuffer":
-          this.views.wiped(effect.buffer);
+          this.views.wiped(effect.bufferId);
           break;
         case "openWindow": {
           if (effect.from === undefined) break;
-          this.shared.options.copyWindow(effect.from, effect.window);
+          this.shared.options.copyWindow(effect.from, effect.windowId);
           this.views.copy(
             effect.from,
-            effect.window,
+            effect.windowId,
             this.windows.mounted.get(effect.from),
           );
           break;
         }
         case "closeWindow":
-          this.views.closed(effect.window);
-          closed.add(effect.window);
+          this.views.closed(effect.windowId);
+          closed.add(effect.windowId);
           break;
         case "writeBuffer":
-          void this.files.writeOwn(effect.buffer, effect.force);
+          void this.files.writeOwn(effect.bufferId, effect.force);
           break;
         case "reloadBuffer":
-          this.files.readFileAgain(effect.buffer, effect.encoding);
+          this.files.readFileAgain(effect.bufferId, effect.encoding);
           break;
         case "listText":
-          this.texts.replaceListText(effect.buffer);
+          this.texts.replaceListText(effect.bufferId);
           break;
         case "writeFile":
           this.files.writeElsewhere(effect);
@@ -1220,7 +1235,7 @@ export class EditorController {
           restart = true;
           break;
         case "placeCursor":
-          this.opened.set(effect.buffer, effect);
+          this.opened.set(effect.bufferId, effect);
           placements.push(effect);
           break;
       }
@@ -1267,7 +1282,14 @@ export class EditorController {
     on: WindowEditor,
     now: () => Mounted | undefined,
   ): EngineParts {
-    const { window, buffer, editor, view, lines, model } = on;
+    const {
+      windowId: window,
+      bufferId: buffer,
+      editor,
+      view,
+      lines,
+      model,
+    } = on;
     const cursors = this.startCursors(window, lines);
     const menu = windowMenu(
       editor,
@@ -1280,6 +1302,7 @@ export class EditorController {
           apply: (edits) =>
             this.applyWorkspaceEdit([
               {
+                kind: "edit",
                 file: this.files.fileOf(buffer),
                 // They were found to be for the text as it is now.
                 version: this.hosts.version(buffer),
@@ -1372,7 +1395,7 @@ export class EditorController {
       gitLines: { changes: () => this.git.changesOf(lines.id) },
       cursors,
       arriving: this.arrivesAt(window, lines, cursors),
-      window,
+      windowId: window,
       elsewhere: () => {
         const m = now();
         return m && this.elsewhere(m);
@@ -1386,8 +1409,8 @@ export class EditorController {
         // Keys typed meanwhile that the window it left current could not
         // take (`gd` into a file being read): as typed there (`HeldTyping.typed`).
         for (const input of m.engine.leftHeld()) {
-          if ("key" in input) this.target.handleKey(input.key);
-          else this.target.handleCommit(input.commit);
+          if (input.kind === "key") this.target.handleKey(input.key);
+          else this.target.handleCommit(input.text);
         }
       },
       language: {
@@ -1423,7 +1446,7 @@ export class EditorController {
   }
 
   private windowOpened(m: Mounted): void {
-    const { window, frame, editor, view, engine, lines } = m;
+    const { windowId: window, frame, editor, view, engine, lines } = m;
     // A press on words that can be selected leaves the focus it moves here,
     // where the keys are heard too: in the editor's own field, the selection
     // the press starts would be the field's. Released with nothing selected,
@@ -1503,10 +1526,10 @@ export class EditorController {
    * made (`arrivesAt`).
    */
   private placeCursor(e: PlaceOpened): void {
-    const m = e.window && this.windows.mounted.get(e.window);
+    const m = e.windowId && this.windows.mounted.get(e.windowId);
     if (!m || !showsStill(m, this.store.state, this.texts.models)) return;
-    if (this.beingRead(m.buffer)) return;
-    this.opened.delete(e.buffer);
+    if (this.beingRead(m.bufferId)) return;
+    this.opened.delete(e.bufferId);
     this.placeIn(m, e);
   }
 
@@ -1532,9 +1555,9 @@ export class EditorController {
 
   private selectArrived(): void {
     if (this.running) return;
-    for (const [window, place] of this.selecting.splice(0)) {
-      const m = this.windows.mounted.get(window);
-      if (m?.buffer === place.buffer) this.placeIn(m, place);
+    for (const [windowId, place] of this.selecting.splice(0)) {
+      const m = this.windows.mounted.get(windowId);
+      if (m?.bufferId === place.bufferId) this.placeIn(m, place);
     }
   }
 
@@ -1543,7 +1566,7 @@ export class EditorController {
    * opened.
    */
   private arrivesAt(
-    window: PageId,
+    windowId: PageId,
     lines: EngineBuffer,
     cursors: CursorPlaces | undefined,
   ): boolean {
@@ -1551,7 +1574,7 @@ export class EditorController {
     if (
       place === undefined ||
       cursors === undefined ||
-      (place.window !== undefined && place.window !== window) ||
+      (place.windowId !== undefined && place.windowId !== windowId) ||
       this.beingRead(lines.id) ||
       comparePos(
         primaryOf(cursors).head,
@@ -1560,13 +1583,13 @@ export class EditorController {
     )
       return false;
     this.opened.delete(lines.id);
-    if (place.to !== undefined) this.selecting.push([window, place]);
+    if (place.to !== undefined) this.selecting.push([windowId, place]);
     return true;
   }
 
   /** `window`'s engine hears the jump from its primary cursor (Vim's setpcmark). */
-  markJump(window: PageId): void {
-    const m = this.windows.mounted.get(window);
+  markJump(windowId: PageId): void {
+    const m = this.windows.mounted.get(windowId);
     if (!m) return;
     const from = primaryOf(m.engine.cursors).head;
     this.run(m, () => {
@@ -1576,10 +1599,10 @@ export class EditorController {
 
   /** Clamped to its text: a file may have changed. */
   private startCursors(
-    window: PageId,
+    windowId: PageId,
     lines: EngineBuffer,
   ): CursorPlaces | undefined {
-    const kept = cursorsFor(this.store.state, window);
+    const kept = cursorsFor(this.store.state, windowId);
     if (!kept) return undefined;
     const cursors = kept.cursors.map((c) => ({
       head: clampPos(lines, c.head, "normal"),
@@ -1600,18 +1623,18 @@ export class EditorController {
   }
 
   /** Written whichever window is current. */
-  private saveBuffer(buffer: BufferId): Promise<boolean> {
-    const step = writeOwnFile(this.store.state, buffer, false);
+  private saveBuffer(bufferId: BufferId): Promise<boolean> {
+    const step = writeOwnFile(this.store.state, bufferId, false);
     if (step.error !== undefined) {
       this.stepFailed(step.error);
       return Promise.resolve(false);
     }
-    return this.files.writeOwn(buffer, false);
+    return this.files.writeOwn(bufferId, false);
   }
 
-  private nameOf(buffer: BufferId): string {
+  private nameOf(bufferId: BufferId): string {
     const s = this.store.state;
-    return bufferName(s, bufferOf(s, buffer));
+    return bufferName(s, bufferOf(s, bufferId));
   }
 
   /** The file tree or a picker has the keys (`mount.tsx` sets it). */
@@ -1642,7 +1665,7 @@ export class EditorController {
           rows: request.rows,
           own: true,
         });
-        return rowChosen(answer, request.rows);
+        return rowOf(answer);
       }),
     input: (request) =>
       askLater("quick pick", async () => {
@@ -1653,7 +1676,7 @@ export class EditorController {
           input: { default: request.default },
           own: true,
         });
-        return typeof answer === "string" ? answer : undefined;
+        return answer.kind === "typed" ? answer.text : undefined;
       }),
   };
 
@@ -1667,8 +1690,8 @@ export class EditorController {
       apply: (step) => this.apply(step),
       runStep: (step) => this.runStep(step),
       textWindow: () => this.textWindow(),
-      markJump: (window) => {
-        this.markJump(window);
+      markJump: (windowId) => {
+        this.markJump(windowId);
       },
       say: (text) => {
         this.say(text);
@@ -1683,7 +1706,7 @@ export class EditorController {
       applyEdit: (edit) => this.applyWorkspaceEdit(edit),
       openLink: (url) => this.ports.openLink(url),
       extensionDiagnostics: () => this.extensionDiagnostics.files(),
-      lspInfo: () => this.documents.info(this.current().buffer),
+      lspInfo: () => this.documents.info(this.current().bufferId),
     };
   }
 
@@ -1704,10 +1727,10 @@ export class EditorController {
       },
       options: this.shared.options,
       ports: this.ports,
-      drawn: (window) => this.windows.drawn(window),
-      inView: (window) =>
-        this.places.onScreen(window) && this.windows.visible(window),
-      currentBuffer: () => this.windows.current?.buffer,
+      drawn: (windowId) => this.windows.drawn(windowId),
+      inView: (windowId) =>
+        this.places.onScreen(windowId) && this.windows.visible(windowId),
+      currentBuffer: () => this.windows.current?.bufferId,
       sayCannot: (text) => {
         this.sayCannot(text);
       },
@@ -1722,7 +1745,7 @@ export class EditorController {
         this.runStep(
           place === undefined
             ? step
-            : andThen(step, (s) => ok(s, [{ ...place, buffer: into }])),
+            : andThen(step, (s) => ok(s, [{ ...place, bufferId: into }])),
         );
       },
       askContainerName: () => {
@@ -1981,8 +2004,8 @@ export class EditorController {
       },
       // A float is its window's: with the window's tab behind another, it
       // is not shown over that tab.
-      drawn: (window) =>
-        this.windows.drawn(window) && this.places.onScreen(window),
+      drawn: (windowId) =>
+        this.windows.drawn(windowId) && this.places.onScreen(windowId),
       redraw: () => {
         this.redraw();
       },
@@ -2054,10 +2077,10 @@ export class EditorController {
       askUnsaved: (buffer, ask) => {
         this.files.askUnsaved(buffer, ask);
       },
-      goTo: (window) => {
+      goTo: (windowId) => {
         const s = this.store.state;
-        if (s.current !== window && s.windows.has(window))
-          this.apply(goToWindow(s, window));
+        if (s.current !== windowId && s.windows.has(windowId))
+          this.apply(goToWindow(s, windowId));
       },
       reportRaw: (what, failure) => {
         this.reportRaw(what, failure);
@@ -2084,7 +2107,7 @@ export class EditorController {
         const text = extensionInfoText(await this.extensions.info(repository));
         this.showOutputNow(
           { command: extensionRowId(repository, { kind: what }), text },
-          this.current().buffer,
+          this.current().bufferId,
         );
         return;
       }
@@ -2094,7 +2117,7 @@ export class EditorController {
           command: extensionRowId(repository, { kind: what }),
           text: extensionLogText(repository, lines),
         },
-        this.current().buffer,
+        this.current().bufferId,
       );
     } catch (failure: unknown) {
       this.report({
@@ -2197,24 +2220,24 @@ export class EditorController {
       load: (path) => {
         const added = addBuffer(this.store.state, machineFile(path));
         const effects: SessionEffect[] = [];
-        const session = ensureLoaded(added.session, added.buffer, effects);
+        const session = ensureLoaded(added.session, added.bufferId, effects);
         const read = new Promise<BufferId>((resolve, reject) => {
-          const loaded = this.texts.models.get(added.buffer);
+          const loaded = this.texts.models.get(added.bufferId);
           if (loaded && !loaded.beingRead && !effects.length) {
             hearRead(loaded.file, {
               resolve: () => {
-                resolve(added.buffer);
+                resolve(added.bufferId);
               },
               reject,
             });
             return;
           }
-          this.files.awaitRead(added.buffer, {
+          this.files.awaitRead(added.bufferId, {
             // It may be the file of another buffer (`joinBuffer`).
             resolve: () => {
               resolve(
                 bufferOfFile(this.store.state, machineFile(path)) ??
-                  added.buffer,
+                  added.bufferId,
               );
             },
             reject,
@@ -2291,10 +2314,14 @@ export class EditorController {
   }
 
   /** The keyboard was placed on a window's place. */
-  private focusFrame(window: PageId): void {
+  private focusFrame(windowId: PageId): void {
     const s = this.store.state;
-    if (s.current !== window && s.windows.has(window) && !this.windows.asking())
-      this.apply(goToWindow(s, window, { place: false }));
+    if (
+      s.current !== windowId &&
+      s.windows.has(windowId) &&
+      !this.windows.asking()
+    )
+      this.apply(goToWindow(s, windowId, { place: false }));
     this.focus();
   }
 
@@ -2355,11 +2382,11 @@ export class EditorController {
    * `window`.
    */
   private async openEditMenu(
-    window: PageId,
+    windowId: PageId,
     pos: Pos | undefined,
     at: Point,
   ): Promise<void> {
-    const m = this.windows.mounted.get(window);
+    const m = this.windows.mounted.get(windowId);
     if (!m) return;
     const { mode } = m.engine;
     if (
@@ -2376,7 +2403,7 @@ export class EditorController {
     }
     const items = editMenu({
       mode: m.engine.mode,
-      modifiable: isChangeable(this.store.state, m.buffer),
+      modifiable: isChangeable(this.store.state, m.bufferId),
       provides: (feature) =>
         m.services.language?.features?.provides(feature) ?? false,
       keysOf: (kind, id) => this.keysOf(kind, id),
@@ -2395,15 +2422,15 @@ export class EditorController {
     });
     const item = items.find((one) => one.id === chosen);
     if (!item || !this.isMounted(m)) return;
-    if (this.current() !== m) this.goToWindowOf(window);
+    if (this.current() !== m) this.goToWindowOf(windowId);
     // A paste reads the system clipboard first: the page's copy can lag it.
     if (item.id === guiPaste.id) await this.clipboard.refresh();
     // The buffer has the keys only when nothing else has them by now.
     if (this.waitsForKey() || this.line.lineOpen()) return;
     // Read again since the menu opened: its model is an empty stand-in.
-    if (this.beingRead(m.buffer)) {
+    if (this.beingRead(m.bufferId)) {
       this.say(
-        `"${this.nameOf(m.buffer)}" は${STILL_READING}。読み込みが終わってから、もう一度選んでください`,
+        `"${this.nameOf(m.bufferId)}" は${STILL_READING}。読み込みが終わってから、もう一度選んでください`,
       );
       return;
     }
@@ -2417,8 +2444,8 @@ export class EditorController {
     return this.windows.asking() !== undefined || this.line.giveBackFocus();
   }
 
-  private toWindow(window: PageId): void {
-    this.apply(goToWindow(this.store.state, window, { place: false }));
+  private toWindow(windowId: PageId): void {
+    this.apply(goToWindow(this.store.state, windowId, { place: false }));
   }
 
   /**
@@ -2426,9 +2453,9 @@ export class EditorController {
    * current, as a click into its text makes it. The tree hears the press on its
    * place (`PageApp`).
    */
-  goToWindowOf(window: PageId): void {
+  goToWindowOf(windowId: PageId): void {
     if (this.pressTaken()) return;
-    if (this.store.state.current !== window) this.toWindow(window);
+    if (this.store.state.current !== windowId) this.toWindow(windowId);
     this.focus();
   }
 
@@ -2441,10 +2468,10 @@ export class EditorController {
    * said.
    */
   setSettingLayers(layers: EditorSettingsWire): void {
-    this.untrusted = layers.untrusted[this.workspace];
+    this.untrusted = layers.untrusted[this.workspaceId];
     // The extensions' settings from this Workspace's tree, over the
     // person's: one fact per key, so this Workspace's values replace them.
-    const own = layers.workspaces[this.workspace];
+    const own = layers.workspaces[this.workspaceId];
     const file = own === undefined ? layers.file : layered(layers.file, own);
     const refused = this.shared.options.setLayers({
       declarations: layers.declarations,
@@ -2453,7 +2480,7 @@ export class EditorController {
       runRevision: layers.runRevision,
     });
     // One Workspace's Editors read the same layers, so they say it alike.
-    const key = `settings:${this.workspace}`;
+    const key = `settings:${this.workspaceId}`;
     if (refused.length === 0) this.notices.resolve(key);
     else
       this.report({

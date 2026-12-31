@@ -4,6 +4,7 @@
  * asked for once something is typed and stopped when the question goes.
  */
 
+import { lineTyped, type PickAnswer } from "../../ipc/quickPick";
 import type { WorkspaceId } from "../../model/ids";
 import { LISTING_FILES, nothingTyped } from "../../model/picker";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -16,7 +17,7 @@ import { shellBridge } from "../window/bridge";
 
 /** A file of the Workspace: choosing it answers its path. */
 interface FileRow extends PickerItem {
-  readonly answer: string;
+  readonly answer: PickAnswer;
 }
 
 interface Listing {
@@ -40,7 +41,7 @@ function heard(now: Listing, event: EditorSearchEventWire): Listing {
           ...event.paths.map(
             (path): FileRow => ({
               ...fileRow(path),
-              answer: path,
+              answer: lineTyped(path),
               below: true,
               needsQuery: true,
             }),

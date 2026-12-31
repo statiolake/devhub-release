@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { agentMarked } from "../../model/condition.js";
 import { itemAt } from "../../model/github.testKit.js";
@@ -93,7 +94,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now());
 			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
 			expect(run.service.memberWords.extensionRecipient(OTHER)).toMatchObject({
-				task: task.id,
+				taskId: task.id,
 				id: WORKER,
 			});
 			expect(
@@ -136,7 +137,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	describe("a member by its presence (holderOf: read off the open agents alone)", () => {
-		const worker = followed(WORKER, { name: "fix", session: sessionId("s1") });
+		const worker = followed(WORKER, {
+			name: "fix",
+			sessionId: sessionId("s1"),
+		});
 		const toMember = (run: ReturnType<typeof world>, words: string) =>
 			toldTo(run, WORKER, words);
 		const listed = (run: ReturnType<typeof world>) => agentIn(run, WORKER);
@@ -273,7 +277,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				const run = world({
 					worker: {
 						status: "working",
-						...(session === undefined ? {} : { session }),
+						...(session === undefined ? {} : { sessionId: session }),
 					},
 					resumeMember: () =>
 						how === "resume refused"
@@ -282,7 +286,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				});
 				const task = taskWithMember(run, { title: "落ちる" });
 				if (session !== undefined)
-					observeAll(run, [followed(WORKER, { name: "fix", session })]);
+					observeAll(run, [
+						followed(WORKER, { name: "fix", sessionId: session }),
+					]);
 				run.service.observe();
 				await nextMoment();
 				// Closed mid-turn: its agent is gone from the roster.
@@ -630,9 +636,11 @@ describe("a terminal agent", () => {
 		const run = withTerminalMember();
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
-		const report = (await run.service.endings.finishTask(task.id, {
-			markdown: REVIEW_BODY,
-		}))!.escalation!;
+		const report = declaredOf(
+			await run.service.endings.finishTask(task.id, {
+				markdown: REVIEW_BODY,
+			}),
+		);
 		expect(report.kind).toBe("done");
 		run.service.observe();
 		expect(run.service.escalations.byId(report.id)?.withdrawn).toBeUndefined();
@@ -652,9 +660,11 @@ describe("a terminal agent", () => {
 		run.service.escalations.recheck();
 		expect(troubleOpen(run.service.troubles.trouble(trouble.id)!)).toBe(true);
 		run.service.troubles.handleTrouble(trouble.id, "close");
-		const again = (await run.service.endings.finishTask(task.id, {
-			markdown: REVIEW_BODY,
-		}))!.escalation!;
+		const again = declaredOf(
+			await run.service.endings.finishTask(task.id, {
+				markdown: REVIEW_BODY,
+			}),
+		);
 		await run.service.answers.give(again.id, "完了", "完了");
 		await nextMoment();
 		expect(run.service.taskFinished(task.id)).toBe(true);
@@ -664,9 +674,11 @@ describe("a terminal agent", () => {
 		const run = withTerminalMember();
 		const task = run.service.tasks.newTask({ title: "移行" });
 		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
-		const report = (await run.service.endings.finishTask(task.id, {
-			markdown: REVIEW_BODY,
-		}))!.escalation!;
+		const report = declaredOf(
+			await run.service.endings.finishTask(task.id, {
+				markdown: REVIEW_BODY,
+			}),
+		);
 		run.service.observe();
 		await run.service.answers.give(report.id, "直してほしい", "直してほしい");
 		await nextMoment();
@@ -720,14 +732,14 @@ describe("an agent going on with a member's session from the window, before obse
 	const setup = (ports: Partial<OrchestratorServicePorts> = {}) => {
 		const run = world({ ports });
 		const task = taskWithMember(run, { title: "続き" });
-		observeAll(run, [followed(WORKER, { session: sessionId("s-1") })]);
+		observeAll(run, [followed(WORKER, { sessionId: sessionId("s-1") })]);
 		closeIn(run, WORKER);
 		run.agents.push(
 			aWorldAgent(NEXT, {
 				name: "B",
 				managed: true,
 				kind: "claude",
-				session: sessionId("s-1"),
+				sessionId: sessionId("s-1"),
 			}),
 		);
 		return { run, task };

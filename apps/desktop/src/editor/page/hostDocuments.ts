@@ -66,15 +66,15 @@ export class HostDocuments {
     return undefined;
   }
 
-  info(buffer: BufferId): LspInfoView {
+  info(bufferId: BufferId): LspInfoView {
     const s = this.editor.session;
     return {
-      buffer: bufferName(s, bufferOf(s, buffer)),
+      buffer: bufferName(s, bufferOf(s, bufferId)),
       ...this.editor.hosts.standing.view(
-        buffer,
-        this.editor.texts.models.get(buffer)?.model.getLanguageId() ??
+        bufferId,
+        this.editor.texts.models.get(bufferId)?.model.getLanguageId() ??
           PLAIN_TEXT,
-        this.unsent(buffer),
+        this.unsent(bufferId),
       ),
     };
   }
@@ -116,10 +116,10 @@ export class HostDocuments {
    * Where a server's gate (`enabledBy`) is set `false`; `undefined` while it is
    * `true` (or not declared yet: no extension's settings have come).
    */
-  private gateOff(key: string, buffer: BufferId): string | undefined {
+  private gateOff(key: string, bufferId: BufferId): string | undefined {
     const { options } = this.editor;
     if (options.find(key) === undefined) return undefined;
-    const resolved = options.resolveIn(key, buffer);
+    const resolved = options.resolveIn(key, bufferId);
     if (resolved === undefined || resolved.value !== false) return undefined;
     return settingSourceLabel(key, resolved);
   }
@@ -133,7 +133,7 @@ export class HostDocuments {
     if (rpc === undefined) return;
     const m = this.editor.windows.current;
     const entry =
-      m === undefined ? undefined : this.editor.session.buffers.get(m.buffer);
+      m === undefined ? undefined : this.editor.session.buffers.get(m.bufferId);
     let active: ActiveEditorWire | null = null;
     const path = machinePath(entry);
     if (m !== undefined && entry?.kind === "file" && path !== undefined) {
@@ -143,7 +143,7 @@ export class HostDocuments {
         languageId: m.model.getLanguageId(),
         // The hosts' version (`PageHosts.version`), the one `editor.edit`
         // is checked against; 0 for a buffer they do not have (large file).
-        version: this.editor.hosts.version(m.buffer) ?? 0,
+        version: this.editor.hosts.version(m.bufferId) ?? 0,
         selections: primaryFirst(m.engine.cursors).map((c) =>
           isVisual(mode)
             ? asOneRange(m.model, selectedIn(m, c, mode))
@@ -172,8 +172,8 @@ export class HostDocuments {
     for (const setting of options.extensionSettings()) {
       const resolved = options.resolveIn(
         setting.key,
-        shown.buffer,
-        shown.window,
+        shown.bufferId,
+        shown.windowId,
       );
       if (resolved !== undefined)
         out[setting.key] = {

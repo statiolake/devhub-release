@@ -37,7 +37,7 @@ export type BrowserContainer =
        * An Agent's, and its name in that Agent's namespace; absent: the
        * person's.
        */
-      readonly of?: { readonly agent: AgentId; readonly name: string };
+      readonly of?: { readonly agentId: AgentId; readonly name: string };
     }
   | {
       readonly kind: "local";
@@ -79,7 +79,7 @@ export function takesNewTabs(container: BrowserContainer): boolean {
 }
 
 export function ownerOf(container: BrowserContainer): AgentId | undefined {
-  return container.kind === "secret" ? container.of?.agent : undefined;
+  return container.kind === "secret" ? container.of?.agentId : undefined;
 }
 
 export function inReach(
@@ -126,7 +126,7 @@ export function containerLabel(
           short: `プライベート ${String(container.number)}`,
           full: `プライベートコンテナ ${String(container.number)}: このタブの内容は何も残らない`,
         };
-      const { agent, name } = container.of;
+      const { agentId: agent, name } = container.of;
       return {
         short: `${owner ?? agent}:${name}`,
         full: `${owner ?? agent} のプライベートコンテナ ${name}: このタブの内容は何も残らず、このエージェントが終わると閉じる`,

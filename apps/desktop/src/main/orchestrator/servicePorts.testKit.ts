@@ -66,7 +66,7 @@ export function serviceWith(
 		devhubVersion: nothing,
 		activity: nothing,
 		transcript: () => Promise.resolve(undefined),
-		lastWords: () => "gone",
+		lastWords: () => ({ kind: "gone" }),
 		// On: a launch starts off (`LAUNCH_MODE`), and most tests are about
 		// what an Orchestrator that runs does.
 		mode: "full",
@@ -117,8 +117,8 @@ export function serviceWith(
 					: given.agent(id);
 			return said && open.one(said);
 		},
-		declining: (agentId, request) => {
-			open.agent(agentId)?.declineQuestion(request);
+		declining: (agentId, requestId) => {
+			open.agent(agentId)?.declineQuestion(requestId);
 		},
 	});
 	service.begin();

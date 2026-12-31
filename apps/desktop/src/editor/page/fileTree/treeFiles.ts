@@ -3,9 +3,10 @@
  * does with them"), the questions they ask, and the tree's own clipboard.
  */
 
+import { rowOf } from "../../../ipc/quickPick";
 import { failureText } from "../../../model/failure";
 import { fileManager } from "../../../model/machineName";
-import type { QuickPickRequestWire } from "../../../ipc/quickPick";
+import type { PickAnswer, QuickPickRequestWire } from "../../../ipc/quickPick";
 import type {
   EditorPathDoneWire,
   EditorTreeDoneWire,
@@ -278,7 +279,7 @@ export class TreeFiles {
   }
 
   /** For the person's key or row. */
-  private async ask(request: QuickPickRequestWire): Promise<number | string> {
+  private async ask(request: QuickPickRequestWire): Promise<PickAnswer> {
     this.askingNow = true;
     try {
       return await this.tree.ports.ask({ ...request, own: true });
@@ -310,11 +311,12 @@ export class TreeFiles {
           ...(problem === undefined ? {} : { problem }),
         },
       });
-      if (typeof answer !== "string" || answer.trim() === "") return undefined;
-      const why = refused(answer);
-      if (why === undefined) return answer;
+      if (answer.kind !== "typed" || answer.text.trim() === "")
+        return undefined;
+      const why = refused(answer.text);
+      if (why === undefined) return answer.text;
       problem = why;
-      typed = answer;
+      typed = answer.text;
     }
   }
 
@@ -396,7 +398,7 @@ export class TreeFiles {
         { label: "キャンセル", english: "Cancel", refuses: true },
       ],
     });
-    if (answer !== 0) return;
+    if (rowOf(answer) !== 0) return;
     const result = await this.send({
       kind: "trash",
       root: this.tree.state.root,

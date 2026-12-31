@@ -224,7 +224,7 @@ describe("a side question", () => {
 		harness.receive(started);
 		const request = {
 			at: 7,
-			session: MAIN,
+			sessionId: MAIN,
 			counts: {
 				input: 150,
 				output: 50,

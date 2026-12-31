@@ -68,19 +68,19 @@ describe("what leaves main of what the store keeps", () => {
 			...read,
 			taskId: aTaskId(1),
 			revisions: [
-				{ ...was, at: 2, by: anAgentId("agent-1") },
-				{ ...was, at: 3, by: anAgentId("person") },
+				{ ...was, at: 2, by: { kind: "agent", agentId: anAgentId("agent-1") } },
+				{ ...was, at: 3, by: { kind: "person" } },
 			],
 		};
 		expect(
 			troubleWire(kept, kitMarks, (id) =>
-				id === "agent-1" ? "worker" : undefined,
+				id.kind === "agent" && id.agentId === "agent-1" ? "worker" : undefined,
 			),
 		).toEqual({
 			...read,
 			revised: [
-				{ at: 2, by: "agent-1", name: "worker" },
-				{ at: 3, by: "person" },
+				{ at: 2, by: { kind: "agent", agentId: "agent-1" }, name: "worker" },
+				{ at: 3, by: { kind: "person" } },
 			],
 		});
 	});

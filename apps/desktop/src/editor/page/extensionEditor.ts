@@ -5,7 +5,7 @@
  * broker maps a toolchain part's).
  */
 
-import type { ExtensionKey } from "../../model/page";
+import type { ExtensionKey } from "../../model/extensionKey";
 import { normalisePath } from "../../model/pathNames";
 import type {
   Decoration,
@@ -41,14 +41,14 @@ export interface ExtensionEditorTarget
   readonly finalLineEnd: BufferFiles["finalLineEnd"];
   readonly applyEdit: EditorController["applyWorkspaceEdit"];
   readonly diagnostics: ExtensionDiagnostics;
-  appendToList(buffer: BufferId, text: string): void;
+  appendToList(bufferId: BufferId, text: string): void;
   changed(): void;
   /**
    * `undefined` drops the buffer's own value. Why not, else `undefined` once
    * set.
    */
   setInBuffer(
-    buffer: BufferId,
+    bufferId: BufferId,
     key: string,
     value: boolean | number | string | undefined,
   ): string | undefined;
@@ -115,12 +115,12 @@ export class ExtensionEditor {
 
   #open(file: string): {
     readonly path: string;
-    readonly buffer: BufferId;
+    readonly bufferId: BufferId;
   } {
     const path = this.#path(file);
     const buffer = bufferOfFile(this.target.session, machineFile(path));
     if (buffer === undefined) throw notOpen(path);
-    return { path, buffer };
+    return { path, bufferId: buffer };
   }
 
   documents(): DocumentInfo[] {
@@ -155,10 +155,10 @@ export class ExtensionEditor {
     edits: readonly TextEdit[],
     version: number,
   ): Promise<void> {
-    const { path, buffer } = this.#open(file);
+    const { path, bufferId: buffer } = this.#open(file);
     if (this.target.sent(buffer) === undefined) throw notOpen(path);
     const refused = await this.target.applyEdit([
-      { file: machineFile(path), version, edits },
+      { kind: "edit", file: machineFile(path), version, edits },
     ]);
     if (refused !== undefined) throw new Refusal(refused);
   }
@@ -169,7 +169,7 @@ export class ExtensionEditor {
     key: string,
     value: boolean | number | string | null,
   ): void {
-    const { buffer } = this.#open(file);
+    const { bufferId: buffer } = this.#open(file);
     const refused = this.target.setInBuffer(buffer, key, value ?? undefined);
     if (refused !== undefined) throw new Error(refused);
   }
@@ -229,7 +229,7 @@ export class ExtensionEditor {
 
   listBuffer(params: NewListBuffer): void {
     const s = this.target.session;
-    const { step, buffer } = listBelow(s, {
+    const { step, bufferId: buffer } = listBelow(s, {
       title: params.title,
       text: params.text,
       ...(params.language === undefined ? {} : { language: params.language }),

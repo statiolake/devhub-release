@@ -5,11 +5,13 @@
  * switching are the controller's.
  */
 
+import { RUNS_ON } from "../../model/conversation.js";
+import type { CliSession } from "../../model/draft.js";
 import type {
 	AgentProfileWire,
 	AgentProfilesWire,
 } from "../../ipc/appShell.js";
-import type { SessionId, AgentId, AgentProfileId } from "../../model/ids.js";
+import type { AgentId, AgentProfileId } from "../../model/ids.js";
 import {
 	type AgentProfile,
 	ORCHESTRATOR_LAUNCH_ID,
@@ -50,6 +52,7 @@ import {
 	flagWithoutValue,
 	isCliName,
 	withCliDefaults,
+	withRunsOn,
 } from "../../model/cliDefaults.js";
 import { withCommandAsks } from "../../model/commandAsk.js";
 import { agentCliMissing } from "../../model/runtimeMissing.js";
@@ -69,11 +72,15 @@ import {
 	PURPOSES,
 } from "../../model/orchestratorPurposes.js";
 import {
-	modelKindProblem,
-	switchedModel,
-	type StartModel,
-	withModel,
-	claudeModel,
+	carriedOver,
+	chosenOf,
+	namesOf,
+	profileRunsOn,
+	type RunsOn,
+	runsOnProblems,
+	type StartRunsOn,
+	switchedOver,
+	droppedOf,
 } from "../../model/agentModel.js";
 import { type OverProfile, PLAIN_ASK } from "../../model/agentLaunch.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
@@ -101,21 +108,21 @@ export interface TellSwitchedProfile {
 	 * session: it runs from the beginning.
 	 */
 	readonly conversation: "carried" | "none" | "acp" | "unfollowed";
-	/** The model it starts on (Claude only): the new profile's. */
-	readonly model?: StartModel["name"];
+	/** What it starts on: the new profile's. Nothing where DevHub names none. */
+	readonly runsOn: RunsOn;
 	/**
-	 * The model chosen for it before: a choice over the old profile's, so not
-	 * carried over.
+	 * What was chosen for it before and is no longer what it runs on: a choice
+	 * over the old profile's, so not carried over.
 	 */
-	readonly dropped?: NonNullable<AgentProfile["chosenModel"]>;
+	readonly dropped: AgentProfile["chosen"];
 }
 
 export interface AgentProfilesPorts {
 	readonly config: () => Config;
 	readonly model: () => AppModel;
 	readonly session: GuiConversations["session"];
-	/** The model a Claude session was given over its profile's. */
-	readonly sessionModel: (session: SessionId) => string | undefined;
+	/** What a session was given over its profile's (`SessionMetaKeeper.runsOver`). */
+	readonly sessionRunsOver: (session: CliSession) => RunsOn | undefined;
 	readonly left: ProfileUsability["profileLeft"];
 	readonly searchPath: () => string;
 	readonly missing: typeof agentProgramMissing;
@@ -151,6 +158,7 @@ export class AgentProfiles {
 				? config.agent_profiles
 				: offeredProfiles(config.agent_profiles)
 			).map((profile) => toDomainProfile(profile)),
+			config.agents,
 		);
 	}
 
@@ -224,15 +232,11 @@ export class AgentProfiles {
 		return resolved.kind === "failed" ? resolved.reason.message : undefined;
 	}
 
-	switchedModel(profileId: AgentProfileId): string | undefined {
+	switchedOver(profileId: AgentProfileId): StartRunsOn {
 		const configured = this.configured(profileId);
 		return configured === undefined
-			? undefined
-			: switchedModel(
-					configured.kind,
-					configured.args,
-					this.#ports.config().agents.claude.model,
-				);
+			? {}
+			: switchedOver(configured, this.#ports.config().agents);
 	}
 
 	configured(named: string): ConfiguredAgentProfile | undefined {
@@ -241,16 +245,16 @@ export class AgentProfiles {
 
 	/**
 	 * What a launch from `profileId` is asked to run: the configured profile
-	 * with its arguments, session and model, its command not looked up.
+	 * with its arguments, session, model and effort, its command not looked up.
 	 */
 	forLaunch(
 		profileId: AgentProfileId,
-		{ extraArgs, resume, model: started }: OverProfile,
+		{ extraArgs, resume, model, effort }: OverProfile,
 	):
 		| {
 				readonly kind: "configured";
 				readonly profile: ConfiguredAgentProfile;
-				readonly chosenModel: string | undefined;
+				readonly chosen: RunsOn;
 		  }
 		| FailedProfile {
 		const configured = this.configured(profileId);
@@ -262,21 +266,22 @@ export class AgentProfiles {
 				`「${configured.display_name}」: ${obstacleSaid({ kind: "cli_unresumable", cli: cliNamed(configured.kind) })}`,
 			);
 		}
-		let model = started?.name;
-		const kindProblem =
-			model === undefined
+		const { kind } = configured;
+		const kept =
+			resume === undefined
 				? undefined
-				: modelKindProblem(configured.kind, configured.id);
-		const chosenModel = started?.chosen === true ? started.name : undefined;
-		if (
-			model === undefined &&
-			resume !== undefined &&
-			configured.kind === "claude"
-		)
-			model = this.#ports.sessionModel(resume);
-		if (kindProblem !== undefined) {
-			return noLaunch(kindProblem);
-		}
+				: this.#ports.sessionRunsOver({ cli: kind, session: resume });
+		const over: StartRunsOn = {
+			...(kept === undefined ? {} : carriedOver(kind, kept)),
+			...(model === undefined ? {} : { model }),
+			...(effort === undefined ? {} : { effort }),
+		};
+		const problems = runsOnProblems(
+			configured,
+			namesOf(over),
+			this.wire(true).profiles,
+		);
+		if (problems.length > 0) return noLaunch(problems.join("\n"));
 		const flag = isCliName(configured.kind)
 			? flagWithoutValue(configured.kind, configured.args)
 			: undefined;
@@ -286,11 +291,17 @@ export class AgentProfiles {
 			);
 		// This launch's own arguments come after the profile's: a CLI goes by its
 		// last flag.
-		const given = [...configured.args, ...extraArgs];
-		const chosen = model === undefined ? given : withModel(given, model);
+		const given: readonly string[] = [...configured.args, ...extraArgs];
 		const args = this.#startArgs(
 			configured.kind,
-			chosen,
+			isCliName(kind)
+				? RUNS_ON.reduce((line, which) => {
+						const one = over[which];
+						return one === undefined
+							? line
+							: withRunsOn(kind, line, which, one.name);
+					}, given)
+				: given,
 			resume !== undefined,
 			configured.advisor,
 			configured.bare === true,
@@ -307,7 +318,7 @@ export class AgentProfiles {
 								resumeArgs(configured.kind, resume),
 							),
 			},
-			chosenModel,
+			chosen: chosenOf(over),
 		};
 	}
 
@@ -325,7 +336,7 @@ export class AgentProfiles {
 			if (asked.kind === "configured" && asked.profile.kind === profile.kind)
 				model.switchAgentProfile(
 					id,
-					toDomainProfile(asked.profile, asked.chosenModel),
+					toDomainProfile(asked.profile, asked.chosen),
 				);
 		}
 	}
@@ -351,7 +362,7 @@ export class AgentProfiles {
 		if (race.kind === "held") {
 			return {
 				kind: "resolved",
-				profile: toDomainProfile(asked.profile, asked.chosenModel),
+				profile: toDomainProfile(asked.profile, asked.chosen),
 			};
 		}
 		const resolved = race.value;
@@ -364,7 +375,7 @@ export class AgentProfiles {
 		}
 		return {
 			kind: "resolved",
-			profile: toDomainProfile(resolved.profile, asked.chosenModel),
+			profile: toDomainProfile(resolved.profile, asked.chosen),
 		};
 	}
 
@@ -479,20 +490,20 @@ export class AgentProfiles {
 			);
 		const workspace = this.#ports.model().workspaceForAgent(agent.id);
 		if (workspace === undefined) throw new AgentNotOpen(agent.id);
-		const session = isFollowedKind(agent.profile.kind)
+		const sessionId = isFollowedKind(agent.profile.kind)
 			? await this.#ports.session(agent.id)
 			: undefined;
-		const model = this.switchedModel(profileId);
+		const over = this.switchedOver(profileId);
 		const resolved = await this.resolvedOn(workspace.location, profileId, {
 			extraArgs: [],
-			...(session === undefined ? {} : { resume: session }),
-			...(model === undefined ? {} : { model: { name: model, chosen: false } }),
+			...(sessionId === undefined ? {} : { resume: sessionId }),
+			...over,
 		});
 		if (resolved.kind === "failed")
 			throw new NamedFailure(
 				withReason(errorWireAt(resolved.code), resolved.reason),
 			);
-		if (session !== undefined) {
+		if (sessionId !== undefined) {
 			// Two profiles of one CLI can keep their sessions in two places (a
 			// CODEX_HOME of its own): refused when the new one's store does not
 			// have it and the old one's does. Neither having it says nothing:
@@ -503,12 +514,12 @@ export class AgentProfiles {
 				!(await sessionPresent(
 					{ runtime, profile: resolved.profile },
 					folder,
-					session,
+					sessionId,
 				)) &&
 				(await sessionPresent(
 					{ runtime, profile: agent.profile },
 					folder,
-					session,
+					sessionId,
 				))
 			)
 				throw namedFailureAt(
@@ -516,23 +527,26 @@ export class AgentProfiles {
 					`「${configured.display_name}」の ${configured.kind} はセッションを別の場所に保存していて、「${name}」の会話がそこにないため切り替えられません。そのプロファイルで始めるには${START_ANEW}。`,
 				);
 		}
-		const dropped = agent.profile.chosenModel;
+		const runsOn = namesOf(over);
 		return {
 			profile: resolved.profile,
 			conversation: isAcpKind(agent.profile.kind)
 				? "acp"
 				: !isFollowedKind(agent.profile.kind)
 					? "unfollowed"
-					: session === undefined
+					: sessionId === undefined
 						? "none"
 						: "carried",
-			...(model === undefined ? {} : { model }),
-			...(dropped === undefined || dropped === model ? {} : { dropped }),
+			runsOn,
+			dropped: droppedOf(agent.profile.chosen, runsOn),
 		};
 	}
 
-	profileModel(profileId: AgentProfileId): string | undefined {
+	/** What a new session of it starts on. */
+	profileRunsOn(profileId: AgentProfileId): RunsOn {
 		const configured = this.configured(profileId);
-		return configured && claudeModel(configured);
+		return configured === undefined
+			? {}
+			: profileRunsOn(configured, this.#ports.config().agents);
 	}
 }

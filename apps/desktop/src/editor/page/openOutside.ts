@@ -25,17 +25,17 @@ export function openOutside(
   },
 ): SessionStep {
   const s = target.session;
-  const window =
+  const windowId =
     into !== undefined
       ? editorWindowOf(s, into)
       : (editorWindowOf(s, target.textWindow()) ??
         editorWindowOf(s, s.current));
-  const step = openChosen(s, { ...opening, window });
+  const step = openChosen(s, { ...opening, windowId });
   if (
     !isFailed(step) &&
-    window !== undefined &&
+    windowId !== undefined &&
     (opening.way ?? "edit") === "edit"
   )
-    target.markJump(window);
+    target.markJump(windowId);
   return step;
 }

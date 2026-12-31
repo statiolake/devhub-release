@@ -105,7 +105,7 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "request_close_agent",
+        kind: "request_close_agent",
         agentId: AGENT_ID,
       });
     });

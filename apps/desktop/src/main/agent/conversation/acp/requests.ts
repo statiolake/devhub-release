@@ -35,7 +35,7 @@ export const cancelLine = (session: string): string =>
 
 export interface AcpRequestCard extends RequestAsRead {
 	/** The call a permission is about. */
-	readonly call: EntryId | undefined;
+	readonly callId: EntryId | undefined;
 }
 
 function choiceTone(kind: string): RequestChoice["tone"] {
@@ -58,7 +58,7 @@ export function permissionCard(
 			undefined,
 		);
 	const callId = stringField(call, "toolCallId");
-	const entry = callId === undefined ? undefined : callEntry(callId);
+	const entryId = callId === undefined ? undefined : callEntry(callId);
 	const choices = options.flatMap((option): RequestChoice[] => {
 		if (!isJsonObject(option)) return [];
 		const optionId = stringField(option, "optionId");
@@ -77,7 +77,7 @@ export function permissionCard(
 		subject: permissionSubject(call, cwd),
 		choices,
 		reply: { choice: (optionId) => ({ outcome: "selected", optionId }) },
-		call: entry,
+		callId: entryId,
 	};
 }
 
@@ -162,7 +162,7 @@ export function acpQuestionsCard(
 					: { outcome: "answered", answers };
 			},
 		},
-		call: undefined,
+		callId: undefined,
 	};
 }
 
@@ -194,6 +194,6 @@ export function planCard(params: JsonObject): AcpRequestCard {
 						? { outcome: "rejected", ...(reason ? { reason } : {}) }
 						: CANCELLED,
 		},
-		call: undefined,
+		callId: undefined,
 	};
 }

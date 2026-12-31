@@ -81,7 +81,7 @@ export interface ClaudeAccount {
 /** An Agent, and the profile it is started from. */
 export interface AgentOnProfile {
 	readonly agentId: AgentId;
-	readonly profile: AgentProfileId;
+	readonly profileId: AgentProfileId;
 }
 
 /** The start of a Claude Agent's CLI, as far as its account goes. */
@@ -109,15 +109,15 @@ export type SessionFolders = Pick<ClaudeAccounts, "holding" | "sharedBy">;
 /** The files a session is, in a config dir (the session's `.jsonl`, and its folder beside it). */
 export interface SessionFiles {
 	/** The project folders of `configDir`'s `projects/` that have `session`. */
-	projects(configDir: string, session: SessionId): readonly string[];
+	projects(configDir: string, sessionId: SessionId): readonly string[];
 	/** When the copy of `session` in `project` there last changed; undefined: none. */
 	modified(
 		configDir: string,
 		project: string,
-		session: SessionId,
+		sessionId: SessionId,
 	): number | undefined;
 	/** Copy `session` of `project` from one config dir to the other, replacing what is there. */
-	copy(from: string, to: string, project: string, session: SessionId): void;
+	copy(from: string, to: string, project: string, sessionId: SessionId): void;
 }
 
 export interface ClaudeAccountsOptions
@@ -271,13 +271,13 @@ export class ClaudeAccounts {
 		return (
 			this.enabled &&
 			accountsHere("claude", start.machine) &&
-			this.#options.accounts().some((one) => one.id === start.profile)
+			this.#options.accounts().some((one) => one.id === start.profileId)
 		);
 	}
 
 	/** `manages`, for what runs on this Mac alone. */
-	managesHere(profile: AgentProfileId): boolean {
-		return this.manages({ machine: THIS_MACHINE, profile });
+	managesHere(profileId: AgentProfileId): boolean {
+		return this.manages({ machine: THIS_MACHINE, profileId });
 	}
 
 	/**
@@ -297,14 +297,14 @@ export class ClaudeAccounts {
 		const listed = this.#options.accounts();
 		if (record !== undefined && listed.some((one) => one.id === record.account))
 			return record.account;
-		return agent.profile;
+		return agent.profileId;
 	}
 
 	/** The account's name, when the Agent is on one other than its own profile (for its row). */
 	movedTo(agent: AgentOnProfile): string | undefined {
 		if (!this.enabled) return undefined;
 		const account = this.accountOf(agent);
-		if (account === agent.profile) return undefined;
+		if (account === agent.profileId) return undefined;
 		return this.#account(account)?.name;
 	}
 
@@ -327,19 +327,19 @@ export class ClaudeAccounts {
 	 */
 	launchEnv(
 		agent: AccountStart & { readonly name: string },
-		session: SessionId | undefined,
+		sessionId: SessionId | undefined,
 	): Readonly<Record<string, string>> | undefined {
 		if (!this.manages(agent)) return undefined;
 		const options = this.#options;
 		const current = this.accountOf(agent);
 		const target = this.#pick(current) ?? this.#account(current);
 		if (target === undefined) return undefined;
-		if (session !== undefined) this.#bring(session, target);
+		if (sessionId !== undefined) this.#bring(sessionId, target);
 		if (
 			target.id !== current ||
 			options.records.get(agent.agentId) === undefined
 		) {
-			if (target.id === agent.profile)
+			if (target.id === agent.profileId)
 				options.records.set(agent.agentId, undefined);
 			else
 				options.records.set(agent.agentId, {
@@ -388,10 +388,10 @@ export class ClaudeAccounts {
 	 * Undefined: not a listed profile, its own environment as always.
 	 */
 	oneShotEnv(
-		profile: AgentProfileId,
+		profileId: AgentProfileId,
 	): Readonly<Record<string, string>> | undefined {
-		if (!this.managesHere(profile)) return undefined;
-		const target = this.#pick(profile) ?? this.#account(profile);
+		if (!this.managesHere(profileId)) return undefined;
+		const target = this.#pick(profileId) ?? this.#account(profileId);
 		return target === undefined
 			? undefined
 			: inClaudeConfigDir(target.configDir);
@@ -411,7 +411,7 @@ export class ClaudeAccounts {
 	 * (`docs/multi-account.md`, "Where a session is"). Undefined: no listed
 	 * account has it.
 	 */
-	holding(session: SessionId, project: string): ClaudeAccount | undefined {
+	holding(sessionId: SessionId, project: string): ClaudeAccount | undefined {
 		let newest:
 			| { readonly account: ClaudeAccount; readonly modified: number }
 			| undefined;
@@ -419,7 +419,7 @@ export class ClaudeAccounts {
 			const modified = this.#options.files.modified(
 				account.configDir,
 				project,
-				session,
+				sessionId,
 			);
 			if (
 				modified !== undefined &&
@@ -435,22 +435,22 @@ export class ClaudeAccounts {
 	 * project folder that has it: one carried to another folder
 	 * (`carryClaudeSession`) is there too, and the CLI looks in its own only.
 	 */
-	#bring(session: SessionId, target: ClaudeAccount): void {
+	#bring(sessionId: SessionId, target: ClaudeAccount): void {
 		const { files, accounts, log } = this.#options;
 		const projects = new Set(
-			accounts().flatMap((one) => files.projects(one.configDir, session)),
+			accounts().flatMap((one) => files.projects(one.configDir, sessionId)),
 		);
 		for (const project of projects) {
-			const from = this.holding(session, project);
+			const from = this.holding(sessionId, project);
 			if (from === undefined || from.id === target.id) continue;
 			if (
-				files.modified(target.configDir, project, session) ===
-				files.modified(from.configDir, project, session)
+				files.modified(target.configDir, project, sessionId) ===
+				files.modified(from.configDir, project, sessionId)
 			)
 				continue;
-			files.copy(from.configDir, target.configDir, project, session);
+			files.copy(from.configDir, target.configDir, project, sessionId);
 			log(
-				`[accounts] session ${session} copied from ${from.id} to ${target.id}`,
+				`[accounts] session ${sessionId} copied from ${from.id} to ${target.id}`,
 			);
 		}
 	}
@@ -461,9 +461,9 @@ export class ClaudeAccounts {
 	 * it is not managed).
 	 */
 	observe({ agent, machine, facts }: ClaudeRound): boolean {
-		const profile = agent.profile.id;
-		if (!this.manages({ machine, profile })) return true;
-		const account = this.accountOf({ agentId: agent.id, profile });
+		const profileId = agent.profile.id;
+		if (!this.manages({ machine, profileId })) return true;
+		const account = this.accountOf({ agentId: agent.id, profileId });
 		const stop = limitHolding(facts.observation);
 		if (stop !== undefined)
 			this.#markOut(account, {

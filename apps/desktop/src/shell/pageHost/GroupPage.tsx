@@ -367,13 +367,13 @@ function Entry({
         <div className="conversation-entry" data-kind="user" data-entry-id={id}>
           <div className="conversation-user">
             <PersonBubble
-              origin={{
-                note: entry.drawn
+              note={
+                entry.drawn
                   ? `全員へ（回答順: ${entry.to.join(" → ")}）`
                   : entry.to.length === 0
                     ? "宛先なし（次の番に届く）"
-                    : `${entry.to.join("、")} へ`,
-              }}
+                    : `${entry.to.join("、")} へ`
+              }
             >
               {entry.text}
             </PersonBubble>

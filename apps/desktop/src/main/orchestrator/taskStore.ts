@@ -1305,7 +1305,7 @@ export class TaskStore {
 			edit,
 			now,
 			this.#assignedToMe,
-			(task) => this.requireTask(task),
+			(taskId) => this.requireTask(taskId),
 		);
 		this.#commit(file);
 		return gate;
@@ -1486,8 +1486,8 @@ export class TaskStore {
 	}
 
 	/** Writes only what moved. */
-	sessionGone(agentId: AgentId, session: SessionId): void {
-		this.#eachTask((task) => withSessionGone(task, agentId, session));
+	sessionGone(agentId: AgentId, sessionId: SessionId): void {
+		this.#eachTask((task) => withSessionGone(task, agentId, sessionId));
 	}
 
 	/**
@@ -1959,8 +1959,8 @@ export class TaskStore {
 	}
 
 	/** As the tasks have it, open and closed. */
-	earlierRuns(agentId: AgentId, session: SessionId): readonly AgentId[] {
-		return earlierRuns([...this.#agentsEver()], agentId, session);
+	earlierRuns(agentId: AgentId, sessionId: SessionId): readonly AgentId[] {
+		return earlierRuns([...this.#agentsEver()], agentId, sessionId);
 	}
 }
 

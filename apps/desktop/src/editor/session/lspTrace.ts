@@ -11,5 +11,8 @@ export function showLspTrace(session: Session): SessionStep {
   const shown = ownWindow(session, "lspTrace");
   if (shown !== undefined) return goToWindow(session, shown);
   const made = withOwnBuffer(session, "lspTrace");
-  return splitWindow(made.session, { side: "down", buffer: made.buffer });
+  return splitWindow(made.session, {
+    side: "down",
+    on: { kind: "buffer", bufferId: made.bufferId },
+  });
 }

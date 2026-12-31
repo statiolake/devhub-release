@@ -320,6 +320,7 @@ export const LINES: {
 			managed: managedOnTask(line),
 			task: line.value("task"),
 			model: line.value("model"),
+			effort: line.value("effort"),
 			branch: line.value("branch"),
 			worktreeName: line.value("worktree-name"),
 		}),
@@ -601,6 +602,7 @@ export const LINES: {
 				managed: managedOnTask(line),
 				task: line.value("task"),
 				model: line.value("model"),
+				effort: line.value("effort"),
 			}),
 		};
 	},

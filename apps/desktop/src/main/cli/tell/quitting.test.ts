@@ -18,7 +18,11 @@ describe("while DevHub quits", () => {
 		const { ports, service, task } = liveWorld();
 		ports.service.tasks.bindTask(task.id, WORKER);
 		observeAll(ports, [
-			agentAs({ id: WORKER, name: "Worker", session: sessionId("c1aa-0001") }),
+			agentAs({
+				id: WORKER,
+				name: "Worker",
+				sessionId: sessionId("c1aa-0001"),
+			}),
 		]);
 		observeAll(ports, []);
 		const before = ports.calls.length;

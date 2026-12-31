@@ -50,7 +50,7 @@ import { isAbsolutePath } from "../../model/pathNames.js";
 export interface HostServersPorts {
 	readonly extensions: PartServerSource;
 	languageServers(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		roles: readonly PartRole[],
 		place: ToolchainRuntime,
 		/** Called when a package that was still being installed has been installed, or failed. */
@@ -109,11 +109,20 @@ interface Named extends Required<ServersGiven> {
 export function problemSource(
 	{ roles }: Pick<ServedHost, "roles">,
 	/** Its servers as they are judged before they are sent; those that do not run; the refusal of one's spawn. */
-	what: "judged" | "running" | { readonly spawn: string },
+	what:
+		| { readonly kind: "judged" }
+		| { readonly kind: "running" }
+		| { readonly kind: "spawn"; readonly server: string },
 ): string {
 	const host = `${rolesText(roles)} host`;
-	if (what === "judged") return host;
-	return what === "running" ? `${host} running` : `${host} spawn:${what.spawn}`;
+	switch (what.kind) {
+		case "judged":
+			return host;
+		case "running":
+			return `${host} running`;
+		case "spawn":
+			return `${host} spawn:${what.server}`;
+	}
 }
 
 function keptProblems(say: (line: string) => void) {
@@ -212,7 +221,7 @@ export class HostServers {
 	 * nothing.
 	 */
 	async of(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: PlacedHost,
 		installed: () => void,
 	): Promise<Named> {
@@ -225,7 +234,7 @@ export class HostServers {
 			: undefined;
 		if (refusal !== undefined) problems.push(refusal);
 		const settings = await this.#ports.languageServers(
-			workspace,
+			workspaceId,
 			host.roles,
 			host.place,
 			// A package installed after the host was answered: its servers again.
@@ -243,7 +252,7 @@ export class HostServers {
 			problem,
 		);
 		return {
-			servers: await this.#gated(workspace, host, [...settings, ...parts]),
+			servers: await this.#gated(workspaceId, host, [...settings, ...parts]),
 			problems,
 		};
 	}
@@ -277,16 +286,16 @@ export class HostServers {
 	 * machine.
 	 */
 	async #inFrame(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: PlacedHost,
 		frame: Frame,
 		targets: readonly string[],
 		delivered: readonly boolean[] = [],
 	): Promise<readonly (string | undefined)[]> {
 		if (frame.folder !== undefined)
-			return this.#covered(workspace, targets, frame.where, delivered);
+			return this.#covered(workspaceId, targets, frame.where, delivered);
 		if (targets.length === 0) return [];
-		const [why] = await this.#covered(workspace, [host.folder], "machine");
+		const [why] = await this.#covered(workspaceId, [host.folder], "machine");
 		return targets.map((): string | undefined =>
 			why === undefined ? undefined : `${frame.unmounted}: ${why}`,
 		);
@@ -302,7 +311,7 @@ export class HostServers {
 	 * (`WorkspaceSettings.untrusted`).
 	 */
 	async #gated(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: PlacedHost,
 		servers: readonly HostedServer[],
 	): Promise<HostedServer[]> {
@@ -333,7 +342,7 @@ export class HostServers {
 				);
 			}
 		});
-		const source = problemSource(host, "judged");
+		const source = problemSource(host, { kind: "judged" });
 		// One the person declared whose package could not be had.
 		const problems: SettingsProblem[] = servers.flatMap((server) =>
 			server.source.kind === "settings" && server.unavailable !== undefined
@@ -347,14 +356,15 @@ export class HostServers {
 					]
 				: [],
 		);
-		const untrusted = (await this.#ports.whyUntrusted(workspace))?.reason.shown;
+		const untrusted = (await this.#ports.whyUntrusted(workspaceId))?.reason
+			.shown;
 		if (untrusted !== undefined || targets.length === 0) {
-			this.#ports.serverProblems(workspace, source, problems);
+			this.#ports.serverProblems(workspaceId, source, problems);
 			return untrusted === undefined
 				? [...servers]
 				: servers.map((server) => ({ ...server, untrusted }));
 		}
-		const covered = await this.#inFrame(workspace, host, frame, targets);
+		const covered = await this.#inFrame(workspaceId, host, frame, targets);
 		// What is run is what was judged: a relative program becomes the
 		// path it was judged as, in the place's own frame.
 		const out = servers.map((server, at) => {
@@ -398,7 +408,7 @@ export class HostServers {
 				level: "warn",
 				text: settingsProblemText(problem),
 			});
-		this.#ports.serverProblems(workspace, source, problems);
+		this.#ports.serverProblems(workspaceId, source, problems);
 		return out;
 	}
 
@@ -407,7 +417,7 @@ export class HostServers {
 	 * folder's trust are said.
 	 */
 	wanted(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: ServedHost,
 		servers: readonly string[],
 	): void {
@@ -415,7 +425,7 @@ export class HostServers {
 			(server) => host.sent.get(server)?.untrusted !== undefined,
 		);
 		if (waiting.length > 0)
-			this.#ports.waitsForTrust(workspace, { servers: waiting });
+			this.#ports.waitsForTrust(workspaceId, { servers: waiting });
 	}
 
 	/**
@@ -425,9 +435,9 @@ export class HostServers {
 	 */
 	given(host: ServedHost, named: Named): ServersGiven {
 		host.sent = new Map(named.servers.map((server) => [server.name, server]));
-		for (const [server, workspace] of host.spawnRefused) {
+		for (const [server, workspaceId] of host.spawnRefused) {
 			if (host.sent.has(server)) continue;
-			this.#spawnRefused(host, workspace, server, undefined);
+			this.#spawnRefused(host, workspaceId, server, undefined);
 		}
 		return {
 			servers: named.servers,
@@ -441,7 +451,7 @@ export class HostServers {
 	 * server: an extension's own is in the Editor's status bar alone.
 	 */
 	failing(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: ServedHost,
 		failures: readonly LspServerFailure[],
 	): void {
@@ -459,37 +469,37 @@ export class HostServers {
 		if (problems.length === 0 && !host.failing) return;
 		host.failing = problems.length > 0;
 		this.#ports.serverProblems(
-			workspace,
-			problemSource(host, "running"),
+			workspaceId,
+			problemSource(host, { kind: "running" }),
 			problems,
 		);
 	}
 
 	#spawnRefused(
 		host: ServedHost,
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		server: string,
 		problem: SettingsProblem | undefined,
 	): void {
 		if (problem === undefined) {
 			if (!host.spawnRefused.delete(server)) return;
-		} else host.spawnRefused.set(server, workspace);
+		} else host.spawnRefused.set(server, workspaceId);
 		this.#ports.serverProblems(
-			workspace,
-			problemSource(host, { spawn: server }),
+			workspaceId,
+			problemSource(host, { kind: "spawn", server }),
 			problem === undefined ? [] : [problem],
 		);
 	}
 
 	#covered(
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 		targets: readonly string[],
 		where: WorkspaceSide,
 		delivered: readonly boolean[] = [],
 	): Promise<readonly (string | undefined)[]> {
 		return whyNotRun(targets, () =>
 			this.#ports.programsCovered(
-				workspace,
+				workspaceId,
 				targets,
 				where,
 				...(delivered.some(Boolean) ? [delivered] : []),
@@ -513,18 +523,18 @@ export class HostServers {
 	}
 
 	judgeOn(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		host: PlacedHost,
 		asked: ProgramAsked,
 	): Promise<ProgramRefused | null> {
 		const frame = this.#frame(host);
 		return this.#judgeProgram(
 			host,
-			workspace,
+			workspaceId,
 			frame,
 			asked,
 			(targets, delivered) =>
-				this.#inFrame(workspace, host, frame, targets, delivered),
+				this.#inFrame(workspaceId, host, frame, targets, delivered),
 		);
 	}
 
@@ -547,7 +557,7 @@ export class HostServers {
 	 */
 	async #judgeProgram(
 		host: ServedHost,
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 		frame: Frame | undefined,
 		asked: ProgramAsked,
 		covered: (
@@ -558,10 +568,10 @@ export class HostServers {
 		const { server, root } = asked;
 		const judged = await this.#trust.settled(async () => {
 			const waits =
-				workspace === undefined
+				workspaceId === undefined
 					? undefined
 					: await this.#ports.whyUntrusted(
-							workspace,
+							workspaceId,
 							frame?.folder === undefined || root === frame.folder
 								? undefined
 								: { root, where: frame.where },
@@ -574,9 +584,9 @@ export class HostServers {
 			};
 		});
 		const { waits, refused } =
-			"value" in judged
+			judged.kind === "ok"
 				? judged.value
-				: { waits: undefined, refused: judged.unsettled };
+				: { waits: undefined, refused: judged.refusal };
 		const wire = host.sent.get(server);
 		const file = wire === undefined ? "拡張機能ホスト" : declaredIn(wire);
 		const notRun = `言語サーバー ${server} は実行しません: ${refused}`;
@@ -585,10 +595,10 @@ export class HostServers {
 				level: "warn",
 				text: notRun,
 			});
-		if (workspace !== undefined)
+		if (workspaceId !== undefined)
 			this.#spawnRefused(
 				host,
-				workspace,
+				workspaceId,
 				server,
 				refused === null ||
 					wire === undefined ||
@@ -601,9 +611,9 @@ export class HostServers {
 							message: notRun,
 						},
 			);
-		if (waits !== undefined && workspace !== undefined) {
+		if (waits !== undefined && workspaceId !== undefined) {
 			const { reason, other } = waits;
-			this.#ports.waitsForTrust(workspace, {
+			this.#ports.waitsForTrust(workspaceId, {
 				servers: [server],
 				...(other === undefined ? {} : { other }),
 			});

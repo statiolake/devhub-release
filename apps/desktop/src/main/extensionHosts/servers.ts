@@ -5,7 +5,7 @@
  * by main's `#configuration` in `hosts.ts`.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { WORKSPACE_SIDES } from "../../model/workspaceFile.js";
 import { orLate } from "../orLate.js";
 import { type Reason } from "../../model/refusal.js";

@@ -27,8 +27,13 @@ export interface DocumentTarget {
 }
 
 type Held =
-	| { readonly channel: string; readonly args: unknown[] }
 	| {
+			readonly kind: "message";
+			readonly channel: string;
+			readonly args: unknown[];
+	  }
+	| {
+			readonly kind: "state";
 			readonly channel: string;
 			readonly read: () => unknown;
 			/** The region it is said to, by its instance; absent: the document. */
@@ -54,7 +59,7 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 
 	send(channel: string, ...args: unknown[]): void {
 		if (this.isDestroyed()) return;
-		this.#hold({ channel, args });
+		this.#hold({ kind: "message", channel, args });
 	}
 
 	tell<T>({ channel }: Pushed<T>, value: NoInfer<T>): void {
@@ -68,11 +73,12 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 		if (this.isDestroyed()) return;
 		if (
 			this.#held.some(
-				(one) => "read" in one && one.channel === channel && one.to === to,
+				(one) =>
+					one.kind === "state" && one.channel === channel && one.to === to,
 			)
 		)
 			return;
-		this.#hold({ channel, read, to });
+		this.#hold({ kind: "state", channel, read, to });
 	}
 
 	#hold(one: Held): void {
@@ -98,7 +104,7 @@ export class DocumentOutbox implements DocumentTarget, StateOutbox {
 		this.#due = false;
 		const held: [string, unknown[]][] = [];
 		for (const one of this.#held.splice(0)) {
-			if (!("read" in one)) {
+			if (one.kind === "message") {
 				held.push([one.channel, one.args]);
 				continue;
 			}

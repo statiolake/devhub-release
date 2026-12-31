@@ -34,7 +34,7 @@ describe("the assistant message without partial messages", () => {
 		expect(entry(adapter, "assistant:m:0")).toEqual({
 			kind: "assistant",
 			id: "assistant:m:0",
-			parent: null,
+			parentId: null,
 			blocks: [
 				{ kind: "thinking", text: "hmm" },
 				{ kind: "text", markdown: "Done." },

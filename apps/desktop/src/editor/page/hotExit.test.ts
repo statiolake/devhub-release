@@ -66,8 +66,8 @@ describe("placing the kept buffers", () => {
     });
     const { step, placed } = placeHotExit(s, [file(2, "/work/b"), untitled]);
     expect(step.effects).toEqual([
-      { type: "loadBuffer", buffer: 2 },
-      { type: "loadBuffer", buffer: 3 },
+      { type: "loadBuffer", bufferId: 2 },
+      { type: "loadBuffer", bufferId: 3 },
     ]);
     expect(placed.get(3)).toBe(untitled);
     expect(step.session.buffers.get(2)?.loaded).toBe(true);
@@ -239,10 +239,10 @@ describe("the backup kept", () => {
       cursor: at(2, 3),
     });
     const u = addUntitled(s);
-    const entry = u.session.buffers.get(u.buffer);
+    const entry = u.session.buffers.get(u.bufferId);
     if (!entry) throw new Error("no untitled buffer");
     expect(hotExitBackup(entry, ["u"], undefined, at(1, 1))).toEqual({
-      number: u.buffer,
+      number: u.bufferId,
       kind: "untitled",
       chunks: ["u"],
       base: null,

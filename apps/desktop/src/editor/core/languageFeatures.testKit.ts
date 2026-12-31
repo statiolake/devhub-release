@@ -364,6 +364,7 @@ const RUST_FILE = "/w/a.rs";
 /** `text` for the first three characters of `/w/a.rs`. */
 export const firstWordEdit = (text: string): WorkspaceEdit => [
   {
+    kind: "edit",
     file: { on: "machine", path: RUST_FILE },
     edits: [{ range: at(1, 1, 4), text }],
   },

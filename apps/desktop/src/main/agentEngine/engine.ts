@@ -83,7 +83,7 @@ export class ConversationEngine {
 	readonly #streams: StreamBroker;
 	readonly #facts: FactsTold;
 	#settings: ConversationSettings = NO_SETTINGS;
-	#members: ReadonlySet<AgentId> = new Set();
+	#memberIds: ReadonlySet<AgentId> = new Set();
 	#nextAsk = 1;
 
 	constructor(options: ConversationEngineOptions) {
@@ -109,7 +109,7 @@ export class ConversationEngine {
 					conversation.settingsChanged();
 				return;
 			case "members":
-				this.#members = new Set(message.ids);
+				this.#memberIds = new Set(message.ids);
 				for (const { conversation } of this.#opened.values())
 					conversation.reconsiderLimit();
 				return;
@@ -220,7 +220,7 @@ export class ConversationEngine {
 			used: (requests) =>
 				this.#options.post({ type: "used", agentId, requests }),
 			settings: () => this.#settings,
-			orchestrators: () => this.#members.has(agentId),
+			orchestrators: () => this.#memberIds.has(agentId),
 			clock: this.#options.clock ?? SYSTEM_CLOCK,
 			held: {
 				kept: spec.held,

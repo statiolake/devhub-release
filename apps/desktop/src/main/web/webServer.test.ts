@@ -678,7 +678,7 @@ describe("the web server", () => {
 		expect(encodingOf(long)).toMatch(/^(br|gzip)$/u);
 		expect(long.headers.get("vary")).toBe("accept-encoding");
 		expect(long.headers.get("cache-control")).toBe("no-store");
-		expect(await long.json()).toEqual({ value: many });
+		expect(await long.json()).toEqual({ kind: "done", value: many });
 		refuses.set(READ, new Refusal("だめな理由。".repeat(1_000)));
 		const refused = await call(base, READ, []);
 		expect(refused.status).toBe(400);
@@ -732,7 +732,7 @@ describe("what a phone may call", () => {
 	it("answers a read by the window's own handler", async () => {
 		const base = await start();
 		const response = await call(base, READ, []);
-		expect(await response.json()).toEqual({ value: kinds });
+		expect(await response.json()).toEqual({ kind: "done", value: kinds });
 		expect(asked).toEqual([{ channel: READ, args: [] }]);
 	});
 
@@ -759,7 +759,7 @@ describe("what a phone may call", () => {
 	it("says a call it never had did not arrive, and does nothing", async () => {
 		const base = await start();
 		expect(await (await ask(base, { id: "lost" })).json()).toEqual({
-			state: "never-arrived",
+			kind: "never-arrived",
 		});
 		expect(asked).toEqual([]);
 	});
@@ -769,7 +769,7 @@ describe("what a phone may call", () => {
 		await ask(base, { id: "mine", call: READ, args: [] });
 		signed = await secretsIn(await signIn(base));
 		expect(await (await ask(base, { id: "mine" })).json()).toEqual({
-			state: "never-arrived",
+			kind: "never-arrived",
 		});
 	});
 
@@ -935,7 +935,7 @@ describe("what is the phone's own, by its stream", () => {
 	it("answers a call that answers nothing with that, which is not `null`", async () => {
 		const base = await start();
 		expect(await (await call(base, DISPATCH, [])).json()).toEqual({
-			state: "nothing",
+			kind: "done",
 		});
 	});
 
@@ -963,8 +963,14 @@ describe("a command from a phone", () => {
 				value?: unknown;
 			};
 		// Answered as a window is: `null` says that it was not refused.
-		expect(await run("orchestrator_start")).toEqual({ value: null });
-		expect(await run(" orchestrator_start ")).toEqual({ value: null });
+		expect(await run("orchestrator_start")).toEqual({
+			kind: "done",
+			value: null,
+		});
+		expect(await run(" orchestrator_start ")).toEqual({
+			kind: "done",
+			value: null,
+		});
 		for (const line of [
 			"quit",
 			// Its page opens the sheet itself.
@@ -1205,6 +1211,7 @@ describe("the page's stream", () => {
 			{ stream: again.id },
 		);
 		expect(await rest.json()).toEqual({
+			kind: "done",
 			value: { kind: "rest", events: [[A1, 9, delta("e", 0, "z")]] },
 		});
 		await again.close();

@@ -95,9 +95,9 @@ export class EditorSettings {
 			this.#trees.get(null) ?? {},
 		);
 		const workspaces: Record<WorkspaceId, LayerValues> = {};
-		for (const [workspace, tree] of this.#trees)
-			if (workspace !== null)
-				workspaces[workspace] = extensionSettingValues(manifests, tree);
+		for (const [workspaceId, tree] of this.#trees)
+			if (workspaceId !== null)
+				workspaces[workspaceId] = extensionSettingValues(manifests, tree);
 		return {
 			declarations: extensionSettingDeclarations(manifests),
 			file: layered(editor, person),
@@ -215,11 +215,12 @@ export class EditorSettings {
 	}
 
 	/** Only these Workspaces are open: what is known of the others goes, the person's tree stays. */
-	keepOnly(workspaces: readonly WorkspaceId[]): void {
-		for (const workspace of [...this.#trees.keys()])
-			if (workspace !== null && !workspaces.includes(workspace))
-				this.#trees.delete(workspace);
-		for (const workspace of [...this.#untrusted.keys()])
-			if (!workspaces.includes(workspace)) this.#untrusted.delete(workspace);
+	keepOnly(workspaceIds: readonly WorkspaceId[]): void {
+		for (const workspaceId of [...this.#trees.keys()])
+			if (workspaceId !== null && !workspaceIds.includes(workspaceId))
+				this.#trees.delete(workspaceId);
+		for (const workspaceId of [...this.#untrusted.keys()])
+			if (!workspaceIds.includes(workspaceId))
+				this.#untrusted.delete(workspaceId);
 	}
 }

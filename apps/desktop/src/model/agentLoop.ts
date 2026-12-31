@@ -215,7 +215,7 @@ export function loopRefused(
 export function newLoop(
   request: Extract<LoopRequest, { readonly kind: "set" }>,
   by: LoopSetter,
-  session: SessionId | undefined,
+  sessionId: SessionId | undefined,
   caps: LoopCaps,
   now: number,
 ): AgentLoop {
@@ -230,7 +230,7 @@ export function newLoop(
     runs: 0,
     maxRuns: request.times ?? caps.maxRuns,
     until: now + caps.maxDays * DAY_MS,
-    session,
+    session: sessionId,
     paused: undefined,
     ended: undefined,
     failure: undefined,

@@ -144,6 +144,25 @@ export interface TaskEndingsPorts
 
 type Decided = Pick<CleanupHold, "why" | "note">;
 
+/** What came of a `task done`. */
+export type TaskDone =
+	| {
+			readonly kind: "closed";
+			readonly closed: ClosedTask;
+			/** Closed unconfirmed in this state. */
+			readonly unconfirmed?: Unconfirmed;
+	  }
+	| {
+			readonly kind: "declared";
+			readonly escalation: Escalation;
+			readonly note?: string;
+	  }
+	| {
+			/** Nothing to do: closed meanwhile, or its cleanup under way. */
+			readonly kind: "already";
+			readonly already: "done" | "ending";
+	  };
+
 /** A task's end (`docs/orchestrator.md`, "Completion"). */
 export class TaskEndings {
 	constructor(private readonly ports: TaskEndingsPorts) {}
@@ -419,14 +438,14 @@ export class TaskEndings {
 	 */
 	#readHeld(task: Task, hold: CleanupHold): void {
 		const last = this.#heldReads.get(task.id);
-		if (last === "reading") return;
-		if (!sweptSince(Math.max(hold.at, last ?? 0), this.ports.now())) return;
+		if (last?.kind === "reading") return;
+		if (!sweptSince(Math.max(hold.at, last?.at ?? 0), this.ports.now())) return;
 		if (this.#runsFor(task.id)) return;
 		const id = task.id;
 		const tag = taskTag(task);
-		this.#heldReads.set(id, "reading");
+		this.#heldReads.set(id, { kind: "reading" });
 		const settle = (left: readonly Leftover[] | undefined): void => {
-			this.#heldReads.set(id, this.ports.now());
+			this.#heldReads.set(id, { kind: "read", at: this.ports.now() });
 			const was = this.ports.store.task(id);
 			const still = was === undefined ? undefined : cleanupHeld(was);
 			// Settled meanwhile (task cleanup, a retry, closed): not this read's.
@@ -472,8 +491,12 @@ export class TaskEndings {
 			);
 	}
 
-	/** When it settled, or `reading` while one runs. Memory: a restart reads again. */
-	readonly #heldReads = new Map<TaskId, number | "reading">();
+	/** Memory: a restart reads again. */
+	readonly #heldReads = new Map<
+		TaskId,
+		| { readonly kind: "reading" }
+		| { readonly kind: "read"; readonly at: number }
+	>();
 
 	/** What is missing, in words; empty: closed. */
 	async evaluateCompletion(
@@ -573,7 +596,7 @@ export class TaskEndings {
 		for (const [id, read] of [...this.#heldReads]) {
 			const task = store.task(id);
 			if (
-				read !== "reading" &&
+				read.kind !== "reading" &&
 				(task === undefined || cleanupHeld(task) === undefined)
 			)
 				this.#heldReads.delete(id);
@@ -649,47 +672,29 @@ export class TaskEndings {
 				readonly agentId?: AgentId;
 				readonly contact?: AgentId;
 			},
-	): Promise<
-		| {
-				readonly closed: ClosedTask;
-				readonly escalation?: undefined;
-				/** Closed unconfirmed in this state. */
-				readonly unconfirmed?: Unconfirmed;
-		  }
-		| {
-				readonly escalation: Escalation;
-				readonly closed?: undefined;
-				readonly note?: string;
-		  }
-		| {
-				/** Nothing to do: closed meanwhile, or its cleanup under way. */
-				readonly already: "done" | "ending";
-				readonly escalation?: undefined;
-				readonly closed?: undefined;
-		  }
-	> {
+	): Promise<TaskDone> {
 		const task = this.ports.store.requireTask(id);
-		if (this.ending(task)) return { already: "ending" };
+		if (this.ending(task)) return { kind: "already", already: "ending" };
 		if (task.ephemeral === true || task.tracking === true) {
 			const { closed } = await this.#end(task, "完了", {
 				why: "task done",
 				note: report.markdown,
 			});
-			if (closed === undefined) return { already: "done" };
-			return { closed };
+			if (closed === undefined) return { kind: "already", already: "done" };
+			return { kind: "closed", closed };
 		}
 		const note = this.#doneNote(task);
 		const unconfirmed =
 			note === undefined ? this.#doneUnconfirmed(task) : undefined;
 		if (unconfirmed !== undefined) {
 			const closed = await this.#closeUnconfirmed(task, unconfirmed, report);
-			if (closed === undefined) return { already: "done" };
-			return { closed, unconfirmed };
+			if (closed === undefined) return { kind: "already", already: "done" };
+			return { kind: "closed", closed, unconfirmed };
 		}
 		const member = agentOfTask(task, report.agentId) !== undefined;
 		// Never asked for: the leader declaring its member's work done answers for
 		// that member.
-		const contact =
+		const contactId =
 			report.contact ??
 			(member ? report.agentId : this.ports.store.pickAgent(id)?.agent.agentId);
 		const raised = this.ports.escalations.raise({
@@ -708,14 +713,18 @@ export class TaskEndings {
 			kind: "done",
 			origin: member ? "member" : "leader",
 			options: kindOptions("done") ?? [],
-			...(contact === undefined ? {} : { agentId: contact }),
+			...(contactId === undefined ? {} : { agentId: contactId }),
 			...(report.raisedBy === undefined ? {} : { raisedBy: report.raisedBy }),
 			...(report.visual === undefined ? {} : { visual: report.visual }),
 		});
 		this.ports.host.log(
 			`[task.done] ${this.ports.store.taskMark(id)}: done declared: draft ${escalationRef(raised.number)}, shown once its raiser stops${note === undefined ? "" : ` (${note})`}`,
 		);
-		return { escalation: raised, ...(note === undefined ? {} : { note }) };
+		return {
+			kind: "declared",
+			escalation: raised,
+			...(note === undefined ? {} : { note }),
+		};
 	}
 
 	/**

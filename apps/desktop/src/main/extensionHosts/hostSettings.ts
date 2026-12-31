@@ -33,7 +33,7 @@ export interface HostSettingsPorts {
 	 * another's.
 	 */
 	settingsUnread(
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 		unread: UnreadSettings | undefined,
 	): void;
 	log(line: string): void;
@@ -47,8 +47,8 @@ export interface UnreadSettings {
 }
 
 interface SettingsHosts {
-	read(workspace: WorkspaceId | undefined, settings: SettingsTree): void;
-	isOpen(workspace: WorkspaceId): boolean;
+	read(workspaceId: WorkspaceId | undefined, settings: SettingsTree): void;
+	isOpen(workspaceId: WorkspaceId): boolean;
 }
 
 export const serversRunOn = (standsOnLast: boolean): string =>
@@ -67,10 +67,10 @@ export class HostSettings {
 		this.#hosts = hosts;
 	}
 
-	forget(workspace: WorkspaceId): void {
-		this.#lastTrees.delete(workspace);
-		if (this.#unread.delete(workspace))
-			this.#ports.settingsUnread(workspace, undefined);
+	forget(workspaceId: WorkspaceId): void {
+		this.#lastTrees.delete(workspaceId);
+		if (this.#unread.delete(workspaceId))
+			this.#ports.settingsUnread(workspaceId, undefined);
 	}
 
 	/**
@@ -83,16 +83,16 @@ export class HostSettings {
 	 */
 	async treeFor(
 		host: { readonly log: HostLog[] },
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 	): Promise<SettingsTree> {
 		const ports = this.#ports;
 		const read =
-			workspace === undefined
+			workspaceId === undefined
 				? ports.personSettings && (() => ports.personSettings!())
 				: ports.workspaceSettings &&
-					(() => ports.workspaceSettings!(workspace));
+					(() => ports.workspaceSettings!(workspaceId));
 		if (read === undefined) return {};
-		const lastKey = workspace ?? "";
+		const lastKey = workspaceId ?? "";
 		try {
 			const { settings, problems } = await read();
 			for (const problem of problems)
@@ -102,17 +102,17 @@ export class HostSettings {
 				});
 			this.#lastTrees.set(lastKey, settings);
 			if (this.#unread.delete(lastKey))
-				this.#ports.settingsUnread(workspace, undefined);
-			this.#hosts.read(workspace, settings);
+				this.#ports.settingsUnread(workspaceId, undefined);
+			this.#hosts.read(workspaceId, settings);
 			return settings;
 		} catch (failure: unknown) {
 			const last = this.#lastTrees.get(lastKey);
-			const line = `${workspace ?? UI_HOST_LABEL} の設定を読めなかったため、言語サーバーは${serversRunOn(last !== undefined)}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
+			const line = `${workspaceId ?? UI_HOST_LABEL} の設定を読めなかったため、言語サーバーは${serversRunOn(last !== undefined)}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
 			warner(host.log, this.#ports.log)(line);
 			// A Workspace closed meanwhile has nobody to tell.
-			if (workspace === undefined || this.#hosts.isOpen(workspace)) {
+			if (workspaceId === undefined || this.#hosts.isOpen(workspaceId)) {
 				this.#unread.add(lastKey);
-				this.#ports.settingsUnread(workspace, {
+				this.#ports.settingsUnread(workspaceId, {
 					line,
 					standsOnLast: last !== undefined,
 				});

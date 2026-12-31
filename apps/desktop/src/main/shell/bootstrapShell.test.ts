@@ -20,7 +20,8 @@ it("the document's word that it is read is heard while the start waits for it, a
 	gate.begin();
 	gate.open(OPENS_PAGE_READ);
 	const heard = Object.values(WINDOW_CALLS).filter(
-		({ channel }) => !gate.hold({ channel, given: [] }, () => undefined),
+		({ channel }) =>
+			!gate.hold({ kind: "call", channel, given: [] }, () => undefined),
 	);
 	expect(heard).toEqual([WINDOW_CALLS.started]);
 });
@@ -32,7 +33,8 @@ describe("what a page asks while the login shell has not answered", () => {
 	const asked = (
 		one: { readonly channel: string },
 		...given: readonly unknown[]
-	) => !gate.hold({ channel: one.channel, given }, () => undefined);
+	) =>
+		!gate.hold({ kind: "call", channel: one.channel, given }, () => undefined);
 
 	it("is answered when it starts no program: the panes, the command line, what was said", () => {
 		for (const one of [

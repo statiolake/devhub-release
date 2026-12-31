@@ -1,3 +1,4 @@
+import { hasWords } from "../../../model/hasWords";
 import { IconButton } from "../IconButton";
 import { memo } from "react";
 import type { AgentWire, WorkspaceWire } from "../../../ipc/appShell";
@@ -74,8 +75,9 @@ export const AgentRowItem = memo(function AgentRowItem({
     ...(silent === undefined ? [] : [silent]),
   ];
   const agentDescription = rowSpoken(agentFacts);
-  // Its model, only where its start chose one (`AgentProfile.chosenModel`).
-  const model = agent.profile.chosenModel;
+  // Only where its start chose them (`AgentProfile.chosen`).
+  const { chosen } = agent.profile;
+  const badge = [chosen.model, chosen.effort].filter(hasWords).join(" ");
   return (
     <li
       role="treeitem"
@@ -100,7 +102,7 @@ export const AgentRowItem = memo(function AgentRowItem({
         // drops.
         data-tooltip-lines={JSON.stringify(
           tooltipLines([
-            ...agentTooltipFacts(agent, agentStates[agent.id], task, model),
+            ...agentTooltipFacts(agent, agentStates[agent.id], task, chosen),
             ...(silent === undefined ? [] : [silent]),
           ]),
         )}
@@ -134,7 +136,7 @@ export const AgentRowItem = memo(function AgentRowItem({
             treeItemId={treeItemId("agent", agent.id)}
             context={{ kind: "agent", agentId: agent.id }}
             selected={agentSelected}
-            label={`${agentDescription}${model === undefined ? "" : `、モデル ${model}`}`}
+            label={`${agentDescription}${chosen.model === undefined ? "" : `、モデル ${chosen.model}`}${chosen.effort === undefined ? "" : `、Effort ${chosen.effort}`}`}
             disabled={isClosing(agent)}
           >
             <span className="row-text">
@@ -148,8 +150,8 @@ export const AgentRowItem = memo(function AgentRowItem({
                   <span className="row-model billing-tag">{agent.account}</span>
                 )}
                 {/* After the tags above: which account is paying matters more than the model. */}
-                {model === undefined ? null : (
-                  <span className="row-model">{model}</span>
+                {badge === "" ? null : (
+                  <span className="row-model">{badge}</span>
                 )}
                 {agent.turnCut === true ? (
                   <span className="row-model cut-tag">{CUT_WORD}</span>

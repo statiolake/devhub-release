@@ -21,8 +21,12 @@ export class BrowserFind implements FindEngine {
   #query = "";
   #found: FindStatus | undefined;
 
-  constructor(tab: PageId, act: BrowserPaneProps["act"], changed: () => void) {
-    this.#tab = tab;
+  constructor(
+    tabId: PageId,
+    act: BrowserPaneProps["act"],
+    changed: () => void,
+  ) {
+    this.#tab = tabId;
     this.#act = act;
     this.#changed = changed;
   }

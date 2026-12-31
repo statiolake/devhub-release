@@ -97,12 +97,12 @@ export interface ShownWork {
 
 /** The board's deliveries are the main leader's. Undefined: nothing is shown. */
 export function shownIn(
-  parent: AgentId,
+  parentId: AgentId,
   agents: readonly Omit<ShownAgent, "title" | "failed">[],
   board: OrchestratorBoardWire | undefined,
 ): ShownWork | undefined {
   const titles = boardTitles(board);
-  const forks = board?.orchestratorAgentId === parent ? board.forks : [];
+  const forks = board?.orchestratorAgentId === parentId ? board.forks : [];
   if (agents.length === 0 && forks.length === 0) return undefined;
   return {
     agents: agents.map((agent) => {
@@ -218,7 +218,7 @@ export function childRow(
     since:
       fork === undefined || fork.kind === "queued" ? undefined : fork.startedAt,
     until: fork?.kind === "failed" ? fork.endedAt : undefined,
-    call: child.id,
+    callId: child.id,
   };
   if (fork?.kind === "failed")
     return { ...line, detail: fork.failure.shown, acts: deliveryActs(fork) };
@@ -226,7 +226,7 @@ export function childRow(
   return {
     ...line,
     stop: {
-      stoppable: refused === undefined ? true : { reason: refused },
+      ...(refused === undefined ? {} : { unstoppable: refused }),
       question: TASK_KINDS.subagent.stop,
       run: () => shellBridge().conversation.interrupt(agent.id),
     },
@@ -234,11 +234,11 @@ export function childRow(
 }
 
 /** No Agent shown there handles it: nowhere to go. */
-export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
+export function deliveryRow(fork: Fork, leaderId: AgentId): BackgroundRow {
   const line = {
     id: fork.key,
     title: fork.label,
-    call: undefined,
+    callId: undefined,
   };
   switch (fork.kind) {
     case "queued":
@@ -274,12 +274,10 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
         mark: workMark("running"),
         since: fork.startedAt,
         stop: {
-          stoppable: {
-            reason:
-              fork.kind === "working" && fork.agentId === leader
-                ? "メインリーダー自身のターンです。入力欄の停止ボタンで停止します。"
-                : NOT_STARTED_YET,
-          },
+          unstoppable:
+            fork.kind === "working" && fork.agentId === leaderId
+              ? "メインリーダー自身のターンです。入力欄の停止ボタンで停止します。"
+              : NOT_STARTED_YET,
           question: TASK_KINDS.subagent.stop,
           run: () => Promise.resolve(),
         },
@@ -292,7 +290,7 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
  * own is. `draw`: an Agent's own conversation, in a subagent's place.
  */
 export function useShownHere(
-  parent: AgentId,
+  parentId: AgentId,
   shown: ShownWork | undefined,
   draw: (
     child: ShownAgent,
@@ -334,8 +332,8 @@ export function useShownHere(
       agents: children,
       rows: [
         ...shown.agents.map((one, index) => childRow(one, children[index]!)),
-        ...shown.deliveries.map((fork) => deliveryRow(fork, parent)),
+        ...shown.deliveries.map((fork) => deliveryRow(fork, parentId)),
       ],
     };
-  }, [parent, shown, draw]);
+  }, [parentId, shown, draw]);
 }

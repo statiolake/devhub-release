@@ -217,11 +217,11 @@ export class CommandLine {
 			);
 			return undefined;
 		}
-		const profile = agentProfileOf(name);
-		if (profile !== undefined) {
+		const profileId = agentProfileOf(name);
+		if (profileId !== undefined) {
 			if (now.agentId !== undefined)
 				this.#ports.closeQuestions
-					.switchProfile(now.agentId, profile)
+					.switchProfile(now.agentId, profileId)
 					.catch(this.#fail);
 			return undefined;
 		}

@@ -206,10 +206,10 @@ export class MachineRounds {
 		);
 		// Read after the round: a Workspace closed while tmux was asked is not
 		// reported on.
-		const workspaces = workspacesOn(this.#ports.model(), machine);
+		const workspaceIds = workspacesOn(this.#ports.model(), machine);
 		this.#ports.apply({
 			kind: "terminal_activity_observed",
-			workspaces: terminalObservations(verdicts, workspaces),
+			workspaces: terminalObservations(verdicts, workspaceIds),
 		});
 	}
 }

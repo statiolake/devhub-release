@@ -97,11 +97,11 @@ export class LeaderMemory {
 		return taken;
 	}
 
-	#checked(leader: AgentId) {
+	#checked(leaderId: AgentId) {
 		const { store, host } = this.ports;
 		const lessons = store.lessons();
-		const now = host.agent(leader)?.reading.modelContext;
-		const check = memoryCheck(store.memoryGiven(), leader, now, lessons);
+		const now = host.agent(leaderId)?.reading.modelContext;
+		const check = memoryCheck(store.memoryGiven(), leaderId, now, lessons);
 		return { lessons, now, check };
 	}
 

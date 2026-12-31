@@ -210,7 +210,7 @@ export class NewPanes {
 	private async choose(
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
-		pane: PaneId | undefined,
+		paneId: PaneId | undefined,
 		where: string,
 	): Promise<PaneWhat | undefined> {
 		const what = `${where}に開くものを選ぶ`;
@@ -267,7 +267,9 @@ export class NewPanes {
 		const { word, text: file } = await this.#ports.questions.picked(caller, {
 			who: this.#ports.rights.asker(caller),
 			workspaceId: workspace.id,
-			...(pane === undefined ? {} : { about: [pane] }),
+			...(paneId === undefined
+				? {}
+				: { about: { kind: "panes", ids: [paneId] } }),
 			what,
 			title: `${workspace.name}: ${what}`,
 			question: `${workspace.name} の${where}に開くもの`,
@@ -282,7 +284,9 @@ export class NewPanes {
 				kind: "new",
 				start: {
 					kind: "editor",
-					editor: { file: { path: posix.join(workspace.root, file) } },
+					editor: {
+						on: { kind: "file", path: posix.join(workspace.root, file) },
+					},
 				},
 			};
 		const variant = made.find(
@@ -358,7 +362,9 @@ export class NewPanes {
 				return {
 					kind: "editor",
 					editor: {
-						...(page.buffer === undefined ? {} : { buffer: page.buffer }),
+						...(page.bufferId === undefined
+							? {}
+							: { on: { kind: "buffer", bufferId: page.bufferId } }),
 						// Split from an Editor window: the new one takes its cursors.
 						...(from !== undefined && isPageOf(from.page, "editor")
 							? { fromId: from.page.id }

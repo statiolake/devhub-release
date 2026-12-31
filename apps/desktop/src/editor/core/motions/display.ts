@@ -10,7 +10,7 @@
 import { clamp } from "../../../model/clamp";
 import type { MotionContext, MotionResult } from "../context";
 import { wantedX } from "../change";
-import { defineMotion } from "../registry";
+import { defineMotion, landsOn } from "../registry";
 import { toLine } from "../options/startofline";
 import { scrolloff } from "../options/window";
 import { lastGraphemeStart, firstNonBlankIndex } from "../text";
@@ -41,12 +41,12 @@ function rowDelta(
   ctx: MotionContext,
   cursor: Cursor,
   rows: number,
-): Pos | MotionResult | undefined {
+): MotionResult | undefined {
   const from = rowOf(ctx.view, cursor);
   const to = clamp(from + rows, 1, ctx.view.viewLineCount());
   if (to === from) return undefined;
   const pos = ctx.view.positionAtX(to, wantedX(cursor.wantX));
-  return to === from + rows ? pos : { pos, partial: true };
+  return to === from + rows ? { pos } : { pos, partial: true };
 }
 
 export const displayDown = defineMotion({
@@ -70,7 +70,9 @@ export const displayStart = defineMotion({
   keys: ["g0", "g<Home>"],
   type: "exclusive",
   run: (ctx, cursor) =>
-    ctx.view.viewToModel({ viewLine: rowOf(ctx.view, cursor), column: 1 }),
+    landsOn(
+      ctx.view.viewToModel({ viewLine: rowOf(ctx.view, cursor), column: 1 }),
+    ),
 });
 
 export const displayFirstNonBlank = defineMotion({
@@ -79,7 +81,9 @@ export const displayFirstNonBlank = defineMotion({
   type: "exclusive",
   run(ctx, cursor) {
     const { lineNumber, start, text } = rowText(ctx, rowOf(ctx.view, cursor));
-    return { lineNumber, column: start + firstNonBlankIndex(text) + 1 };
+    return {
+      pos: { lineNumber, column: start + firstNonBlankIndex(text) + 1 },
+    };
   },
 });
 
@@ -105,8 +109,8 @@ export const displayMiddle = defineMotion({
     const viewLine = rowOf(ctx.view, cursor);
     const last = lastOfRow(ctx, viewLine);
     const half = Math.floor(ctx.view.textAreaWidth() / 2);
-    if (half >= ctx.view.xOf(last)) return last;
-    return ctx.view.positionAtX(viewLine, half);
+    if (half >= ctx.view.xOf(last)) return { pos: last };
+    return { pos: ctx.view.positionAtX(viewLine, half) };
   },
 });
 

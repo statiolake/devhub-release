@@ -6,11 +6,11 @@ import {
   CLI_MODES,
   CLI_NAMES,
   CODEX_MODES,
-  claudeStarted,
   cliDefaultsOf,
   STRICTEST_ANTIGRAVITY_MODE,
   STRICTEST_CLI_MODE,
   withCliDefaults,
+  withRunsOn,
 } from "./cliDefaults.js";
 
 const CLAUDE = { model: "opus", effort: "high", mode: "auto" };
@@ -246,12 +246,36 @@ describe("the modes sessions start in", () => {
   });
 });
 
-describe("claudeStarted", () => {
-  it("reads the model and effort a command line starts Claude on", () => {
-    expect(claudeStarted(["--model", "opus", "--effort=low"])).toEqual({
-      model: "opus",
-      effort: "low",
-    });
-    expect(claudeStarted(["--resume", "abc"])).toEqual({});
+describe("withRunsOn", () => {
+  it("is said once, in place of whatever the arguments named, in either form", () => {
+    expect(
+      withRunsOn(
+        "claude",
+        ["--model", "opus", "--verbose", "--model=opus[1m]"],
+        "model",
+        "haiku",
+      ),
+    ).toEqual(["--verbose", "--model", "haiku"]);
+    expect(withRunsOn("claude", ["-x"], "effort", "high")).toEqual([
+      "-x",
+      "--effort",
+      "high",
+    ]);
+    expect(
+      withRunsOn(
+        "codex",
+        ["-m", "gpt-a", "--config=model=gpt-b", "-c", "x=1"],
+        "model",
+        "gpt-c",
+      ),
+    ).toEqual(["-c", 'model="gpt-c"', "-c", "x=1"]);
+    expect(
+      withRunsOn(
+        "codex",
+        ["-m", "gpt-a", "-c", "model_reasoning_effort=low"],
+        "effort",
+        "high",
+      ),
+    ).toEqual(["-c", 'model_reasoning_effort="high"', "-m", "gpt-a"]);
   });
 });

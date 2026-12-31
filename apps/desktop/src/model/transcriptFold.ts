@@ -191,7 +191,7 @@ export class TranscriptFold {
         this.#transcript = { ...transcript, entries: this.#entries };
         return;
       case "text-delta":
-        this.#appendDelta(event.entry, event.block, event.text);
+        this.#appendDelta(event.entryId, event.block, event.text);
         this.#transcript = { ...transcript, entries: this.#entries };
         return;
       case "request-opened":
@@ -203,7 +203,7 @@ export class TranscriptFold {
       case "request-closed":
         this.#transcript = {
           ...transcript,
-          requests: closeRequest(transcript.requests, event.request),
+          requests: closeRequest(transcript.requests, event.requestId),
         };
         return;
       case "session":
@@ -319,7 +319,7 @@ export class TranscriptFold {
       }
       case "retracted": {
         const ledger = this.#ledger();
-        const gone = withThoseUnder(event.entries, this.#entries);
+        const gone = withThoseUnder(event.entryIds, this.#entries);
         // A refused answer is the model's, a notice DevHub's: never a message.
         for (const entry of this.#entries) {
           if (gone.has(entry.id) && sendOf(entry) !== undefined) {
@@ -337,10 +337,10 @@ export class TranscriptFold {
           entries: this.#entries,
           requests: transcript.requests.filter(
             (request) =>
-              request.entry === undefined || !gone.has(request.entry),
+              request.entryId === undefined || !gone.has(request.entryId),
           ),
           foregroundTasks: transcript.foregroundTasks.filter(
-            (task) => !gone.has(task.call),
+            (task) => !gone.has(task.callId),
           ),
         };
         return;
@@ -349,13 +349,13 @@ export class TranscriptFold {
         const open = transcript.requests[0];
         if (open !== undefined) {
           throw new TranscriptInvariantError(
-            `a switch to session ${event.session} while request ${open.id} is open`,
+            `a switch to session ${event.sessionId} while request ${open.id} is open`,
           );
         }
         const running = transcript.backgroundTasks[0];
         if (running !== undefined) {
           throw new TranscriptInvariantError(
-            `a switch to session ${event.session} while background task ${running.id} is running`,
+            `a switch to session ${event.sessionId} while background task ${running.id} is running`,
           );
         }
         const ledger = this.#ledger();
@@ -370,7 +370,7 @@ export class TranscriptFold {
           usage: undefined,
           asides: [],
           foregroundTasks: [],
-          session: { ...transcript.session, sessionId: event.session },
+          session: { ...transcript.session, sessionId: event.sessionId },
         };
         return;
       }
@@ -578,11 +578,11 @@ export class TranscriptFold {
     }
     const index = this.#indexOf(entry.id);
     if (index < 0) {
-      const parent = entryParent(entry);
+      const parentId = entryParent(entry);
       // A child arrives after the call that started it: the parent must
       // already be here, which is also what keeps the tree free of cycles.
-      if (parent !== null)
-        this.#requireToolEntry(parent, `parent of ${entry.id}`);
+      if (parentId !== null)
+        this.#requireToolEntry(parentId, `parent of ${entry.id}`);
       this.#own();
       this.#entries.push(entry);
       this.#index?.set(entry.id, this.#entries.length - 1);
@@ -660,8 +660,11 @@ export class TranscriptFold {
         `request ${request.id} is already open`,
       );
     }
-    if (request.entry !== undefined) {
-      this.#requireToolEntry(request.entry, `subject of request ${request.id}`);
+    if (request.entryId !== undefined) {
+      this.#requireToolEntry(
+        request.entryId,
+        `subject of request ${request.id}`,
+      );
     }
     return [...requests, request];
   }
@@ -669,8 +672,11 @@ export class TranscriptFold {
   #backgroundTasks(tasks: readonly RunningTask[]): readonly RunningTask[] {
     listedOnce("background task", tasks);
     for (const task of tasks) {
-      if (task.call !== undefined)
-        this.#requireToolEntry(task.call, `call of background task ${task.id}`);
+      if (task.callId !== undefined)
+        this.#requireToolEntry(
+          task.callId,
+          `call of background task ${task.id}`,
+        );
     }
     return tasks;
   }
@@ -680,7 +686,7 @@ export class TranscriptFold {
   ): readonly ForegroundTask[] {
     listedOnce("foreground task", tasks);
     for (const task of tasks) {
-      this.#requireToolEntry(task.call, `call of foreground task ${task.id}`);
+      this.#requireToolEntry(task.callId, `call of foreground task ${task.id}`);
     }
     return tasks;
   }
@@ -706,13 +712,13 @@ export class TranscriptFold {
       );
     }
     const orphan = transcript.backgroundTasks.find((task) => {
-      if (task.call === undefined) return false;
-      const call = this.#indexOf(task.call);
+      if (task.callId === undefined) return false;
+      const call = this.#indexOf(task.callId);
       return call < 0 || call >= index;
     });
     if (orphan !== undefined) {
       throw new TranscriptInvariantError(
-        `a rewind to ${from} takes back ${orphan.call}, which started background task ${orphan.id}, still running`,
+        `a rewind to ${from} takes back ${orphan.callId}, which started background task ${orphan.id}, still running`,
       );
     }
     for (let at = index; at < this.#entries.length; at += 1) {

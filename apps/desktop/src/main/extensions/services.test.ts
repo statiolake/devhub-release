@@ -1,3 +1,4 @@
+import { CANCELLED, lineTyped, rowPicked } from "../../ipc/quickPick.js";
 import { MAX_LINK_LENGTH } from "../../model/devhubLink.js";
 import { anExtension, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
@@ -170,33 +171,33 @@ function make(
 		),
 		storage: new ExtensionStorage(directory),
 		settings: {
-			get: (workspace, section) =>
-				Promise.resolve(`${workspace}:${section ?? "all"}`),
-			set: (workspace, key, value) => {
+			get: (workspaceId, section) =>
+				Promise.resolve(`${workspaceId}:${section ?? "all"}`),
+			set: (workspaceId, key, value) => {
 				said.push(
-					`set:${workspace}:${key}:${value === undefined ? "removed" : JSON.stringify(value)}`,
+					`set:${workspaceId}:${key}:${value === undefined ? "removed" : JSON.stringify(value)}`,
 				);
 				return Promise.resolve();
 			},
 		},
-		agentBeside: (workspace) =>
-			workspace === "f0000000-0000-4000-8000-000000000001"
+		agentBeside: (workspaceId) =>
+			workspaceId === "f0000000-0000-4000-8000-000000000001"
 				? { id: "30000000-0000-4000-8000-000000000001", name: "Claude" }
 				: undefined,
-		agentsOf: (workspace) =>
-			workspace === "f0000000-0000-4000-8000-000000000001"
+		agentsOf: (workspaceId) =>
+			workspaceId === "f0000000-0000-4000-8000-000000000001"
 				? [
 						{ id: "30000000-0000-4000-8000-000000000001", name: "Claude" },
 						{ id: "30000000-0000-4000-8000-000000000002", name: "Codex" },
 					]
 				: [],
-		workspaceOfAgent: (agent) =>
-			agent === "30000000-0000-4000-8000-000000000001" ? W1 : undefined,
-		sendToAgent: (agent, text) => {
-			sent.push(`${agent}:${text}`);
+		workspaceOfAgent: (agentId) =>
+			agentId === "30000000-0000-4000-8000-000000000001" ? W1 : undefined,
+		sendToAgent: (agentId, text) => {
+			sent.push(`${agentId}:${text}`);
 		},
-		openInEditor: (workspace, path, at, reveal, split) => {
-			opens.push([workspace, path, at, reveal, ...(split ? [split] : [])]);
+		openInEditor: (workspaceId, path, at, reveal, split) => {
+			opens.push([workspaceId, path, at, reveal, ...(split ? [split] : [])]);
 			return Promise.resolve();
 		},
 		workspaces: () => [info, { ...info, id: W2, folder: "/elsewhere" }],
@@ -205,7 +206,7 @@ function make(
 		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
 		extension: () => sample(["workspaces"]),
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
-		questions: questionsFor(() => Promise.resolve(1)).questions,
+		questions: questionsFor(() => Promise.resolve(rowPicked(1))).questions,
 		commands: { actOf: () => anAct(false) },
 		writeClipboard: (t) => {
 			said.push(`clip:${t}`);
@@ -220,10 +221,10 @@ function make(
 			followed.push(url);
 			return Promise.resolve();
 		},
-		pickElement: (workspace, title) => {
-			picks.push([workspace, title]);
+		pickElement: (workspaceId, title) => {
+			picks.push([workspaceId, title]);
 			return Promise.resolve(
-				workspace === "f0000000-0000-4000-8000-000000000001"
+				workspaceId === "f0000000-0000-4000-8000-000000000001"
 					? PICKED
 					: undefined,
 			);
@@ -260,15 +261,15 @@ function make(
 		member: string,
 		args: JsonValue[],
 		role: "ui" | "machine" | "toolchain" = "machine",
-		workspace: WorkspaceId | null = W1,
+		workspaceId: WorkspaceId | null = W1,
 		place: PartPlace | undefined = { kind: "local" },
 	) =>
 		new ExtensionServices(ports).call(
 			{
 				repository: anExtension("me/sample"),
 				role,
-				workspace,
-				reach: workspace === null ? [] : [workspace],
+				workspaceId,
+				reach: workspaceId === null ? [] : [workspaceId],
 				member,
 				args: args,
 			},
@@ -388,7 +389,7 @@ describe("the Workspace a part may name", () => {
 				{
 					repository: anExtension("me/sample"),
 					role: "machine",
-					workspace: W1,
+					workspaceId: W1,
 					reach: [W1],
 					member: "workspace.settings.set",
 					args: ["f0000000-0000-4000-8000-000000000002", "k", 1],
@@ -567,11 +568,12 @@ describe("main's services", () => {
 			]),
 		).resolves.toEqual({ x: 2 });
 		const dismissed = make({
-			questions: questionsFor(() => Promise.resolve(-1)).questions,
+			questions: questionsFor(() => Promise.resolve(CANCELLED)).questions,
 		});
 		await expect(dismissed.call("ui.input", ["Name"])).resolves.toBeNull();
 		const typed = make({
-			questions: questionsFor(() => Promise.resolve("bob")).questions,
+			questions: questionsFor(() => Promise.resolve(lineTyped("bob")))
+				.questions,
 		});
 		await expect(typed.call("ui.input", ["Name", "x"])).resolves.toBe("bob");
 	});
@@ -621,7 +623,9 @@ describe("main's services", () => {
 	});
 
 	it("attaches a container by name, Compose service or dev container, and refuses the rest", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(0));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		const { call, attached } = make({ questions });
 		await call("workspace.attachContainer", [
 			"f0000000-0000-4000-8000-000000000001",
@@ -649,7 +653,7 @@ describe("main's services", () => {
 	});
 
 	it("attaches nothing the person does not agree to, and says so", async () => {
-		const { questions } = questionsFor(() => Promise.resolve(1));
+		const { questions } = questionsFor(() => Promise.resolve(rowPicked(1)));
 		const { call, attached } = make({ questions });
 		await expect(
 			call("workspace.attachContainer", [
@@ -741,7 +745,7 @@ describe("main's services", () => {
 				{
 					repository: anExtension("me/other"),
 					role: "machine",
-					workspace: W1,
+					workspaceId: W1,
 					reach: [W1],
 					member: "storage.get",
 					args: ["k"],
@@ -900,7 +904,7 @@ describe("main's services", () => {
 		...files: string[]
 	) =>
 		(await new ExtensionServices(made.ports).files(W1, role, files, to)).map(
-			(one) => ("beyond" in one ? null : one.file),
+			(one) => (one.kind === "within" ? one.file : null),
 		);
 
 	it.each(["machine", "place"] as const)(
@@ -993,7 +997,8 @@ describe("main's services", () => {
 			"machine",
 		);
 		expect(machine).toEqual({
-			beyond: expect.stringMatching(
+			kind: "beyond",
+			why: expect.stringMatching(
 				/^\/etc\/x is not in the Workspace's folder \/Users\/me\/app.*opens the folder the file is in as a Workspace$/u,
 			) as string,
 		});
@@ -1004,7 +1009,8 @@ describe("main's services", () => {
 			"machine",
 		);
 		expect(toolchain).toEqual({
-			beyond: expect.stringMatching(/its container mounts/u) as string,
+			kind: "beyond",
+			why: expect.stringMatching(/its container mounts/u) as string,
 		});
 	});
 });

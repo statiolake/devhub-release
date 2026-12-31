@@ -678,7 +678,7 @@ describe("asleep after sitting idle for the limit", () => {
 		expect(observeConversation(conversation.reading()).status).toBe("waiting");
 		await conversation.command({
 			kind: "answer",
-			request: requestId("perm-1"),
+			requestId: requestId("perm-1"),
 			answer: { kind: "choice", choiceId: "allow", text: undefined },
 		});
 		await settle();

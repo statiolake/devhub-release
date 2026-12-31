@@ -515,10 +515,10 @@ describe("devhub --tell's arguments", () => {
 			session: "task=3",
 		});
 		expect(refusal("agent", "new", "--model", "two words")).toMatch(
-			/--model にはモデル名を渡してください: haiku、sonnet、opus、fable、または .*完全なモデル id/u,
+			/--model にはモデル名を渡してください: Claude なら haiku、.*Codex なら .*完全なモデル名/u,
 		);
 		expect(refusal("agent", "new", "--model", "-x")).toMatch(/--model/u);
-		expect(TELL_USAGE).toContain("[--model haiku|sonnet|opus|fable|<id>]");
+		expect(TELL_USAGE).toContain("[--model <m>] [--effort <e>]");
 	});
 
 	it("reads agent new and issue assign with --task", () => {

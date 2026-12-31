@@ -1438,7 +1438,7 @@ export class ForkPool {
 		};
 		const who = forkNamed(running);
 		// About one task: its trouble names it.
-		const tasks = tasksOf(running.subjects);
+		const taskIds = tasksOf(running.subjects);
 		const unread = (failure: WordsUnread): void => {
 			this.ports.log?.(wordsUncheckedLine(who, failure, text));
 			this.ports.unread?.(
@@ -1447,7 +1447,7 @@ export class ForkPool {
 					who: `リーダーのフォーク ${running.key} (${running.label})`,
 					text,
 				},
-				tasks.length === 1 ? tasks[0] : undefined,
+				taskIds.length === 1 ? taskIds[0] : undefined,
 			);
 		};
 		read(text).then(

@@ -4,7 +4,7 @@
  * phone's. What a command of an Agent's does is not here (`devhub --tell`).
  */
 
-import type { ExtensionKey } from "../model/page.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
 import type {
 	AgentId,
 	EscalationId,
@@ -185,11 +185,11 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		heard: takes(["key", fork]),
 		phone: "acts",
 	}),
-	moveOrchestratorTask: call<(task: TaskId, place: BesideTask) => void>({
+	moveOrchestratorTask: call<(taskId: TaskId, place: BesideTask) => void>({
 		heard: takes(["task", task], ["place", besideTask]),
 		phone: "acts",
 	}),
-	setOrchestratorTaskPinned: call<(task: TaskId, pinned: boolean) => void>({
+	setOrchestratorTaskPinned: call<(taskId: TaskId, pinned: boolean) => void>({
 		heard: takes(["task", task], ["pinned", flag]),
 		phone: "acts",
 	}),
@@ -197,7 +197,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * The worktrees 「タスクとワークツリーを削除」 would remove with the task
 	 * (`main/orchestrator/taskDeletion.ts`).
 	 */
-	orchestratorTaskWorktrees: call<(task: TaskId) => readonly string[]>({
+	orchestratorTaskWorktrees: call<(taskId: TaskId) => readonly string[]>({
 		heard: takes(["task", task]),
 		phone: "reads",
 	}),
@@ -206,7 +206,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * docs/orchestrator.md, "Deleting a task"). Settles when done or cancelled;
 	 * a failure rejects, in words.
 	 */
-	deleteOrchestratorTask: call<(task: TaskId, worktree: boolean) => void>({
+	deleteOrchestratorTask: call<(taskId: TaskId, worktree: boolean) => void>({
 		heard: takes(["task", task], ["worktree", flag]),
 		phone: "acts",
 	}),
@@ -216,7 +216,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * (`model/taskCommands.ts`); one not offered on it is refused.
 	 */
 	runTaskCommand: call<
-		(task: TaskId, repository: ExtensionKey, id: string) => void
+		(taskId: TaskId, repository: ExtensionKey, id: string) => void
 	>({
 		heard: takes(["task", task], ["repository", extensionKey], ["id", text]),
 		phone: "acts",
@@ -234,7 +234,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * (`Task.instruction`), logged as the person's decision.
 	 */
 	sendOrchestratorInstruction: call<
-		(task: TaskId, text: string, pictures?: readonly PictureUpload[]) => void
+		(taskId: TaskId, text: string, pictures?: readonly PictureUpload[]) => void
 	>({
 		heard: takes(
 			["task", task],

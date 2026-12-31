@@ -133,14 +133,14 @@ export class OptionStore {
     entry: StoreSetting,
     scope: LocalScope,
     buffer: TextBuffer,
-    window: PageId | undefined,
+    windowId: PageId | undefined,
   ): Map<string, SettingValue> | undefined {
     if (!entry.scopes.includes(scope)) return undefined;
     return scope === "buffer"
       ? this.perBuffer.get(buffer.id)
-      : window === undefined
+      : windowId === undefined
         ? undefined
-        : this.perWindow.get(window);
+        : this.perWindow.get(windowId);
   }
 
   languageOf(buffer: TextBuffer): string {
@@ -148,7 +148,7 @@ export class OptionStore {
     return String(this.resolve("editor.language", buffer).value);
   }
 
-  resolve(name: string, buffer: TextBuffer, window?: PageId): ResolvedOption {
+  resolve(name: string, buffer: TextBuffer, windowId?: PageId): ResolvedOption {
     const entry = this.entry(name);
     const bound = this.bound.get(entry.key);
     if (bound) return { value: bound.get(buffer), source: "buffer" };
@@ -160,7 +160,7 @@ export class OptionStore {
       };
     }
     for (const scope of ["buffer", "window"] as const) {
-      const value = this.local(entry, scope, buffer, window)?.get(entry.key);
+      const value = this.local(entry, scope, buffer, windowId)?.get(entry.key);
       if (value !== undefined) return { value, source: scope };
     }
     if (entry.scopes.includes("language")) {
@@ -175,12 +175,12 @@ export class OptionStore {
   resolveIn(
     name: string,
     id: BufferId,
-    window?: PageId,
+    windowId?: PageId,
   ): ResolvedOption | undefined {
     const buffer = this.buffers.get(id);
     return buffer === undefined
       ? undefined
-      : this.resolve(name, buffer, window);
+      : this.resolve(name, buffer, windowId);
   }
 
   setIn(
@@ -216,8 +216,8 @@ export class OptionStore {
     return { value: entry.default, source: "default" };
   }
 
-  get(name: string, buffer: TextBuffer, window?: PageId): SettingValue {
-    return this.resolve(name, buffer, window).value;
+  get(name: string, buffer: TextBuffer, windowId?: PageId): SettingValue {
+    return this.resolve(name, buffer, windowId).value;
   }
 
   /** A setting's global value, which needs no buffer: one that admits no narrower scope. */
@@ -436,7 +436,7 @@ export class OptionStore {
     value: SettingValue | undefined,
     scope: SettingScope,
     buffer: TextBuffer,
-    window?: PageId,
+    windowId?: PageId,
   ): string | undefined {
     const entry = this.entry(name);
     const why = this.refusal(name, value, scope);
@@ -451,14 +451,13 @@ export class OptionStore {
       return why;
     }
     if (scope === "buffer" || scope === "window") {
-      if (scope === "window" && window === undefined)
-        throw new Error(
-          `options: ${name} was set of a window where there is none`,
-        );
       const values =
         scope === "buffer"
           ? this.mapOf(this.perBuffer, buffer.id)
-          : this.mapOf(this.perWindow, window!);
+          : windowId === undefined
+            ? undefined
+            : this.mapOf(this.perWindow, windowId);
+      if (values === undefined) return NO_WINDOW;
       if (value === undefined) values.delete(entry.key);
       else values.set(entry.key, value);
     } else {
@@ -565,6 +564,7 @@ function readOnly(name: string): string {
   return `${name} はファイルから読んだままの値で、表示するだけです。設定はできません`;
 }
 
-/** For a store with no main behind it (a sheet's command line). */
+const NO_WINDOW =
+  "ここではウインドウごとの設定を変えられません。エディタのペーンで :set を実行してください";
 const NO_OWNER =
   "ここでは全体や言語ごとの設定を変えられません。エディタのペーンで :setglobal か :setlanguage を実行してください";

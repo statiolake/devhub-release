@@ -98,8 +98,8 @@ export class ChunkFilling<C extends Chunk> {
   }
 
   /** The chunk the top-level `entry` is in, when it is not filled. */
-  unfilledWith(entry: EntryId): C | undefined {
-    const chunk = this.#chunks[this.#indexOf(entry)];
+  unfilledWith(entryId: EntryId): C | undefined {
+    const chunk = this.#chunks[this.#indexOf(entryId)];
     return chunk === undefined || this.has(chunk) ? undefined : chunk;
   }
 

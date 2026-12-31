@@ -4,7 +4,7 @@
  * offered for it is `model/extensionStanding.ts`'s.
  */
 
-import type { ExtensionKey } from "../page.js";
+import type { ExtensionKey } from "../extensionKey.js";
 import type {
   PartRole,
   Capability,

@@ -108,7 +108,10 @@ describe("the phone's addresses", () => {
     const router = createRouter(window);
     const entries = window.history.length;
     router.keepPopover(aNode("t3"));
-    expect(router.current()).toEqual({ kind: "orchestrator", popover: "t3" });
+    expect(router.current()).toEqual({
+      kind: "orchestrator",
+      popover: aNode("t3"),
+    });
     expect(window.location.pathname).toBe("/orchestrator");
     // A reload shows it again.
     expect(createRouter(window).current()).toEqual(router.current());

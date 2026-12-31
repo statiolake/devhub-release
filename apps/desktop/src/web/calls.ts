@@ -238,17 +238,19 @@ export class Calls implements Transport {
       }
       if (tried.kind === "answered") {
         const { answer } = tried;
-        for (const request of answer.asks ?? []) this.#options.onAsked(request);
-        if ("value" in answer) return answer.value;
-        if (answer.state === "nothing") return undefined;
+        if (answer.kind === "done") {
+          for (const request of answer.asks ?? [])
+            this.#options.onAsked(request);
+          return answer.value;
+        }
         // That DevHub answers this says nothing of an answer that is lost
         // each time on its way: only a call still at work was not missed.
-        if (answer.state === "working") {
+        if (answer.kind === "working") {
           misses = 0;
           body = byId();
           continue;
         }
-        if (answer.state === "forgotten") {
+        if (answer.kind === "forgotten") {
           if (!repeatable)
             throw unanswered(
               410,
@@ -403,7 +405,7 @@ export class Calls implements Transport {
       said = undefined;
     }
     const record = asRecord(said) ?? {};
-    if (status === 200 && ("value" in record || "state" in record))
+    if (status === 200 && typeof record["kind"] === "string")
       return { kind: "answered", answer: record as unknown as CallAnswerWire };
     if (status !== 200 && isAppError(record["error"])) {
       const error = new WebCallError(status, record["error"]);

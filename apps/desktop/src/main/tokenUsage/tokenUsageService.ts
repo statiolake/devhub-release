@@ -72,12 +72,14 @@ export const REMOTE_EVERY_MS = 60_000;
 export const TRANSCRIPTS_BACK_MS = 35 * DAY_MS;
 
 export interface TokenSource {
+	readonly kind: "read";
 	readonly root: TranscriptRoot;
 	readonly machine: TranscriptMachine;
 }
 
 /** Its folder could not be told, so nothing of it is read. */
 export interface LostSource {
+	readonly kind: "lost";
 	readonly cli: TokenCli;
 	readonly lost: string;
 }
@@ -115,24 +117,25 @@ export function transcriptOfFile(
 	path: string,
 ): TranscriptOf | undefined {
 	if (cli === "claude") return claudeTranscriptOf(root, path);
-	const session = rolloutThread(path);
-	return session === undefined ? undefined : { session };
+	const sessionId = rolloutThread(path);
+	return sessionId === undefined ? undefined : { session: sessionId };
 }
 
 export const sourceKey = (root: TranscriptRoot) =>
 	`${root.machine}\u0000${root.cli}\u0000${root.root}`;
-/** Why what Claude used on the machine of `sources` is not all read. */
+/** Why what Claude used on this machine is not all read. */
 function unreadOf(
-	sources: readonly (LostSource | TokenSourceState)[],
+	lost: readonly LostSource[],
+	read: readonly TokenSourceState[],
 ): SpendUnread | undefined {
-	let reading = false;
-	for (const source of sources) {
-		if (source.cli !== "claude") continue;
-		const why = "lost" in source ? source.lost : source.problem;
-		if (why !== undefined) return { kind: "failed", why };
-		if (!("lost" in source) && source.catchingUp === true) reading = true;
-	}
-	return reading ? { kind: "reading" } : undefined;
+	const claudes = read.filter(({ cli }) => cli === "claude");
+	const why =
+		lost.find(({ cli }) => cli === "claude")?.lost ??
+		claudes.find(({ problem }) => problem !== undefined)?.problem;
+	if (why !== undefined) return { kind: "failed", why };
+	return claudes.some(({ catchingUp }) => catchingUp === true)
+		? { kind: "reading" }
+		: undefined;
 }
 
 /** Once it is time again, or at once. */
@@ -178,7 +181,7 @@ export class TokenUsageService {
 					uses.map(({ cli, owner, request, api }) => ({
 						machine: owner.machine,
 						cli,
-						session: request.session,
+						session: request.sessionId,
 						owner,
 						request,
 						api,
@@ -305,12 +308,12 @@ export class TokenUsageService {
 		const asked = new Set(sources.map((source) => sourceKey(source.root)));
 		for (const key of this.#status.keys())
 			if (!asked.has(key)) this.#status.delete(key);
-		this.#unread = unreadOf([
-			...named.filter((one) => "lost" in one),
-			...[...this.#status.values()].filter(({ machine }) =>
+		this.#unread = unreadOf(
+			named.filter((one) => one.kind === "lost"),
+			[...this.#status.values()].filter(({ machine }) =>
 				isThisMachine(machine),
 			),
-		]);
+		);
 		this.deps.store.forgetFiles(now - TRANSCRIPTS_BACK_MS);
 	}
 

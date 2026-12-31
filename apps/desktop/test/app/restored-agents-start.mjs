@@ -26,7 +26,6 @@ import { COMPOSER_FIELD, laidOut } from "../harness/onScreen.mjs";
 import { built } from "../harness/profile.mjs";
 
 const { STATE_FILES } = built("main/storage/recordFiles");
-const { ptyName } = built("main/pty/tmux/names");
 const run = await newRun();
 const { root, paths } = run;
 const secondPort = await freePort();
@@ -186,12 +185,18 @@ try {
     // Waits for the turn's end, which never comes.
     await tell(first, "agent", "send", "restored-cut", "--text", WAITING);
 
+    const terminals = () =>
+      first.tmux("list-windows", "-a", "-F", "#{window_id}").trim().split("\n");
+    const before = terminals();
     const made = await tell(
       first,
       ...["pane", "tab", "new", "--workspace", paths.workspaceA],
     );
     terminal = made.pane ?? made.id;
-    first.tmux("send-keys", "-t", ptyName(terminal), "cd src", "Enter");
+    const its = await until("its terminal", () =>
+      terminals().find((one) => !before.includes(one)),
+    );
+    first.tmux("send-keys", "-t", its, "cd src", "Enter");
     const places = keptFile(first.userData, STATE_FILES.terminalPlaces);
     await until("the terminal's folder is kept", () =>
       readFileSync(places, "utf8").includes(FOLDER),
@@ -200,7 +205,7 @@ try {
     // Started from the window, as the person does: from there it stays, and is
     // written to.
     const { workspace } = await agentCalled(first, "restored-idle");
-    const asked = { type: "create_agent", workspaceId: workspace.id };
+    const asked = { kind: "create_agent", workspaceId: workspace.id };
     void inFirst(
       `void window.devhub.dispatch(${JSON.stringify({ ...asked, profileId: "absent" })})`,
     );

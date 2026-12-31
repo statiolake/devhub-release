@@ -84,8 +84,8 @@ export class BackgroundTasks {
 
 	constructor(private readonly writer: TranscriptWriter) {}
 
-	spawnedTeammate(name: string, call: EntryId): void {
-		this.teammates.set(name, call);
+	spawnedTeammate(name: string, callId: EntryId): void {
+		this.teammates.set(name, callId);
 	}
 
 	/**
@@ -102,30 +102,30 @@ export class BackgroundTasks {
 		for (const task of [...this.background, ...untold]) {
 			// The CLI listing one task twice (seen with many at once) is one task.
 			if (tasks.some((each) => each.id === task.claudeTask)) continue;
-			const call = this.tasks.get(task.claudeTask);
-			const tool = call === undefined ? undefined : this.writer.tool(call);
+			const callId = this.tasks.get(task.claudeTask);
+			const tool = callId === undefined ? undefined : this.writer.tool(callId);
 			if (tool?.spawns?.state === "idle") continue;
 			const ended = untold.includes(task);
 			tasks.push({
 				id: task.claudeTask,
 				kind: TASK_KINDS.get(task.taskType) ?? "other",
 				title: task.description,
-				call: tool?.id,
-				stoppable: ended ? { reason: TASK_ENDED } : true,
+				callId: tool?.id,
+				...(ended ? { unstoppable: TASK_ENDED } : {}),
 				...(ended ? { ended } : {}),
 			});
 		}
-		for (const [name, call] of this.teammates) {
-			const tool = this.writer.tool(call);
+		for (const [name, callId] of this.teammates) {
+			const tool = this.writer.tool(callId);
 			if (tool?.spawns?.state !== "running") continue;
-			if (tasks.some((task) => task.call === call)) continue;
+			if (tasks.some((task) => task.callId === callId)) continue;
 			tasks.push({
 				id: `teammate:${name}`,
 				kind: "teammate",
 				title: tool.spawns.label,
-				call,
+				callId,
 				// Only the tasks the CLI lists are documented to take `stop_task`.
-				stoppable: { reason: TEAMMATE_UNSTOPPABLE },
+				unstoppable: TEAMMATE_UNSTOPPABLE,
 			});
 		}
 		this.writer.backgroundTasks(tasks);
@@ -215,10 +215,10 @@ export class BackgroundTasks {
 	reportForeground(): void {
 		const tasks: ForegroundTask[] = [];
 		if (this.writer.running) {
-			for (const [id, call] of this.foreground) {
-				if (!isRunning(this.writer.tool(call))) continue;
+			for (const [id, callId] of this.foreground) {
+				if (!isRunning(this.writer.tool(callId))) continue;
 				if (this.background.some((each) => each.claudeTask === id)) continue;
-				tasks.push({ id, call });
+				tasks.push({ id, callId });
 			}
 		}
 		const before = this.writer.current.foregroundTasks;
@@ -226,19 +226,19 @@ export class BackgroundTasks {
 			sameList(
 				before,
 				tasks,
-				(each, other) => each.id === other.id && each.call === other.call,
+				(each, other) => each.id === other.id && each.callId === other.callId,
 			)
 		)
 			return;
 		this.writer.emit({ kind: "foreground-tasks", tasks });
 	}
 
-	private noteForeground(line: TaskEvent, call: EntryId): void {
+	private noteForeground(line: TaskEvent, callId: EntryId): void {
 		if (line.claudeTask === undefined) return;
 		switch (line.subtype) {
 			case "task_started":
 				if (line.backgrounded === false)
-					this.foreground.set(line.claudeTask, call);
+					this.foreground.set(line.claudeTask, callId);
 				else this.foreground.delete(line.claudeTask);
 				return;
 			case "task_updated":
@@ -262,8 +262,8 @@ export class BackgroundTasks {
 				undefined,
 			);
 		}
-		const call = this.teammates.get(block.from);
-		const tool = call === undefined ? undefined : this.writer.tool(call);
+		const callId = this.teammates.get(block.from);
+		const tool = callId === undefined ? undefined : this.writer.tool(callId);
 		if (tool?.spawns === undefined) return;
 		const state: StartedWorkState | undefined =
 			block.signal.type === "idle_notification"
@@ -282,15 +282,15 @@ export class BackgroundTasks {
 	 * its agent id — once a task event or the call's result has said so.
 	 */
 	callOf(task: string | undefined): EntryId | null {
-		const call = task === undefined ? undefined : this.tasks.get(task);
-		return call !== undefined && this.writer.tool(call) !== undefined
-			? call
+		const callId = task === undefined ? undefined : this.tasks.get(task);
+		return callId !== undefined && this.writer.tool(callId) !== undefined
+			? callId
 			: null;
 	}
 
 	/** Once: the SendMessage that wakes a subagent again has its task id. */
-	bind(task: string, call: EntryId): void {
-		if (!this.tasks.has(task)) this.tasks.set(task, call);
+	bind(task: string, callId: EntryId): void {
+		if (!this.tasks.has(task)) this.tasks.set(task, callId);
 	}
 
 	/**
@@ -302,10 +302,10 @@ export class BackgroundTasks {
 			line.claudeTask === undefined
 				? undefined
 				: this.tasks.get(line.claudeTask);
-		const call =
+		const callId =
 			bound ??
 			(line.toolUseId !== undefined ? toolEntryId(line.toolUseId) : undefined);
-		const tool = call === undefined ? undefined : this.writer.tool(call);
+		const tool = callId === undefined ? undefined : this.writer.tool(callId);
 		const told = line.summary ?? line.description;
 		const state: StartedWorkState =
 			line.subtype !== "task_notification"

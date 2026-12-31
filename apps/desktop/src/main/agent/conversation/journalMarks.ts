@@ -34,8 +34,8 @@ export function markLine(mark: JournalMark): string {
 
 export const RESTART_MARK = markLine({ type: "devhub_restart" });
 
-export function resumeMark(session: SessionId): string {
-	return markLine({ type: "devhub_resume", session });
+export function resumeMark(sessionId: SessionId): string {
+	return markLine({ type: "devhub_resume", session: sessionId });
 }
 
 export function rewindMark(from: EntryId, fresh: boolean): string {

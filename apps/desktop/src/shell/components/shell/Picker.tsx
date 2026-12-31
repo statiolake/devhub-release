@@ -108,7 +108,7 @@ function useBeganAt(waiting: string | undefined): number {
 export interface PickerItem extends Candidate, Pick<PickRow, "unavailable"> {
   /** The label is a file's name (`CutName`). */
   readonly file?: boolean;
-  /** In a source whose column is its rows' (`PickerProps.preview` `"rows"`). */
+  /** In a source whose column is its rows' (`PickerProps.preview` `rows`). */
   readonly preview?: PickerPreview;
   /**
    * More about the row on its own line, after the name: a file's folder, a
@@ -252,23 +252,28 @@ export const NOTHING_LISTED = {
 
 /** A command as it is; those that take a row say how (`PickerChoice`). */
 type PickerAction =
-  | Exclude<PickerCommandId, "choose" | "split" | "alternate" | "makeDefault">
-  | Pick<PickerChoice, "split" | "alternate">;
+  | {
+      readonly kind: Exclude<
+        PickerCommandId,
+        "choose" | "split" | "alternate" | "makeDefault"
+      >;
+    }
+  | ({ readonly kind: "choose" } & Pick<PickerChoice, "split" | "alternate">);
 
 const PICKER_ACTIONS: Readonly<
   Record<PickerCommandId, PickerAction | undefined>
 > = {
-  down: "down",
-  up: "up",
-  pageDown: "pageDown",
-  pageUp: "pageUp",
-  choose: { split: false, alternate: false },
-  alternate: { split: false, alternate: true },
-  split: { split: true, alternate: false },
-  cancel: "cancel",
-  send: "send",
-  scope: "scope",
-  complete: "complete",
+  down: { kind: "down" },
+  up: { kind: "up" },
+  pageDown: { kind: "pageDown" },
+  pageUp: { kind: "pageUp" },
+  choose: { kind: "choose", split: false, alternate: false },
+  alternate: { kind: "choose", split: false, alternate: true },
+  split: { kind: "choose", split: true, alternate: false },
+  cancel: { kind: "cancel" },
+  send: { kind: "send" },
+  scope: { kind: "scope" },
+  complete: { kind: "complete" },
   // No row of this list is a default to be made.
   makeDefault: undefined,
 };
@@ -619,15 +624,15 @@ export function Picker<I extends PickerItem>({
   };
 
   const act = (action: PickerAction): void => {
-    if (action === "cancel") {
+    if (action.kind === "cancel") {
       leave();
       return;
     }
-    if (action === "send") {
+    if (action.kind === "send") {
       onSend?.(query);
       return;
     }
-    if (action === "scope") {
+    if (action.kind === "scope") {
       if (scope === undefined) return;
       const { options, chosen } = scope;
       const at = options.findIndex((one) => one.id === chosen);
@@ -635,7 +640,7 @@ export function Picker<I extends PickerItem>({
       if (next !== undefined) scope.onChoose(next.id);
       return;
     }
-    if (action === "complete") {
+    if (action.kind === "complete") {
       const text = rows[active]?.item.completes;
       const field = input.current;
       if (text === undefined || field === null) return;
@@ -645,7 +650,7 @@ export function Picker<I extends PickerItem>({
       typed(text);
       return;
     }
-    if (typeof action === "object") {
+    if (action.kind === "choose") {
       const candidate = rows[active];
       if (candidate) choose(candidate.item, action.split, action.alternate);
       return;
@@ -653,11 +658,11 @@ export function Picker<I extends PickerItem>({
     if (rows.length === 0) return;
     scrollToActive.current = true;
     const by =
-      action === "down"
+      action.kind === "down"
         ? 1
-        : action === "up"
+        : action.kind === "up"
           ? -1
-          : action === "pageDown"
+          : action.kind === "pageDown"
             ? rowsPerPage(listRef.current)
             : -rowsPerPage(listRef.current);
     update((now) => moveSelection(now, by));
@@ -668,7 +673,7 @@ export function Picker<I extends PickerItem>({
     const native = event.nativeEvent;
     if (taken !== undefined) {
       event.preventDefault();
-      if (pickerAction(native, layout.current) === "cancel") {
+      if (pickerAction(native, layout.current)?.kind === "cancel") {
         event.stopPropagation();
         leave();
       }
@@ -713,7 +718,7 @@ export function Picker<I extends PickerItem>({
     event.stopPropagation();
     const result = cmdlineKey(now, key, lineEnv);
     if (result.done === "submit") {
-      act({ split: false, alternate: false });
+      act({ kind: "choose", split: false, alternate: false });
       return;
     }
     if (result.done === "cancel") {
@@ -742,7 +747,7 @@ export function Picker<I extends PickerItem>({
   // than the list shows.
   const count = `${grouped(rows.length)} 件${capped ? "以上" : ""}`;
 
-  const columned = preview !== "none";
+  const columned = preview.kind !== "none";
 
   return (
     <PanelLayer anchor={anchor} inPlace={inPlace} onPressOutside={leave}>
@@ -904,9 +909,9 @@ export function Picker<I extends PickerItem>({
               })}
             </ul>
           </div>
-          {preview === "none" ? null : (
+          {preview.kind === "none" ? null : (
             <aside className="picker-aside">
-              {preview === "rows" ? (
+              {preview.kind === "rows" ? (
                 <RowPreview of={activeItem?.id} preview={activeItem?.preview} />
               ) : (
                 preview.aside

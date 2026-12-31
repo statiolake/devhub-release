@@ -484,22 +484,22 @@ describe("the order a person put the rows in, across a restart", () => {
     expect(load.state.smart_buttons).toEqual({});
 
     const model = hydrateModel(load.state, today());
-    model.placeSmartButtons({ right: 40, bottom: 120 });
+    model.placeSmartButtons({ kind: "free", right: 40, bottom: 120 });
     await store.saveState(applySnapshot(load.state, model.snapshot()));
 
     const again = await stateFile.store().loadState();
     expect(again.state.smart_buttons).toEqual({
-      gui: { right: 40, bottom: 120 },
+      gui: { kind: "free", right: 40, bottom: 120 },
     });
     const restored = hydrateModel(again.state, today());
     expect(restored.snapshot().smartButtons).toEqual({
-      gui: { right: 40, bottom: 120 },
+      gui: { kind: "free", right: 40, bottom: 120 },
     });
 
-    restored.placeSmartButtons({ anchored: "side", along: 8 });
+    restored.placeSmartButtons({ kind: "anchored", edge: "side", along: 8 });
     await store.saveState(applySnapshot(again.state, restored.snapshot()));
     expect((await stateFile.store().loadState()).state.smart_buttons).toEqual({
-      gui: { anchored: "side", along: 8 },
+      gui: { kind: "anchored", edge: "side", along: 8 },
     });
 
     restored.placeSmartButtons(undefined);
@@ -512,13 +512,15 @@ describe("the order a person put the rows in, across a restart", () => {
   it("opens a file with places nothing reads, and says the terminal's is retired and any other unknown", async () => {
     const document = freshDocument();
     document["smart_buttons"] = {
-      tui: { right: 30, bottom: 40 },
-      gui: { right: 5, bottom: 6 },
-      gul: { right: 7, bottom: 8 },
+      tui: { kind: "free", right: 30, bottom: 40 },
+      gui: { kind: "free", right: 5, bottom: 6 },
+      gul: { kind: "free", right: 7, bottom: 8 },
     };
     const load = await stateFile.loadedFrom(document);
     expect(load.metadata.origin).toBe("primary");
-    expect(load.state.smart_buttons).toEqual({ gui: { right: 5, bottom: 6 } });
+    expect(load.state.smart_buttons).toEqual({
+      gui: { kind: "free", right: 5, bottom: 6 },
+    });
     const said = load.metadata.migrationNotes.join(" ");
     expect(said).toContain("Smart Buttons の位置は廃止されました");
     expect(said).toContain("知らない項目がありました: 「gul」。");
@@ -527,10 +529,10 @@ describe("the order a person put the rows in, across a restart", () => {
 
   it("leaves the Smart Buttons in their default spot where the placement is not a place, and says so", async () => {
     for (const smartButtons of [
-      { gui: { right: -1, bottom: 0 } },
-      { gui: { right: 1.5, bottom: 0 } },
-      { gui: { anchored: "below", along: 0 } },
-      { gui: { anchored: "top", along: 2.5 } },
+      { gui: { kind: "free", right: -1, bottom: 0 } },
+      { gui: { kind: "free", right: 1.5, bottom: 0 } },
+      { gui: { kind: "anchored", edge: "below", along: 0 } },
+      { gui: { kind: "anchored", edge: "top", along: 2.5 } },
     ]) {
       const document = freshDocument();
       document["smart_buttons"] = smartButtons;

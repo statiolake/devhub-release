@@ -53,6 +53,7 @@ export function profileRowText(
 			row.kind,
 			row.presentation.toUpperCase(),
 			...(row.model === undefined ? [] : [`model ${row.model}`]),
+			...(row.effort === undefined ? [] : [`effort ${row.effort}`]),
 			...(row.purposes === undefined
 				? []
 				: [`purpose ${row.purposes.join("/")}`]),

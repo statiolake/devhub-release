@@ -184,7 +184,11 @@ export class SemanticTokenStore {
     const id = String(nextId);
     this.#held.set(uri, { serverId, raw, id, encoded });
     if (held !== undefined && previousResultId === held.id)
-      return { resultId: id, edits: diffTokens(held.encoded, encoded) };
-    return { resultId: id, data: encoded };
+      return {
+        kind: "delta",
+        resultId: id,
+        edits: diffTokens(held.encoded, encoded),
+      };
+    return { kind: "whole", resultId: id, data: encoded };
   }
 }

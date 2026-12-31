@@ -713,8 +713,12 @@ export class BrowserDriver {
 					tab,
 					client,
 					command.ref === undefined
-						? { expression: `(${command.function})()` }
-						: { function: command.function, ref: command.ref },
+						? { kind: "expression", expression: `(${command.function})()` }
+						: {
+								kind: "function",
+								function: command.function,
+								ref: command.ref,
+							},
 				);
 				return {
 					message: resultPart(resultShown(value)),

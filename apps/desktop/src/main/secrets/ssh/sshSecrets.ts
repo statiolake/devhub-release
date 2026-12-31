@@ -794,11 +794,11 @@ export class SshSecrets {
 		);
 	}
 
-	#ownerOf(caller: AskpassCaller): AgentOwner | "terminal" {
+	#ownerOf(caller: AskpassCaller): AgentOwner | { readonly kind: "terminal" } {
 		if (caller.kind === "devhub") return caller;
 		if (caller.kind === "agent")
 			return { kind: "agent", agentId: caller.agentId };
-		return "terminal";
+		return { kind: "terminal" };
 	}
 
 	#granted(agentId: AgentId): boolean {
@@ -817,8 +817,11 @@ export class SshSecrets {
 	}
 
 	/** Undefined: `owner` has it, or needs none. */
-	#noGrant(owner: AgentOwner | "terminal", what: string): string | undefined {
-		if (owner === "terminal" || !this.#lacksGrant(owner)) return undefined;
+	#noGrant(
+		owner: AgentOwner | { readonly kind: "terminal" },
+		what: string,
+	): string | undefined {
+		if (owner.kind === "terminal" || !this.#lacksGrant(owner)) return undefined;
 		return sshRefusal(this.#called(owner.agentId), what, (grant: AgentGrant) =>
 			this.#ports.toggle(grant),
 		);
@@ -1008,7 +1011,7 @@ export class SshSecrets {
 	}
 
 	async #resolve(
-		owner: AgentOwner | "terminal",
+		owner: AgentOwner | { readonly kind: "terminal" },
 		item: string,
 		host: string,
 		via: UsedVia,
@@ -1029,7 +1032,7 @@ export class SshSecrets {
 	}
 
 	#given(
-		owner: AgentOwner | "terminal",
+		owner: AgentOwner | { readonly kind: "terminal" },
 		kind: "password" | "signature",
 		item: string,
 		host: string,
@@ -1418,7 +1421,7 @@ export class SshSecrets {
 	}
 
 	#log(
-		owner: AgentOwner | "terminal",
+		owner: AgentOwner | { readonly kind: "terminal" },
 		use: Logged,
 		item: string,
 		host: string,
@@ -1426,7 +1429,7 @@ export class SshSecrets {
 		detail: string,
 	): void {
 		this.#ports.credentials.record({
-			by: owner === "terminal" ? { kind: "terminal" } : owner,
+			by: owner,
 			road: "ssh",
 			action: LOGGED_ACTION[use],
 			...(host === "" ? {} : { url: host }),

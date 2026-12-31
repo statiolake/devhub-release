@@ -84,7 +84,7 @@ export class ResumeFolders {
 		const recorded = recordedRun(agent);
 		if (recorded.kind === "refused") return recorded.refusal;
 		const run = recorded.value;
-		const { session, machine } = run;
+		const { sessionId: session, machine } = run;
 		const profile = this.#ports
 			.profiles()
 			.find((one) => one.id === run.profileId);

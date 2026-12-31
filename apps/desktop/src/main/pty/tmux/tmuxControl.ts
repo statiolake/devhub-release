@@ -21,7 +21,7 @@ import type { TmuxId } from "../../../model/tmuxWindowLayout.js";
 export type ControlEvent =
 	| {
 			readonly type: "output";
-			readonly pane: TmuxId;
+			readonly paneId: TmuxId;
 			readonly data: Uint8Array;
 	  }
 	| {
@@ -38,9 +38,9 @@ export type ControlEvent =
 				| "window-close"
 				| "unlinked-window-add"
 				| "unlinked-window-close";
-			readonly window: TmuxId;
+			readonly windowId: TmuxId;
 	  }
-	| { readonly type: "pause"; readonly pane: TmuxId }
+	| { readonly type: "pause"; readonly paneId: TmuxId }
 	| { readonly type: "exit"; readonly reason: string }
 	| { readonly type: "message"; readonly text: string }
 	/** `line`: what tmux refused of a configuration, in its words. */
@@ -49,9 +49,9 @@ export type ControlEvent =
 			readonly type: "subscription-changed";
 			readonly name: string;
 			/** The window it is about, for a subscription to windows (`@*`). */
-			readonly window: TmuxId | undefined;
+			readonly windowId: TmuxId | undefined;
 			/** The pane it is about, for a subscription to panes (`%*`). */
-			readonly pane: TmuxId | undefined;
+			readonly paneId: TmuxId | undefined;
 			readonly value: string;
 	  }
 	| { readonly type: "other"; readonly line: string };
@@ -232,7 +232,7 @@ export class ControlParser {
 			if (pane !== undefined)
 				emit({
 					type: "output",
-					pane,
+					paneId: pane,
 					data: unescapeOutput(data, space + 1, end),
 				});
 			return;
@@ -245,7 +245,7 @@ export class ControlParser {
 			if (pane !== undefined)
 				emit({
 					type: "output",
-					pane,
+					paneId: pane,
 					data: unescapeOutput(data, colon + 3, end),
 				});
 			return;
@@ -267,13 +267,13 @@ export class ControlParser {
 			case "%unlinked-window-close": {
 				const window = parseId(words[1]);
 				if (window === undefined) break;
-				emit({ type: words[0].slice(1) as "window-add", window });
+				emit({ type: words[0].slice(1) as "window-add", windowId: window });
 				return;
 			}
 			case "%pause": {
 				const pane = parseId(words[1]);
 				if (pane === undefined) break;
-				emit({ type: "pause", pane });
+				emit({ type: "pause", paneId: pane });
 				return;
 			}
 			case "%exit":
@@ -294,9 +294,9 @@ export class ControlParser {
 				emit({
 					type: "subscription-changed",
 					name: words[1] ?? "",
-					window:
+					windowId:
 						window?.startsWith("@") === true ? parseId(window) : undefined,
-					pane: pane?.startsWith("%") === true ? parseId(pane) : undefined,
+					paneId: pane?.startsWith("%") === true ? parseId(pane) : undefined,
 					value: text.slice(colon + 3),
 				});
 				return;

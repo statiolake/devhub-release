@@ -3,7 +3,7 @@
  * "Packaging, versions, updates"): said, never taken.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { DAY_MS } from "../../model/clock.js";
 import type { UpdateAsk } from "../../ipc/extensions.js";
 import { failureText } from "../../model/failure.js";

@@ -228,7 +228,8 @@ export class Panes {
 					this.#ports.model().workspace(workspaceId)?.location,
 				),
 			sessions: (workspaceId) => this.#ports.sessions(workspaceId),
-			goTo: (session) => this.#ports.askedAgents().held(session) !== undefined,
+			goTo: (sessionId) =>
+				this.#ports.askedAgents().held(sessionId) !== undefined,
 			start: (workspaceId, start, place) =>
 				this.#ports.askedAgents().start(workspaceId, start, place),
 		});
@@ -244,19 +245,19 @@ export class Panes {
 				windows: (workspaceId) => this.#ports.editors().windows(workspaceId),
 				open: (workspaceId, pageId, request) =>
 					this.#ports.editors().openWindow(workspaceId, pageId, request),
-				save: (workspaceId, windows) =>
-					this.#ports.editors().saveWindows(workspaceId, windows),
-				close: (workspaceId, windows, force) =>
-					this.#ports.editors().closeWindows(workspaceId, windows, force),
+				save: (workspaceId, windowIds) =>
+					this.#ports.editors().saveWindows(workspaceId, windowIds),
+				close: (workspaceId, windowIds, force) =>
+					this.#ports.editors().closeWindows(workspaceId, windowIds, force),
 			}),
 			browserPages({
 				tabPages: (workspaceId) => this.#ports.browsers().tabPages(workspaceId),
 				newTab: (workspaceId, pageId, url) =>
 					this.#ports.browsers().newTab(workspaceId, pageId, url),
-				tabUrl: (workspaceId, tab) =>
-					this.#ports.browsers().tabUrl(workspaceId, tab),
-				closedPage: (workspaceId, tab) =>
-					this.#ports.browsers().closedPage(workspaceId, tab),
+				tabUrl: (workspaceId, tabId) =>
+					this.#ports.browsers().tabUrl(workspaceId, tabId),
+				closedPage: (workspaceId, tabId) =>
+					this.#ports.browsers().closedPage(workspaceId, tabId),
 			}),
 		]);
 		return this.#treeLayout;
@@ -296,7 +297,7 @@ export class Panes {
 			touched: (workspaceId, pane, agentId) => {
 				this.#ports.dispatchOwn({
 					kind: "page_touched",
-					workspaceId: workspaceId,
+					workspaceId,
 					pageId: pane.page.id,
 					agentId,
 				});
@@ -404,8 +405,8 @@ export class Panes {
 								kind: "editor",
 								editor:
 									page.path === undefined
-										? { buffer: "files" }
-										: { file: { path: page.path } },
+										? { on: { kind: "files" } }
+										: { on: { kind: "file", path: page.path } },
 							},
 						},
 		});
@@ -500,7 +501,7 @@ export class Panes {
 			paneAct: async (workspaceId, words) => {
 				const answer = this.#moved("pane", words, {
 					...PERSON_OWN,
-					workspaceId: workspaceId,
+					workspaceId,
 				});
 				await this.lockMarked(true, this.#inPanes(answer));
 			},

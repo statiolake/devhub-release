@@ -240,10 +240,10 @@ export class MachineReach {
 		}
 	}
 
-	silenceOf(workspace: WorkspaceId): {
+	silenceOf(workspaceId: WorkspaceId): {
 		readonly silence?: MachineSilence;
 	} {
-		const machine = machineOf(this.#ports.model(), workspace);
+		const machine = machineOf(this.#ports.model(), workspaceId);
 		const silence = machine === undefined ? undefined : silenceOn(machine);
 		return silence === undefined ? {} : { silence };
 	}

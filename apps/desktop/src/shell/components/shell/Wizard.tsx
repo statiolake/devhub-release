@@ -146,7 +146,7 @@ function PromptSheet<I extends PickerItem>({
 }) {
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title={prompt.title}
       question={prompt.question}
       step={controls.step}

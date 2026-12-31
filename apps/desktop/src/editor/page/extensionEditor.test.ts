@@ -32,7 +32,7 @@ function world() {
     session = step.session;
   };
   apply(openPath(session, { file: machineFile("src/a.rs") }));
-  const a = currentWindow(session).buffer;
+  const a = currentWindow(session).bufferId;
   const texts = new Map<BufferId, string>([[a, "fn a() {}\n"]]);
   const versions = new Map<BufferId, number>([[a, 4]]);
   const applied: WorkspaceEdit[] = [];
@@ -141,7 +141,14 @@ describe("an extension's editor on the page", () => {
     const edits = [{ range, text: "pub fn" }];
     await w.editor.edit("/work/src/a.rs", edits, 4);
     expect(w.applied).toEqual([
-      [{ file: { on: "machine", path: "/work/src/a.rs" }, version: 4, edits }],
+      [
+        {
+          kind: "edit",
+          file: { on: "machine", path: "/work/src/a.rs" },
+          version: 4,
+          edits,
+        },
+      ],
     ]);
     await expect(w.editor.edit("/work/src/b.rs", edits, 1)).rejects.toThrow(
       "/work/src/b.rs is not open in the Editor",

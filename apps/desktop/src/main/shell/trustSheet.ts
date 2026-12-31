@@ -53,8 +53,10 @@ export async function askTrust(
 	});
 	const what = `${items.map(itemName).join("、")} を信頼するか`;
 	const answer = await questions.put({
-		who: asker.name,
-		...(asker.kind === "agent" ? { about: asker.agentId } : {}),
+		who: { kind: "named", name: asker.name },
+		...(asker.kind === "agent"
+			? { about: { kind: "agent", agentId: asker.agentId } }
+			: {}),
 		what,
 		title: TRUST_HEADING,
 		question: what,

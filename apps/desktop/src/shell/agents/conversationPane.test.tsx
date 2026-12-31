@@ -193,7 +193,7 @@ async function attached(revision = 5, draft = "", hidden = false) {
 }
 
 function delta(text: string): ConversationEvent {
-  return { kind: "text-delta", entry: entryId("a1"), block: 0, text };
+  return { kind: "text-delta", entryId: entryId("a1"), block: 0, text };
 }
 
 function markdownOf(transcript: Transcript): string {
@@ -288,7 +288,7 @@ describe("drawing once per frame", () => {
       // To an entry that does not exist.
       listener!(7, {
         kind: "text-delta",
-        entry: entryId("nobody"),
+        entryId: entryId("nobody"),
         block: 0,
         text: "bad",
       });

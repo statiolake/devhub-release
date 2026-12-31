@@ -21,13 +21,13 @@ const ON_LOCAL = anAgentId(randomUUID());
 
 function selected() {
 	const model = scratchModel();
-	for (const [workspace, agent] of [
+	for (const [workspace, agentId] of [
 		[SSH, ON_SSH],
 		[LOCAL, ON_LOCAL],
 	] as const) {
 		const one = new Workspace(workspace.id, workspace.location);
 		model.addWorkspace(one);
-		addRunningAgent(model, one.id, agent, claude);
+		addRunningAgent(model, one.id, agentId, claude);
 	}
 	model.selectContext({ kind: "orchestrator" });
 	const wentTo = vi.fn();

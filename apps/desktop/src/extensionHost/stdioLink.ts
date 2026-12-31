@@ -46,14 +46,14 @@ export class StdioLink {
     return {
       post: (message: RpcMessage) => {
         if (!end.open || this.#over) return;
-        this.#write(encodeLinkFrame({ port, message }));
+        this.#write(encodeLinkFrame({ kind: "message", port, message }));
       },
       listen: (onMessage, onClose) => {
         end.listen(onMessage, onClose);
       },
       close: () => {
         if (!end.open) return;
-        if (!this.#over) this.#write(encodeLinkFrame({ port, end: true }));
+        if (!this.#over) this.#write(encodeLinkFrame({ kind: "end", port }));
         end.closed();
       },
     };
@@ -78,7 +78,7 @@ export class StdioLink {
         );
         return;
       }
-      if ("end" in frame) end.closed();
+      if (frame.kind === "end") end.closed();
       else end.received(frame.message);
     }
   }

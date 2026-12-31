@@ -4,18 +4,9 @@
  * table here (`PAGE_KIND`).
  */
 
-import type { Brand } from "./brand.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import { type AgentId, type PageId, type PtyId } from "./ids.js";
 import type { KeyRegion } from "./keybindings.js";
-
-/** An extension, by its repository. */
-export type ExtensionKey = Brand<string, "ExtensionKey">;
-
-/** What the settings say, by extension. */
-export const byExtension = <T>(
-  extensions: Readonly<Record<string, T>>,
-): readonly (readonly [ExtensionKey, T])[] =>
-  Object.entries(extensions) as [ExtensionKey, T][];
 
 export type PageContent =
   | { readonly kind: "terminal"; readonly ptyId: PtyId }
@@ -115,7 +106,7 @@ export const PAGE_KIND: Readonly<Record<PageKind, PageKindFacts>> = {
     keyPlace: "agents",
   },
   leader: {
-    word: "オーケストレーター",
+    word: "Orchestrator",
     typed: undefined,
     livesIn: "pane",
     inStrip: false,

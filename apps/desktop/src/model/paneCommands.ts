@@ -9,6 +9,7 @@
  * Pure: the declarations, and an invocation read into a request.
  */
 
+import { effortProblem, modelProblem, type RunsOn } from "./agentModel.js";
 import { CATEGORY_LABELS } from "./commands.js";
 import type { BufferId } from "./editorIds.js";
 import { isOneOf } from "./oneOf.js";
@@ -279,15 +280,14 @@ export type PageWanted =
   | {
       readonly kind: "editor";
       /** By its number; absent: the one it is split from, else a new empty one. */
-      readonly buffer?: BufferId;
+      readonly bufferId?: BufferId;
     }
   | { readonly kind: Exclude<PageKind, "terminal" | "agent" | "editor"> };
 
 /** As `agent new` names it. Whether it is a GUI is its profile's kind's. */
-export interface AgentStart {
+export interface AgentStart extends RunsOn {
   readonly profile?: string;
   readonly name?: string;
-  readonly model?: string;
   /**
    * An earlier session of the profile's CLI to go on with
    * (`OverProfile.resume`).
@@ -611,6 +611,11 @@ const AGENT_START = [
     "新しいエージェントのモデル（agent new --model と同じ）",
     STRING,
   ),
+  flag(
+    "effort",
+    "新しいエージェントの effort（agent new --effort と同じ）",
+    STRING,
+  ),
 ];
 
 const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
@@ -623,7 +628,7 @@ const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
 const ONLY_CHOSEN = "（断る: --choose で選ぶ）";
 const KIND_NOTES: Partial<Record<PageKind, string>> = {
   terminal: "（既定）",
-  agent: "（--profile が必須。--name、--model も）",
+  agent: "（--profile が必須。--name、--model、--effort も）",
   editor: "（--buffer）",
   extension: ONLY_CHOSEN,
   group: ONLY_CHOSEN,
@@ -1050,6 +1055,7 @@ function agentStart(invocation: Invocation): AgentStart | undefined {
     ...(typeof f.profile === "string" ? { profile: f.profile } : {}),
     ...(typeof f.name === "string" ? { name: f.name } : {}),
     ...(typeof f.model === "string" ? { model: f.model } : {}),
+    ...(typeof f.effort === "string" ? { effort: f.effort } : {}),
   };
   return Object.keys(start).length === 0 ? undefined : start;
 }
@@ -1077,12 +1083,16 @@ function pageWanted(invocation: Invocation): PageWanted {
   const start = agentStart(invocation);
   if (start !== undefined && kind !== "agent")
     throw new Refusal(
-      "--profile、--name、--model はエージェントを始めるもので、--kind agent と一緒に使います",
+      "--profile、--name、--model、--effort はエージェントを始めるもので、--kind agent と一緒に使います",
     );
   const nameless =
     start?.name === undefined ? undefined : agentNameProblem(start.name);
   if (nameless !== undefined)
     throw new Refusal(`--name: ${AGENT_NAME_PROBLEMS[nameless]}`);
+  const unusable =
+    (start?.model === undefined ? undefined : modelProblem(start.model)) ??
+    (start?.effort === undefined ? undefined : effortProblem(start.effort));
+  if (unusable !== undefined) throw new Refusal(`${unusable}。`);
   if (f.buffer !== undefined && kind !== "editor")
     throw new Refusal(
       "--buffer はエディタのペーン用で、--kind editor と一緒に使います",
@@ -1092,7 +1102,7 @@ function pageWanted(invocation: Invocation): PageWanted {
   if (kind === "editor")
     return f.buffer === undefined
       ? { kind }
-      : { kind, buffer: f.buffer as number };
+      : { kind, bufferId: f.buffer as number };
   if (kind === undefined || kind === "terminal") return terminal(invocation);
   if (kind === "agent") return start === undefined ? { kind } : { kind, start };
   return { kind };

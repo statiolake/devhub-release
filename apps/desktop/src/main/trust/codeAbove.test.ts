@@ -2,13 +2,21 @@ import { anExecResult } from "../runtime/runtime.testKit.js";
 import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { git } from "../../model/git.testKit.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { codeAbove, runsInOpencodeConfig } from "./codeAbove.js";
 import { discoverMcpServers } from "./mcpServers.js";
 import { lookAtProject } from "./projectFiles.js";
+import { needs } from "../../model/needs.testKit.js";
+import { lacksPermissions } from "../../model/scratch.testKit.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** `<base>/home/work/top/own`, on this disk. */
@@ -86,16 +94,18 @@ describe("codeAbove", () => {
 		]);
 	});
 
-	it("fails for a folder above that cannot be listed whole", async () => {
-		put("home/work/.opencode/plugin/x.js", "code");
-		symlinkSync(
-			at("home/work/.opencode/plugin"),
-			at("home/work/.opencode/plugin/loop"),
-		);
-		await expect(from("opencode")).rejects.toThrow(
-			"home/work/.opencode/plugin was not read whole",
-		);
-	});
+	it(
+		"fails for a folder above that cannot be listed whole",
+		needs(lacksPermissions),
+		async () => {
+			put("home/work/.opencode/plugin/x.js", "code");
+			put("home/work/.opencode/plugin/shut/y.js", "code");
+			chmodSync(at("home/work/.opencode/plugin/shut"), 0o000);
+			await expect(from("opencode")).rejects.toThrow(
+				"home/work/.opencode/plugin was not read whole",
+			);
+		},
+	);
 
 	it.each([
 		["is cut short", "text\0/w\0.mcp.json\0/w/.mcp.json", "cut short"],

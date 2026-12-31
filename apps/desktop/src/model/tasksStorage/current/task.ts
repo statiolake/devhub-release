@@ -142,6 +142,7 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     ...text("profileId"),
     ...text("kind"),
     ...text("model"),
+    ...text("effort"),
     ...(() => {
       const runs = value["runs"];
       if (!isRecord(runs)) return {};
@@ -241,16 +242,16 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
   if (!Array.isArray(value)) return {};
   const suppressed = value.flatMap((one): SuppressedEvent[] => {
     if (!isRecord(one)) return [];
-    const { event, subject, at } = one;
+    const { event, cardId, at } = one;
     const by = raisedFrom(one["by"]);
     if (
       typeof event !== "string" ||
-      typeof subject !== "string" ||
+      (cardId !== undefined && typeof cardId !== "string") ||
       by === undefined ||
       typeof at !== "number"
     )
       return [];
-    const mute = suppressionOf(event, subject);
+    const mute = suppressionOf(event, cardId);
     return mute === undefined ? [] : [{ ...mute, by, at }];
   });
   return suppressed.length === 0 ? {} : { suppressed };

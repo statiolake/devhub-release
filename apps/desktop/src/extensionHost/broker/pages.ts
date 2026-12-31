@@ -4,7 +4,7 @@
  * surfaces").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { CommandsBroker } from "./commands.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
@@ -33,14 +33,14 @@ export interface PagesBroker
   extends Pick<MemberServices, "serve" | "publish">,
     Pick<CommandsBroker, "extension" | "workspace"> {
   masked(text: string): string;
-  openUi(repository: ExtensionKey, workspace: WorkspaceId): Promise<void>;
-  showPage(caller: Caller, workspace: WorkspaceId): Promise<void>;
+  openUi(repository: ExtensionKey, workspaceId: WorkspaceId): Promise<void>;
+  showPage(caller: Caller, workspaceId: WorkspaceId): Promise<void>;
   readonly readServed: BrokerFrames["read"];
 }
 
 interface Surface {
   readonly rpc: RpcPeer;
-  readonly workspace: WorkspaceId;
+  readonly workspaceId: WorkspaceId;
 }
 
 interface OpenPage {
@@ -132,7 +132,7 @@ export class BrokerPages {
       ...new Set(
         [...this.#pages.values()]
           .filter((page) => page.repository === repository)
-          .map((page) => page.surface.workspace),
+          .map((page) => page.surface.workspaceId),
       ),
     ];
   }
@@ -236,7 +236,7 @@ export class BrokerPages {
       // A pane's page has the repository as its id; any other is over the
       // window while it is open (a status item's card), so on screen.
       if (page.surfaceId === page.repository)
-        await this.#broker.showPage(caller, page.surface.workspace);
+        await this.#broker.showPage(caller, page.surface.workspaceId);
       page.surface.rpc.notify("page/reveal", {
         surfacePage: page.surfaceId,
         target: args[1] ?? null,
@@ -245,8 +245,8 @@ export class BrokerPages {
     });
   }
 
-  attach(rpc: RpcPeer, workspace: WorkspaceId): void {
-    const surface: Surface = { rpc, workspace };
+  attach(rpc: RpcPeer, workspaceId: WorkspaceId): void {
+    const surface: Surface = { rpc, workspaceId };
     rpc.handle("page/open", (params) => this.#open(surface, params));
     rpc.on("page/event", (params) => {
       this.#event(surface, params);
@@ -289,9 +289,9 @@ export class BrokerPages {
     // Held before anything is waited for, so a close meanwhile finds it.
     this.#pages.set(page.id, page);
     try {
-      page.info = await this.#broker.workspace(surface.workspace);
+      page.info = await this.#broker.workspace(surface.workspaceId);
       if (!this.#isOpen(page)) return null;
-      await this.#broker.openUi(extension.repository, surface.workspace);
+      await this.#broker.openUi(extension.repository, surface.workspaceId);
     } catch (failure: unknown) {
       this.#pages.delete(page.id);
       throw failure;
@@ -320,12 +320,12 @@ export class BrokerPages {
    * Something the pages asked in vain can be answered now: each on screen is
    * said shown again, which is when a page asks for what it shows.
    */
-  askAgain(repository: ExtensionKey, workspace: WorkspaceId): void {
+  askAgain(repository: ExtensionKey, workspaceId: WorkspaceId): void {
     for (const page of this.#pages.values())
       if (
         page.shown &&
         page.repository === repository &&
-        page.surface.workspace === workspace
+        page.surface.workspaceId === workspaceId
       )
         this.#publish(page, PAGE_EVENTS.show, []);
   }
@@ -342,7 +342,7 @@ export class BrokerPages {
       return {
         bytes: await this.#broker.readServed(
           page.repository,
-          page.surface.workspace,
+          page.surface.workspaceId,
           source.served,
           path,
         ),

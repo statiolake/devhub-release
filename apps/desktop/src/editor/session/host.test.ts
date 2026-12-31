@@ -19,7 +19,7 @@ const split = defineAction({
     ctx.session.apply(
       splitWindow(ctx.session.state, {
         side: "up",
-        window: ctx.session.window,
+        windowId: ctx.session.windowId,
       }),
     );
   },

@@ -1,3 +1,4 @@
+import { askerText } from "../questions/questions.js";
 /**
  * Logins and secrets an Agent asks DevHub to fill into its page, or to hand to
  * a program or an ssh it runs (`docs/secrets.md`): where logins are found, the
@@ -153,7 +154,7 @@ export const ASKED_VALUES = {
 type AskedValue = keyof typeof ASKED_VALUES;
 
 export interface FillRequest extends AskingAgent {
-	readonly tab: PageId;
+	readonly tabId: PageId;
 	readonly origin: string;
 	readonly kind: AskedValue;
 	/** For a login: the user id the Agent named, if it did. */
@@ -290,7 +291,7 @@ export interface CredentialAsking extends CredentialAsker {
 	readonly gone?: AbortSignal;
 }
 
-interface OtpWindow extends Pick<FillRequest, "agentId" | "tab" | "origin"> {
+interface OtpWindow extends Pick<FillRequest, "agentId" | "tabId" | "origin"> {
 	readonly chosen: LoginCandidate;
 	/** The person approved the login knowing of a warning. */
 	readonly warned: boolean;
@@ -827,12 +828,12 @@ export class Credentials {
 			touch && asking.input === undefined && asking.warns !== true;
 		const denying = { word: "deny", ...asking.deny, refuses: true as const };
 		return {
-			who: asking.agentName,
+			who: { kind: "named", name: asking.agentName },
 			act: undefined,
 			...(asking.workspaceId === undefined
 				? {}
 				: { workspaceId: asking.workspaceId }),
-			about: asking.about,
+			about: { kind: "part", part: asking.about },
 			what: asking.what,
 			title: asking.title,
 			question: `${asking.body}${how}${terminal ? `\nDevHub のターミナルからは devhub --tell secrets approve ${id}${several ? " --user <ID>" : ""} でも答えられます（${THEN_TOUCH_ID}）。` : ""}`,
@@ -910,7 +911,7 @@ export class Credentials {
 					: `${id} の候補にユーザー ID ${JSON.stringify(user)} はありません。あるのは ${choices.join("、")} です。`,
 			);
 		this.#ports.questions.answer(id, { word: asked.rows[index]!.word });
-		return `${id} を承認に回しました (${asked.who}、${asked.card.place}、${choices[index]!})。Touch ID で確かめてから進めます。`;
+		return `${id} を承認に回しました (${askerText(asked.who)}、${asked.card.place}、${choices[index]!})。Touch ID で確かめてから進めます。`;
 	}
 
 	pending(): readonly {
@@ -922,7 +923,7 @@ export class Credentials {
 	}[] {
 		return this.questions().map((one) => ({
 			id: one.id,
-			agent: one.who,
+			agent: askerText(one.who),
 			where: one.card.place,
 			what: one.what,
 			choices: namesOf(one),
@@ -957,9 +958,9 @@ export class Credentials {
 
 	otpFor({
 		agentId,
-		tab,
+		tabId: tab,
 		origin,
-	}: Pick<OtpWindow, "agentId" | "tab" | "origin">): Pick<
+	}: Pick<OtpWindow, "agentId" | "tabId" | "origin">): Pick<
 		OtpWindow,
 		"chosen" | "warned"
 	> {
@@ -969,7 +970,7 @@ export class Credentials {
 			.reverse()
 			.find(
 				(one) =>
-					one.agentId === agentId && one.tab === tab && one.origin === origin,
+					one.agentId === agentId && one.tabId === tab && one.origin === origin,
 			);
 		if (open === undefined)
 			throw new CredentialRefused(

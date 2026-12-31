@@ -1,7 +1,7 @@
 /** The app's `TellPorts` (`cli/tell/ports.ts`). */
 
 import { homeLocation } from "../../runtime/machineHome.js";
-import type { KeyState } from "../../../model/apiKey.js";
+import { KEY_MISSING, type KeyState } from "../../../model/apiKey.js";
 import { requestedOnMachine } from "../../../model/location.js";
 import type { AgentMovesPort } from "../../agent/agentMoves.js";
 import type { LateServices } from "../lateServices.js";
@@ -104,7 +104,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		...parts.acts,
 		workspaces: parts.workspaces,
 		drawn: parts.drawn,
-		profileModel: (profileId) => parts.profiles.profileModel(profileId),
+		profileRunsOn: (profileId) => parts.profiles.profileRunsOn(profileId),
 		moves: parts.moves,
 		...tellSessions(parts),
 		// Refused in words while DevHub starts (`LateServices`), so read when asked.
@@ -125,7 +125,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 		},
 		forks: parts.forks,
 		children: parts.children,
-		modelOf: (agent) => parts.meta.modelOf(agent),
+		runsOver: (agent) => parts.meta.runsOver(agent),
 		endedTaskAgents: parts.endedTaskAgents,
 		escalationFolders: parts.escalationFolders,
 		skill: (name) => devhubSkillAnswer(parts.userDataPath, name),
@@ -134,8 +134,8 @@ export function tellPorts(parts: TellParts): TellPorts {
 		settingsFile: () => parts.settings.file,
 		editorSettingsFile: () => parts.settings.editorSettingsFile,
 		settingsRules: () => parts.workspaceSettings.rules(),
-		workspaceSettingsProblems: async (workspace) =>
-			(await parts.workspaceSettings.inspect(workspace)).problems,
+		workspaceSettingsProblems: async (workspaceId) =>
+			(await parts.workspaceSettings.inspect(workspaceId)).problems,
 		profiles: () => parts.profiles.listed(),
 		profileProblem: async (profileId, workspaceId) =>
 			parts.profiles.problemAt(
@@ -144,7 +144,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 					: openWorkspace(parts.model(), workspaceId).location,
 				profileId,
 			),
-		switchedModel: (profileId) => parts.profiles.switchedModel(profileId),
+		switchedOver: (profileId) => parts.profiles.switchedOver(profileId),
 		// In the order of Assign Issue's first question.
 		issueActions: () => enabledActions(parts.settings.config, "issue"),
 		openWorkspace: async (path, machine, worktree, opener, folderName) => {
@@ -185,12 +185,12 @@ export function tellPorts(parts: TellParts): TellPorts {
 		},
 		checkoutAt: ({ root, machine }) =>
 			checkoutAt(root, () => parts.gitCommand(runtimeById(machine))),
-		createAgent: (workspaceId, profileId, model, name, context, held) =>
+		createAgent: (workspaceId, profileId, runsOn, name, context, held) =>
 			parts.askedAgents.start(
 				workspaceId,
 				{
 					profile: profileId,
-					...(model === undefined ? {} : { model }),
+					...runsOn,
 					...(name === undefined ? {} : { name }),
 					...(held === undefined ? {} : { held }),
 				},
@@ -239,12 +239,12 @@ export function tellPorts(parts: TellParts): TellPorts {
 			if (!isBoundCommandId(id)) return false;
 			return runCommand(parts.keys(), id);
 		},
-		sessionAgent: (session) => parts.links.agentRunningSession(session),
+		sessionAgent: (sessionId) => parts.links.agentRunningSession(sessionId),
 		agentNow: (name) => parts.links.agentNow(name),
 		usage: () => {
 			const claude = parts.settings.config.claude;
 			const key: KeyState | undefined =
-				claude.api_keys.length === 0 ? "missing" : parts.usage.keyState();
+				claude.api_keys.length === 0 ? KEY_MISSING : parts.usage.keyState();
 			return {
 				...parts.usage.limits.report(),
 				...(claude.api_switch && key !== undefined

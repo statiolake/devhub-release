@@ -22,7 +22,7 @@ export function RecentlyClosed({ rows, onDismiss }: RecentlyClosedProps) {
 
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title={RECENTLY_CLOSED_LABEL}
       question={undefined}
       items={items}

@@ -6,6 +6,7 @@
  * same in `shell/waits.test.tsx`.
  */
 
+import { rowPicked } from "../../ipc/quickPick";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -94,7 +95,7 @@ describe("a file being read", () => {
     render(<UnreadWindows controller={e.controller} />);
     e.reads.hold();
     await act(async () => {
-      e.openUnread({ file: { path: A } });
+      e.openUnread({ on: { kind: "file", path: A } });
       await settled();
     });
     expect(said()).toEqual(["a.txt を読み込み中…"]);
@@ -111,7 +112,7 @@ describe("a file being read", () => {
   it("takes no key and no commit until it is there, then takes them in order", async () => {
     const e = new TestEditor({ files: FILES });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     e.keys("i");
     e.controller.target.handleCommit("日本");
     e.keys("x<Esc>");
@@ -134,7 +135,7 @@ describe("a file being read", () => {
     await e.open(B);
     e.reads.hold();
     e.line("e a.txt");
-    expect(e.controller.beingRead(e.controller.current().buffer)).toBe(true);
+    expect(e.controller.beingRead(e.controller.current().bufferId)).toBe(true);
     e.keys("ddjj:");
     e.drawLine().submit("b#");
     expect(e.text).toBe("bee");
@@ -154,17 +155,17 @@ describe("a file being read", () => {
     e.keys("x[b");
     expect(e.text).toBe("bee");
     e.keys("]b");
-    const window = e.controller.session.current;
+    const windowId = e.controller.session.current;
     e.take();
     e.keys("x");
     e.line("q");
-    expect(e.take()).toContain(`pane close editor:${String(window)} --top`);
+    expect(e.take()).toContain(`pane close editor:${String(windowId)} --top`);
   });
 
   it("takes :q after an insert as text, and as a command after <Esc>", async () => {
     const e = new TestEditor({ files: FILES });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     e.keys("ia:q");
     expect(e.controller.chrome.now().awaited).toBeUndefined();
     e.keys("<Esc>:");
@@ -197,9 +198,9 @@ describe("a file being read", () => {
     });
     render(<UnreadWindows controller={e.controller} />);
     e.answers.hold();
-    e.nextAnswer = 0;
+    e.nextAnswer = rowPicked(0);
     await act(async () => {
-      e.openUnread({ file: { path: A } });
+      e.openUnread({ on: { kind: "file", path: A } });
       await settled();
     });
     expect(
@@ -222,7 +223,7 @@ describe("a file being read", () => {
     render(<UnreadWindows controller={e.controller} />);
     e.reads.hold();
     await act(async () => {
-      e.openUnread({ file: { path: A } });
+      e.openUnread({ on: { kind: "file", path: A } });
       e.keys("ddp");
       e.reads.release();
       await settled();
@@ -254,7 +255,7 @@ describe("a file being read", () => {
     const line = e.drawLine();
     e.reads.hold();
     // Another file opened from elsewhere, under the line.
-    e.openUnread({ file: { path: B } });
+    e.openUnread({ on: { kind: "file", path: B } });
     await settled();
     line.submit("s/bee/wasp/");
     await settled();
@@ -268,8 +269,8 @@ describe("a file being read", () => {
   it("has no text for a preview until it is there", async () => {
     const e = new TestEditor({ files: FILES });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
-    const { buffer } = e.controller.current();
+    e.openUnread({ on: { kind: "file", path: A } });
+    const { bufferId: buffer } = e.controller.current();
     expect(e.controller.beingRead(buffer)).toBe(true);
     expect(e.controller.modelOf(buffer)).toBeUndefined();
     e.reads.release();
@@ -284,7 +285,7 @@ describe("the Markdown preview of a file being read", () => {
     const e = new TestEditor({ files: { [NOTES]: "# Notes\n" } });
     const preview = new PreviewWindowsModel(e.controller);
     e.reads.hold();
-    const from = e.openUnread({ file: { path: NOTES } });
+    const from = e.openUnread({ on: { kind: "file", path: NOTES } });
     // The toggle asks the tree for a place beside it, which asks for its window.
     preview.toggle();
     const drawn = [...e.controller.session.buffers.values()].find(
@@ -298,7 +299,10 @@ describe("the Markdown preview of a file being read", () => {
       />,
     );
     await act(async () => {
-      e.openUnread({ buffer: drawn.number, fromId: from });
+      e.openUnread({
+        on: { kind: "buffer", bufferId: drawn.number },
+        fromId: from,
+      });
       await settled();
     });
     expect(said()).toEqual(["notes.md を読み込み中…"]);
@@ -326,7 +330,7 @@ describe("a folder being listed", () => {
     );
     render(<FileTreeWindows controller={e.controller} tree={made} />);
     await act(async () => {
-      e.openUnread({ buffer: "files" });
+      e.openUnread({ on: { kind: "files" } });
       await settled();
     });
     return made;
@@ -439,7 +443,7 @@ describe("a picker's preview", () => {
   it("waits for the read of the buffer that has the file, and reads nothing itself", async () => {
     const e = new TestEditor({ files: { [A]: "one\n" } });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     const read = vi.fn<PickerPorts["readFile"]>(never);
     await picker(e, ["a.txt"], read);
     expect(said()).toEqual(["a.txt を読み込み中…"]);

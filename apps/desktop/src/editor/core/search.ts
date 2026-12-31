@@ -3,17 +3,14 @@
  * state the search commands share.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import { LineReader } from "../../model/lineHead";
 import { firstHolding } from "../../model/firstHolding";
 import { TextWalk, atOf, posOf } from "./textWalk";
 import type { SearchKind } from "./cmdline";
 import { failureText } from "../../model/failure";
 import { pushHistory } from "../../model/lineHistory";
-import {
-  type EditorFailure,
-  vimError,
-  type EditorError,
-} from "../../model/vimErrors";
+import { vimError, type EditorError } from "../../model/vimErrors";
 import type { Lines } from "./buffer";
 import type { CommandContext, StateRef } from "./context";
 import { allLines, type LineSpan } from "./lineSpans";
@@ -123,12 +120,12 @@ export const patternShown = ({
 
 export function checkedPattern<P extends Pattern>(
   wanted: P | undefined,
-): P | EditorFailure {
-  if (wanted === undefined) return { error: vimError.noPreviousPattern };
+): Result<P, EditorError> {
+  if (wanted === undefined) return refused(vimError.noPreviousPattern);
   const invalid = regexError(wanted.pattern);
   return invalid === undefined
-    ? wanted
-    : { error: vimError.pattern(patternShown(wanted), invalid) };
+    ? ok(wanted)
+    : refused(vimError.pattern(patternShown(wanted), invalid));
 }
 
 function wantedPattern(
@@ -143,7 +140,7 @@ function wantedPattern(
 export function patternOf(
   ctx: { get<T>(ref: StateRef<T>): T },
   typed?: string | Pattern,
-): Pattern | EditorFailure {
+): Result<Pattern, EditorError> {
   return checkedPattern(wantedPattern(typed, ctx.get(lastSearch)));
 }
 
@@ -156,7 +153,7 @@ export function takePattern(
   ctx: Pick<CommandContext, "get" | "set">,
   typed: string | Pattern | undefined,
   how?: Pick<LastSearch, "backwards" | "offset">,
-): Pattern | EditorFailure {
+): Result<Pattern, EditorError> {
   const last = ctx.get(lastSearch);
   const wanted = wantedPattern(typed, last);
   if (wanted !== undefined)

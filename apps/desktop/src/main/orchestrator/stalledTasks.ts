@@ -196,7 +196,7 @@ export class StalledTasks {
 			return false;
 		}
 		const { on } = due;
-		const cause = causeOf(on, moment.now.leader);
+		const cause = causeOf(on, moment.now.leaderId);
 		if (cause === undefined) overdue.set(task.id, waitKey(on));
 		else overdue.delete(task.id);
 		if (holdsEscalation(on) && this.#showStalled(moment, !isStep(on))) {
@@ -360,13 +360,13 @@ export class StalledTasks {
 
 	/** Task `task`'s failures that stand on `cause`: its acts', and its unread cards'. */
 	#failuresOn(task: Task, cause: Cause): readonly FailedAct[] {
-		const leader = this.ports.leader();
+		const leaderId = this.ports.leader();
 		const unread = this.ports.cardReads.unreadFailure(task);
 		return [
 			...(task.failedActs ?? []),
 			...(unread === undefined ? [] : [unread]),
 		].filter((failed) =>
-			isCause(causeOf({ kind: "retry", failed }, leader), cause),
+			isCause(causeOf({ kind: "retry", failed }, leaderId), cause),
 		);
 	}
 
@@ -464,7 +464,7 @@ export class StalledTasks {
 		const now = this.ports.now();
 		if (isDraft(one))
 			store.promote(one.id, now, this.ports.heads.shownHeads(task));
-		else store.release(one.id, "devhub", SCREENING_STALLED_NOTE, now);
+		else store.release(one.id, { kind: "devhub" }, SCREENING_STALLED_NOTE, now);
 		this.#stood.delete(task.id);
 		this.ports.host.log(
 			`[escalation] ${escalationRef(one.number)} (${taskMark(task.number)}, ${one.kind}) stood still: ${isDraft(one) ? "its draft shown by DevHub, its raiser not stopped" : "not judged, put on the board by DevHub"}`,

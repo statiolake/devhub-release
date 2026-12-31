@@ -33,8 +33,8 @@ describe("session openPath", () => {
   it("the empty [無名] buffer takes the first file: same number, reloaded", () => {
     const step = openPath(start(), { file: machineFile("src/a.ts") });
     expect(step.effects).toEqual([
-      { type: "unloadBuffer", buffer: 1, discard: false },
-      { type: "loadBuffer", buffer: 1 },
+      { type: "unloadBuffer", bufferId: 1, discard: false },
+      { type: "loadBuffer", bufferId: 1 },
     ]);
     expect(bufferOf(step.session, 1)).toMatchObject({
       kind: "file",
@@ -46,9 +46,9 @@ describe("session openPath", () => {
   it("a [無名] buffer with text (modified) is kept; the file is a new buffer, the old one the alternate", () => {
     const s = setModified(start(), 1, true);
     const step = openPath(s, { file: machineFile("a") });
-    expect(step.effects).toEqual([{ type: "loadBuffer", buffer: 2 }]);
+    expect(step.effects).toEqual([{ type: "loadBuffer", bufferId: 2 }]);
     expect(currentWindow(step.session)).toMatchObject({
-      buffer: 2,
+      bufferId: 2,
       alternate: 1,
     });
   });
@@ -58,7 +58,7 @@ describe("session openPath", () => {
     const below = openPath(s, { file: machineFile("b"), split: "down" });
     s = must(below);
     expect(below.effects).toEqual([
-      { type: "loadBuffer", buffer: 2 },
+      { type: "loadBuffer", bufferId: 2 },
       {
         type: "pane",
         words: splitWords("down", 2),
@@ -86,7 +86,7 @@ describe("session openPath", () => {
       file: machineFile("a"),
     });
     expect(step.effects).toEqual([
-      { type: "loadBuffer", buffer: 1 },
+      { type: "loadBuffer", bufferId: 1 },
       {
         type: "pane",
         words: ["tab", "new", "--kind", "editor", "--buffer", "1", "--focus"],
@@ -99,9 +99,9 @@ describe("session openPath", () => {
     s = madeWindow(s, { from: aWindow(1) });
     s = must(openPath(s, { file: machineFile("b") }));
     const at = { lineNumber: 2, column: 1 };
-    s = must(openPath(s, { file: machineFile("c"), window: aWindow(1), at }));
+    s = must(openPath(s, { file: machineFile("c"), windowId: aWindow(1), at }));
     expect(s.windows.get(aWindow(1))).toMatchObject({
-      buffer: 3,
+      bufferId: 3,
       alternate: 1,
     });
     expect(cursorsFor(s, aWindow(1))?.cursors[0].head).toEqual(at);
@@ -116,7 +116,7 @@ describe("openPath's at", () => {
     const at = { lineNumber: 4, column: 2 };
     const step = openPath(s, { file: machineFile("a"), at });
     expect(step.effects).toEqual([
-      { type: "placeCursor", buffer: 1, window: aWindow(1), at },
+      { type: "placeCursor", bufferId: 1, windowId: aWindow(1), at },
     ]);
   });
 });
@@ -130,7 +130,7 @@ describe("openPath's at in a place still to be made", () => {
         openPath(s, { file: machineFile("b"), at, ...where }).effects.at(-1),
       ).toEqual({
         type: "placeCursor",
-        buffer: 2,
+        bufferId: 2,
         at,
       });
   });
@@ -141,11 +141,11 @@ describe("openChosen: an open from outside a window's commands", () => {
     const at = { lineNumber: 3, column: 2 };
     const step = openChosen(two(), {
       file: machineFile("a"),
-      window: aWindow(2),
+      windowId: aWindow(2),
       at,
     });
-    expect(step.session.windows.get(aWindow(2))?.buffer).toBe(1);
-    expect(step.session.windows.get(aWindow(1))?.buffer).toBe(1);
+    expect(step.session.windows.get(aWindow(2))?.bufferId).toBe(1);
+    expect(step.session.windows.get(aWindow(1))?.bufferId).toBe(1);
     expect(currentWindow(step.session).id).toBe(aWindow(2));
     expect(cursorsFor(step.session, aWindow(2))?.cursors[0].head).toEqual(at);
     expect(splits(step)).toBe(false);
@@ -154,12 +154,12 @@ describe("openChosen: an open from outside a window's commands", () => {
   it("no Editor window: beside the window named, on the side named, and the keys stay with focus false", () => {
     const step = openChosen(two(), {
       file: machineFile("c"),
-      window: undefined,
+      windowId: undefined,
       beside: aWindow(1),
       side: "down",
       focus: false,
     });
-    expect(step.session.windows.get(aWindow(1))?.buffer).toBe(1);
+    expect(step.session.windows.get(aWindow(1))?.bufferId).toBe(1);
     expect(step.effects.at(-1)).toEqual({
       type: "pane",
       words: splitWords("down", 3, []),
@@ -170,13 +170,13 @@ describe("openChosen: an open from outside a window's commands", () => {
     const at = { lineNumber: 3, column: 2 };
     const step = openChosen(two(), {
       file: machineFile("a"),
-      window: undefined,
+      windowId: undefined,
       beside: aWindow(2),
       at,
     });
     expect(step.effects).toEqual([
       { type: "pane", words: ["focus", `editor:${aWindow(1)}`] },
-      { type: "placeCursor", buffer: 1, window: aWindow(1), at },
+      { type: "placeCursor", bufferId: 1, windowId: aWindow(1), at },
     ]);
     expect(currentWindow(step.session).id).toBe(aWindow(1));
     expect(cursorsFor(step.session, aWindow(1))?.cursors[0].head).toEqual(at);
@@ -185,7 +185,7 @@ describe("openChosen: an open from outside a window's commands", () => {
   it("an empty untitled window takes the file in place; with no window, a new tab", () => {
     const step = openChosen(start(), {
       file: machineFile("src/a.ts"),
-      window: aWindow(1),
+      windowId: aWindow(1),
     });
     expect(bufferOf(step.session, 1)).toMatchObject({
       kind: "file",
@@ -194,7 +194,7 @@ describe("openChosen: an open from outside a window's commands", () => {
     expect(splits(step)).toBe(false);
     const none = openChosen(emptySession("/work").session, {
       file: machineFile("a"),
-      window: undefined,
+      windowId: undefined,
     });
     expect(none.effects.at(-1)).toMatchObject({
       type: "pane",
@@ -203,7 +203,7 @@ describe("openChosen: an open from outside a window's commands", () => {
     // An Agent's open (focus false): the new tab does not take the keys.
     const quiet = openChosen(emptySession("/work").session, {
       file: machineFile("a"),
-      window: undefined,
+      windowId: undefined,
       focus: false,
     });
     expect(quiet.effects.at(-1)).toMatchObject({
@@ -224,9 +224,9 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const step = openChosen(two(), {
       file: machineFile("c"),
       way: "edit",
-      window: aWindow(1),
+      windowId: aWindow(1),
     });
-    expect(step.session.windows.get(aWindow(1))?.buffer).toBe(3);
+    expect(step.session.windows.get(aWindow(1))?.bufferId).toBe(3);
     expect(step.session.windows.get(aWindow(1))?.alternate).toBe(1);
     expect(step.session.windows.size).toBe(2);
     expect(currentWindow(step.session).id).toBe(aWindow(1));
@@ -237,10 +237,10 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const step = openChosen(two(), {
       file: machineFile("c"),
       way: "edit",
-      window: aWindow(1),
+      windowId: aWindow(1),
       focus: false,
     });
-    expect(step.session.windows.get(aWindow(1))?.buffer).toBe(3);
+    expect(step.session.windows.get(aWindow(1))?.bufferId).toBe(3);
     expect(currentWindow(step.session).id).toBe(aWindow(2));
   });
 
@@ -248,9 +248,9 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const right = openChosen(two(), {
       file: machineFile("c"),
       way: "right",
-      window: aWindow(1),
+      windowId: aWindow(1),
     });
-    expect(right.session.windows.get(aWindow(1))?.buffer).toBe(1);
+    expect(right.session.windows.get(aWindow(1))?.bufferId).toBe(1);
     expect(lastPane(right)).toEqual([
       "split",
       "right",
@@ -260,7 +260,7 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const below = openChosen(two(), {
       file: machineFile("c"),
       way: "down",
-      window: aWindow(1),
+      windowId: aWindow(1),
     });
     expect(lastPane(below)).toEqual([
       "split",
@@ -274,10 +274,10 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const step = openChosen(two(), {
       file: machineFile("c"),
       way: "edit",
-      window: undefined,
+      windowId: undefined,
       beside: aWindow(2),
     });
-    expect(step.session.windows.get(aWindow(2))?.buffer).toBe(2);
+    expect(step.session.windows.get(aWindow(2))?.bufferId).toBe(2);
     expect(lastPane(step)).toEqual([
       "split",
       "right",
@@ -289,7 +289,7 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const again = openChosen(two(), {
       file: machineFile("a"),
       way: "edit",
-      window: undefined,
+      windowId: undefined,
       beside: aWindow(2),
     });
     expect(again.effects).toEqual([
@@ -298,7 +298,7 @@ describe("openChosen: the file tree's keys, as nvim-tree's", () => {
     const none = openChosen(emptySession("/work").session, {
       file: machineFile("a"),
       way: "down",
-      window: undefined,
+      windowId: undefined,
     });
     expect(lastPane(none)).toEqual(["tab", "new", "--kind", "editor"]);
   });

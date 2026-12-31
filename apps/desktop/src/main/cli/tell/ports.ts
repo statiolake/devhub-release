@@ -3,6 +3,7 @@
  * (`shell/tell/tellPorts.ts`).
  */
 
+import type { RunsOn } from "../../../model/agentModel.js";
 import { isOwnRow } from "../../../model/workspaceNames.js";
 import type { MachineFolder } from "../../../model/machineId.js";
 import type { NamedWorkspace } from "../../../model/workspaceNames.js";
@@ -106,7 +107,7 @@ export interface TellPorts
 		TellSessions {
 	readonly workspaces: TellParts["workspaces"];
 	drawn(agent: Agent): DrawnAgent;
-	readonly profileModel: AgentProfiles["profileModel"];
+	readonly profileRunsOn: AgentProfiles["profileRunsOn"];
 	readonly moves: AgentMovesPort;
 	readonly group: Pick<GroupService, "ask" | "sendRefusal" | "wire">;
 	readonly orchestrator: TellOrchestrator;
@@ -118,7 +119,7 @@ export interface TellPorts
 	 */
 	readonly forks: Pick<OrchestratorForks, "isFork">;
 	readonly children: Pick<ChildAgents, "start" | "tellParent">;
-	readonly modelOf: SessionMetaKeeper["modelOf"];
+	readonly runsOver: SessionMetaKeeper["runsOver"];
 	/** What the plan has a rule about goes through `orchestrator.tasks`, not here. */
 	readonly taskStore: Pick<
 		TaskStore,
@@ -162,7 +163,7 @@ export interface TellPorts
 	 * read it, but with nothing said or told.
 	 */
 	workspaceSettingsProblems(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 	): Promise<readonly SettingsProblem[]>;
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly IssueAction[];
@@ -183,7 +184,7 @@ export interface TellPorts
 	createAgent(
 		workspaceId: WorkspaceId,
 		profileId: AgentProfileId,
-		model?: string,
+		runsOn: RunsOn,
 		name?: string,
 		context?: SessionContext,
 		held?: AgentStart["held"],
@@ -234,7 +235,7 @@ export interface TellPorts
 		agentId: AgentId,
 		profileId: AgentProfileId,
 	): Promise<{ readonly busy: boolean } & TellSwitchedProfile>;
-	readonly switchedModel: AgentProfiles["switchedModel"];
+	readonly switchedOver: AgentProfiles["switchedOver"];
 	readonly folders: Pick<ResumeFolders, "openAt" | "clonesFor">;
 	readonly pathKind: typeof pathKindOn;
 	readonly canonicalPath: typeof canonicalOn;

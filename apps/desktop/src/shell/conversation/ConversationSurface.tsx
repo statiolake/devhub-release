@@ -691,7 +691,7 @@ export function ConversationSurface({
         selector: WAITING_CARDS.selector,
         open: cardHome,
         within: latest.current.requests.flatMap((request) =>
-          request.entry === undefined ? [] : [request.entry],
+          request.entryId === undefined ? [] : [request.entryId],
         ),
         missing:
           "requests are waiting, but no request card is drawn for any of them",
@@ -765,16 +765,16 @@ export function ConversationSurface({
   );
 
   const openTask = useCallback(
-    (call: EntryId) => {
-      if (call === ASIDES_PANE) return showAsides();
-      if (subagents.all.some((each) => each.id === call)) {
-        maximize(call);
+    (callId: EntryId) => {
+      if (callId === ASIDES_PANE) return showAsides();
+      if (subagents.all.some((each) => each.id === callId)) {
+        maximize(callId);
         return;
       }
       reveal({
-        selector: `[data-entry-id="${CSS.escape(call)}"]`,
-        within: [call],
-        missing: `a background task names call ${call}, which is not drawn`,
+        selector: `[data-entry-id="${CSS.escape(callId)}"]`,
+        within: [callId],
+        missing: `a background task names call ${callId}, which is not drawn`,
         open: (entry) => {
           const fold = entry.querySelector<HTMLDetailsElement>(
             ":scope > .conversation-tool-entry > details.conversation-tool",

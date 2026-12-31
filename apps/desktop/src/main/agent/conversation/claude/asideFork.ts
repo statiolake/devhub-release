@@ -18,7 +18,7 @@ import {
 	ASIDES_NAME,
 } from "../../../../model/aside.js";
 import { creditRefusal } from "../../../../model/providerWords.js";
-import { withArgument, withModel } from "../../../../model/agentModel.js";
+import { withArgument, withRunsOn } from "../../../../model/cliDefaults.js";
 import { inlineSettings } from "../../../../model/commandAsk.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { UsedTokens } from "../../../../model/tokenRequest.js";
@@ -62,7 +62,7 @@ const OUTPUT: ExecLimits = {
 };
 
 export async function claudeAside(
-	{ session, message, ...runsOn }: AsideFork,
+	{ sessionId: session, message, ...runsOn }: AsideFork,
 	{ runtime, cwd, composed }: SessionForkPorts,
 ): Promise<AsideOutcome> {
 	const own = await runtime.environment();
@@ -115,7 +115,8 @@ export function claudeAsideArgs(
 	const hooks = settings["hooks"];
 	const before = (hooks as Readonly<Record<string, unknown>> | undefined) ?? {};
 	const preToolUse = before["PreToolUse"];
-	const named = model === undefined ? args : withModel(args, model);
+	const named =
+		model === undefined ? args : withRunsOn("claude", args, "model", model);
 	return [
 		...withArgument(
 			effort === undefined

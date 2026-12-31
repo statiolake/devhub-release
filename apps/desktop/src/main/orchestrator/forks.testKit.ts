@@ -22,12 +22,12 @@ export const tick = async () => {
 
 export function answered(
 	id: EscalationId,
-	task: TaskId,
+	taskId: TaskId,
 	text: string,
 ): OrchestratorEvent {
 	return {
 		type: "person.answered",
-		task: { id: task, number: numberOf(task), title: "" },
+		task: { id: taskId, number: numberOf(taskId), title: "" },
 		escalationId: id,
 		number: numberOf(id),
 		title: "q",
@@ -36,18 +36,18 @@ export function answered(
 	};
 }
 
-export function needs(task: TaskId): OrchestratorEvent {
+export function needs(taskId: TaskId): OrchestratorEvent {
 	return {
 		type: "task.notice",
 		task: {
-			id: task,
-			number: numberOf(task),
-			title: `t${String(numberOf(task))}`,
+			id: taskId,
+			number: numberOf(taskId),
+			title: `t${String(numberOf(taskId))}`,
 		},
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
-				subject: taskSubject(task),
+				subject: taskSubject(taskId),
 				kind: "start_member",
 				marks: null,
 				text: "メンバーを付けて進める",
@@ -175,9 +175,9 @@ export function pool(
 		log: (line) => logs.push(line),
 		close: (id) => closed.push(id),
 		now: () => clock.now,
-		deliver: (agent, { text, pictures, origin }) => {
+		deliver: (agentId, { text, pictures, origin }) => {
 			routed.push(text);
-			routedTo.push(agent);
+			routedTo.push(agentId);
 			routedOrigins.push(origin);
 			routedPictures.push(pictures ?? []);
 			return options.routerSend?.() ?? { kind: "written", written: 0 };

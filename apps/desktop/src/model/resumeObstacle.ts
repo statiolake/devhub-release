@@ -194,7 +194,7 @@ export function obstacleInEnglish(obstacle: ResumeObstacle): string {
 /** All a resume of a stopped task Agent starts from, as its record has it. */
 export interface RecordedRun
   extends Required<Pick<TaskAgent, "folder" | "machine" | "profileId">> {
-  readonly session: SessionId;
+  readonly sessionId: SessionId;
   readonly kind: SessionNameKind;
 }
 
@@ -204,21 +204,21 @@ export interface RecordedRun
  */
 export function resumableSession({
   name,
-  session,
+  session: sessionId,
   kind,
 }: {
   readonly name: string;
   readonly session: SessionId | undefined;
   readonly kind: string | undefined;
 }): Result<
-  Pick<RecordedRun, "session" | "kind">,
+  Pick<RecordedRun, "sessionId" | "kind">,
   Extract<ResumeObstacle, { readonly kind: "no_session" | "cli_unresumable" }>
 > {
-  if (session === undefined && (kind === undefined || isFollowedKind(kind)))
+  if (sessionId === undefined && (kind === undefined || isFollowedKind(kind)))
     return refused({ kind: "no_session", agent: name });
-  if (session === undefined || !isFollowedKind(kind))
+  if (sessionId === undefined || !isFollowedKind(kind))
     return refused({ kind: "cli_unresumable", cli: cliNamed(kind) });
-  return ok({ session, kind });
+  return ok({ sessionId, kind });
 }
 
 /** What `agent` can go on from, or what of it is missing. */
@@ -240,7 +240,7 @@ export function recordedRun(
     return refused({ kind: "place_unknown", agent: agent.name });
   if (goesOn.kind === "refused") return refused(goesOn.refusal);
   return ok({
-    session: goesOn.value.session,
+    sessionId: goesOn.value.sessionId,
     kind: goesOn.value.kind,
     folder: ran.root,
     machine: ran.machine,

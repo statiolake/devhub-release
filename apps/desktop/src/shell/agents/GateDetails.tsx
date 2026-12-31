@@ -27,7 +27,7 @@ function NodeLinks({ beside, nodes, onMove, now }: NodeLinksProps) {
           <li key={key}>
             {node === undefined ? (
               <span>
-                <span className="orchestrator-card-id">{mark}</span> （完了）
+                <span className="orchestrator-card-id">{mark}</span>（完了）
               </span>
             ) : (
               <button

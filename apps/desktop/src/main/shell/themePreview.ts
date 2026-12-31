@@ -14,7 +14,7 @@ export interface ThemePreviewOptions {
 	readonly choose: (
 		rows: readonly DetailedRow[],
 		current: number,
-	) => Promise<number>;
+	) => Promise<number | undefined>;
 	readonly report: (problem: string) => void;
 }
 
@@ -59,13 +59,13 @@ export class ThemePreview {
 			rows.findIndex((row) => row.label === worn),
 		);
 		this.#open = true;
-		let chosen: number;
+		let chosen: number | undefined;
 		try {
 			chosen = await this.options.choose(rows, current);
 		} finally {
 			this.#open = false;
 		}
-		const row = rows[chosen];
+		const row = chosen === undefined ? undefined : rows[chosen];
 		try {
 			theme.wearTemporarily(row?.label ?? before?.name, "session");
 		} catch (error) {

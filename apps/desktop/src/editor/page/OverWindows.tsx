@@ -20,12 +20,12 @@ import { useChrome } from "./useChrome";
  */
 export function InWindow({
   controller,
-  window,
+  windowId: window,
   className,
   children,
 }: {
   readonly controller: EditorController;
-  readonly window: PageId;
+  readonly windowId: PageId;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -50,6 +50,6 @@ export function OverWindows({
 }) {
   useChrome(controller);
   return [...controller.windows.mounted.values()].map((m) =>
-    createPortal(children(m), m.host, String(m.window)),
+    createPortal(children(m), m.host, String(m.windowId)),
   );
 }

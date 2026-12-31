@@ -110,7 +110,7 @@ export class Members {
 	 * the task it binds its agent to, if any.
 	 */
 	readonly #starts = new Set<{
-		readonly task?: TaskId;
+		readonly taskId?: TaskId;
 		readonly known: ReadonlySet<AgentId>;
 	}>();
 
@@ -123,9 +123,9 @@ export class Members {
 	 * creation and its bind. The start binds it as soon as its id is known; the
 	 * end reads the invariant again.
 	 */
-	beginStart(task: TaskId | undefined): () => void {
+	beginStart(taskId: TaskId | undefined): () => void {
 		const start = {
-			...(task === undefined ? {} : { task }),
+			...(taskId === undefined ? {} : { task: taskId }),
 			known: new Set(this.ports.host.agents().map((one) => one.id)),
 		};
 		this.#starts.add(start);
@@ -148,7 +148,7 @@ export class Members {
 		for (const agent of agents) {
 			if (bound.has(agent.id)) continue;
 			const start = [...this.#starts].find((one) => !one.known.has(agent.id));
-			if (start !== undefined) out.set(agent.id, start.task);
+			if (start !== undefined) out.set(agent.id, start.taskId);
 		}
 		return out;
 	}
@@ -230,7 +230,7 @@ export class Members {
 	holderOf(task: Task, agents: readonly Agent[]): TaskHolder {
 		return holderOf(task, {
 			agents,
-			leader: this.ports.leader(),
+			leaderId: this.ports.leader(),
 			sessionsRead: this.ports.host.sessionsRead(),
 			obstacles: this.#resumeObstacles,
 		});
@@ -250,18 +250,20 @@ export class Members {
 	 */
 	taskHeldBy(
 		agentId: AgentId,
-	): { readonly task: TaskId; readonly as: "member" | "terminal" } | undefined {
+	):
+		| { readonly taskId: TaskId; readonly as: "member" | "terminal" }
+		| undefined {
 		const store = this.ports.store;
 		const agents = this.ports.host.agents();
 		for (const task of store.tasks()) {
 			const holder = this.holderOf(task, agents);
 			if (holder.kind === "terminal" && holder.agent.id === agentId)
-				return { task: task.id, as: "terminal" };
+				return { taskId: task.id, as: "terminal" };
 			if (
 				(holder.kind === "live" || holder.kind === "unfollowed") &&
 				holder.agent.id === agentId
 			)
-				return { task: task.id, as: "member" };
+				return { taskId: task.id, as: "member" };
 		}
 		return undefined;
 	}
@@ -282,7 +284,7 @@ export class Members {
 	}
 
 	starting(id: TaskId): boolean {
-		return [...this.#starts].some((one) => one.task === id);
+		return [...this.#starts].some((one) => one.taskId === id);
 	}
 
 	/** Every agent's status kept as `agents` say it now; returned: as it was kept before. */

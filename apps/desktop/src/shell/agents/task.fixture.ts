@@ -1,5 +1,4 @@
-import { anEscalationId, aTaskId } from "../../model/ids.testKit";
-import type { EscalationNumber } from "../../model/orchestrationNumbers";
+import { anEscalationId, aTaskId, numberOf } from "../../model/ids.testKit";
 import { aTaskWire } from "../../ipc/orchestratorBoard.testKit";
 import type { TaskId } from "../../model/ids";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
@@ -53,9 +52,10 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
 export function questionWire(
   overrides: Partial<EscalationWire> = {},
 ): EscalationWire {
+  const id = overrides.id ?? anEscalationId(1);
   return {
-    id: anEscalationId(1),
-    number: 1 as EscalationNumber,
+    id,
+    number: numberOf(id),
     taskId: aTaskId(1),
     title: "どちらの方法で直すか",
     state: "open",
@@ -81,7 +81,12 @@ export function askingTask(
   return taskWire({
     id,
     state: "answer",
-    escalations: [questionWire({ taskId: id })],
+    escalations: [
+      questionWire({
+        id: anEscalationId(numberOf(id)),
+        taskId: id,
+      }),
+    ],
     ...overrides,
   });
 }

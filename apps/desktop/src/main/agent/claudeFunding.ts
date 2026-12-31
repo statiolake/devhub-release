@@ -49,7 +49,7 @@ export class ClaudeFunding {
 		this.#options = options;
 		this.billing = new ClaudeBilling({
 			...options.billing,
-			subscriptionOf: (profile) => this.#subscriptionOf(profile),
+			subscriptionOf: (profileId) => this.#subscriptionOf(profileId),
 			subscriptionBack: (since, subscription) =>
 				this.#back(since, subscription),
 			// Read of the account the readout is of alone.
@@ -60,10 +60,10 @@ export class ClaudeFunding {
 		});
 	}
 
-	#subscriptionOf(profile: AgentProfileId): string {
-		return this.#options.accounts.managesHere(profile)
+	#subscriptionOf(profileId: AgentProfileId): string {
+		return this.#options.accounts.managesHere(profileId)
 			? ACCOUNTS
-			: (this.#options.configDirOf(profile) ?? "");
+			: (this.#options.configDirOf(profileId) ?? "");
 	}
 
 	#back(since: number, subscription: string): boolean {
@@ -96,11 +96,11 @@ export class ClaudeFunding {
 	startsOnApi(agent: AgentOnProfile): boolean {
 		this.#noteWindows();
 		if (
-			this.#subscriptionOf(agent.profile) === ACCOUNTS &&
+			this.#subscriptionOf(agent.profileId) === ACCOUNTS &&
 			!this.#options.accounts.allOut()
 		)
 			return false;
-		if (this.billing.choice(agent.profile) !== "api") return false;
+		if (this.billing.choice(agent.profileId) !== "api") return false;
 		this.billing.startOnApi(agent);
 		return true;
 	}
@@ -123,8 +123,8 @@ export class ClaudeFunding {
 	 */
 	reported(agent: AgentOnProfile, windows: readonly UsageWindow[]): boolean {
 		const { accounts, configDirOf, readoutConfigDir } = this.#options;
-		const managed = accounts.managesHere(agent.profile);
-		const on = managed ? accounts.accountOf(agent) : agent.profile;
+		const managed = accounts.managesHere(agent.profileId);
+		const on = managed ? accounts.accountOf(agent) : agent.profileId;
 		if (managed) accounts.reported(on, windows);
 		const dir = configDirOf(on);
 		return dir !== undefined && dir === readoutConfigDir();

@@ -25,6 +25,7 @@ import {
 } from "../../ipc/conversation.js";
 import type { EmbedFileWire } from "../../ipc/embeds.js";
 import type {
+	HeldEditor,
 	HeldReceipt,
 	SentMessage,
 	SettingName,
@@ -101,6 +102,8 @@ type AskedByBoth = Omit<
 	"goal" | "loop" | "startEditingPending" | "stopEditingPending"
 >;
 
+const WINDOW: HeldEditor = { kind: "window" };
+
 /** How much of a message a notice says of it: enough to know it by. */
 const WORDS_SHOWN = 80;
 
@@ -117,7 +120,7 @@ export function answerConversations(options: ConversationIpcOptions): void {
 	 * phone's are the phone's to give up (`web/webConversations.ts`).
 	 */
 	const letGoOfEdits = (agentId: AgentId) =>
-		options.conversations.registry.get(agentId)?.stopEditingAll("window");
+		options.conversations.registry.get(agentId)?.stopEditingAll(WINDOW);
 	let documents = 0;
 	const watch = documentsHeld((page) => () => {
 		documents += 1;
@@ -226,18 +229,20 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		},
 		sendPendingNow: (agentId, pending) =>
 			ask(agentId, (its) => its.sendPendingNow(pending)),
-		instruct: (agentId, subagent, text) =>
-			ask(agentId, (its) => its.command({ kind: "instruct", subagent, text })),
+		instruct: (agentId, subagentId, text) =>
+			ask(agentId, (its) =>
+				its.command({ kind: "instruct", subagentId, text }),
+			),
 		interrupt: (agentId) =>
 			ask(agentId, (its) => its.command({ kind: "interrupt" })),
 		askAside: (agentId, question) => ask(agentId, (its) => its.aside(question)),
 		clearAsides: (agentId) => ask(agentId, (its) => its.clearAsides()),
 		stopTask: (agentId, task) =>
 			ask(agentId, (its) => its.command({ kind: "stop-task", task })),
-		runInBackground: (agentId, call) =>
-			ask(agentId, (its) => its.command({ kind: "background", call })),
-		answer: (agentId, request, answer) =>
-			ask(agentId, (its) => its.command({ kind: "answer", request, answer })),
+		runInBackground: (agentId, callId) =>
+			ask(agentId, (its) => its.command({ kind: "background", callId })),
+		answer: (agentId, requestId, answer) =>
+			ask(agentId, (its) => its.command({ kind: "answer", requestId, answer })),
 		cancelLimitResume: (agentId) =>
 			ask(agentId, (its) => its.cancelLimitResume()),
 		followAgain: (agentId) => ask(agentId, (its) => its.followAgain()),
@@ -249,13 +254,13 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		},
 		listSessions: (agentId, scope) =>
 			options.conversations.pastSessions(agentId, scope),
-		previewSession: (agentId, session, cwd) =>
-			options.conversations.previewSession(agentId, session, cwd),
-		resumeSession: async (agentId, session) => {
-			await options.conversations.resume(agentId, session);
+		previewSession: (agentId, sessionId, cwd) =>
+			options.conversations.previewSession(agentId, sessionId, cwd),
+		resumeSession: async (agentId, sessionId) => {
+			await options.conversations.resume(agentId, sessionId);
 			return options.drafts.reopened(agentId, {
 				cli: options.cliOf(agentId),
-				session,
+				session: sessionId,
 			});
 		},
 		resumeSessionElsewhere: async (agentId, session) => {
@@ -287,9 +292,9 @@ export function answerConversations(options: ConversationIpcOptions): void {
 	const window: FamilyAnswers<typeof CONVERSATION_CALLS> = {
 		...asked,
 		startEditingPending: (agentId, pending) =>
-			ask(agentId, (its) => its.startEditingPending(pending, "window")),
+			ask(agentId, (its) => its.startEditingPending(pending, WINDOW)),
 		stopEditingPending: (agentId, pending) =>
-			ask(agentId, (its) => its.stopEditingPending(pending, "window")),
+			ask(agentId, (its) => its.stopEditingPending(pending, WINDOW)),
 		goal: (agentId, request) =>
 			ask(agentId, (its) => its.command({ kind: "goal", request })),
 		loop: (agentId, request) =>

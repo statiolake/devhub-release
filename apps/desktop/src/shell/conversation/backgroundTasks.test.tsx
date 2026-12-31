@@ -34,14 +34,12 @@ afterEach(cleanup);
 
 const SERVER: RunningTask = aRunningTask({
   title: "Start the dev server",
-  call: entryId("tool:dev"),
-  stoppable: true,
+  callId: entryId("tool:dev"),
 });
 const RESEARCH: RunningTask = aRunningTask({
   id: "a1",
   kind: "subagent",
   title: "Research the parser",
-  stoppable: true,
 });
 
 function withTasks(...tasks: RunningTask[]) {
@@ -169,8 +167,7 @@ describe("a subagent among the background tasks", () => {
     id: "a2",
     kind: "subagent",
     title: "Survey the parsers",
-    call: entryId("tool:survey"),
-    stoppable: true,
+    callId: entryId("tool:survey"),
   });
   const WORKING = foldedTranscript([
     entryEvent(
@@ -250,7 +247,7 @@ describe("stopping a background task", () => {
     id: "teammate:reviewer",
     kind: "teammate",
     title: "reviewer",
-    stoppable: { reason: "A teammate can't be stopped from here." },
+    unstoppable: "A teammate can't be stopped from here.",
   });
 
   function item(title: string): HTMLElement {
@@ -388,7 +385,7 @@ describe("what else works for the Agent", () => {
     phase: "running",
     mark: { status: "working", word: "処理中" },
     since: undefined,
-    call: undefined,
+    callId: undefined,
     ...over,
   });
   const drawRows = (rows: readonly BackgroundRow[], actions = fakeActions()) =>
@@ -437,7 +434,7 @@ describe("what else works for the Agent", () => {
   it("is stopped as a task is: asked once more, then by its own way", () => {
     const run = vi.fn(() => Promise.resolve());
     const { actions } = drawRows([
-      row({ stop: { stoppable: true, question: "止めますか？", run } }),
+      row({ stop: { question: "止めますか？", run } }),
     ]);
     fireEvent.click(toggle());
     const item = items()[1]!;

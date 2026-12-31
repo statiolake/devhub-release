@@ -12,10 +12,10 @@
 import type { ToldTasks } from "../tasksFile.js";
 import { isRecord } from "../record.js";
 import type { ClosedTask } from "../archive.js";
-import { TASKS_FILE_VERSION, tasksFromJson } from "./current/file.js";
+import { tasksFromJson } from "./current/file.js";
 import { unparsedRows } from "./current/ledger.js";
 import { unparsedMemory } from "./current/memory.js";
-import { readOlder } from "./old/versions.js";
+import { readOlder, readV12 } from "./old/versions.js";
 import { type SetAside, withoutUnnamed } from "./setAside.js";
 
 export { convertOldFiles } from "./old/beforeTasks.js";
@@ -54,14 +54,16 @@ export function readTasksFile(parsed: unknown, now: number): TasksFileRead {
   const { value, left } = withoutUnnamed(parsed);
   const version = Number(parsed["version"]);
   const read =
-    version < TASKS_FILE_VERSION
+    version < 12
       ? readOlder(value, now)
-      : {
-          file: tasksFromJson(value),
-          ended: [],
-          ...(left.length === 0 ? {} : { from: version }),
-          said: [...unparsedRows(value), ...unparsedMemory(value)],
-        };
+      : version === 12
+        ? readV12(value)
+        : {
+            file: tasksFromJson(value),
+            ended: [],
+            ...(left.length === 0 ? {} : { from: version }),
+            said: [...unparsedRows(value), ...unparsedMemory(value)],
+          };
   return {
     ...read,
     setAside: left,

@@ -26,24 +26,24 @@ export const HANDOVER_MS = 120_000;
 
 /** Where a send was written: the agent, and the receipt of it. */
 export interface WriteAt extends WriteReceipt {
-	readonly agent: AgentId;
+	readonly agentId: AgentId;
 }
 
 export interface HandoverPorts {
 	/** Whether a task is open: a run of one done, gone or being closed never starts, and one handed over is released. */
-	readonly open: (task: TaskId) => boolean;
+	readonly open: (taskId: TaskId) => boolean;
 	readonly now: () => number;
 	/** The open agents' facts now: whether `agent` is open, and its `written`. */
-	readonly written: (agent: AgentId) => number | undefined;
+	readonly written: (agentId: AgentId) => number | undefined;
 	readonly started: Members["startedTurn"];
 	readonly log: (line: string) => void;
 	/** `%12`, for the log. */
-	readonly markOf: (task: TaskId) => string;
+	readonly markOf: (taskId: TaskId) => string;
 	readonly lapsed: MemberWords["startLapsed"];
 }
 
 /** What of a run is kept once it is handed over. */
-type HandedRun = Pick<Run, "task" | "label" | "kind">;
+type HandedRun = Pick<Run, "taskId" | "label" | "kind">;
 
 interface Handed extends HandedRun {
 	/** When the agent took the words. */
@@ -54,10 +54,11 @@ interface Handed extends HandedRun {
 
 /** The start or resume of `task` among `runs`, by its label; undefined: none. */
 export function startOf(
-	runs: readonly Pick<Run, "task" | "kind" | "label">[],
-	task: TaskId,
+	runs: readonly Pick<Run, "taskId" | "kind" | "label">[],
+	taskId: TaskId,
 ): string | undefined {
-	return runs.find((one) => one.task === task && one.kind === "start")?.label;
+	return runs.find((one) => one.taskId === taskId && one.kind === "start")
+		?.label;
 }
 
 export class Handovers {
@@ -66,9 +67,9 @@ export class Handovers {
 	constructor(private readonly ports: HandoverPorts) {}
 
 	/** The agent took a run's words now: held until its facts read them. */
-	hold({ task, label, kind }: HandedRun, to?: WriteAt): void {
+	hold({ taskId: task, label, kind }: HandedRun, to?: WriteAt): void {
 		this.#held.push({
-			task,
+			taskId: task,
 			label,
 			kind,
 			at: this.ports.now(),
@@ -77,21 +78,21 @@ export class Handovers {
 	}
 
 	tasks(): readonly TaskId[] {
-		return this.#held.map((one) => one.task);
+		return this.#held.map((one) => one.taskId);
 	}
 
-	startOf(task: TaskId): string | undefined {
-		return startOf(this.#held, task);
+	startOf(taskId: TaskId): string | undefined {
+		return startOf(this.#held, taskId);
 	}
 
 	/** Whether `run` is over: its task done, its words read back, or its agent gone. */
 	#over(run: Handed): boolean {
-		if (!this.ports.open(run.task)) return true;
-		if (run.to === undefined) return this.ports.started(run.task);
-		const written = this.ports.written(run.to.agent);
+		if (!this.ports.open(run.taskId)) return true;
+		if (run.to === undefined) return this.ports.started(run.taskId);
+		const written = this.ports.written(run.to.agentId);
 		if (written === undefined) {
 			this.ports.log(
-				`[run.start] ${this.ports.markOf(run.task)}: ${run.label}: its agent went before its facts read the words: released`,
+				`[run.start] ${this.ports.markOf(run.taskId)}: ${run.label}: its agent went before its facts read the words: released`,
 			);
 			return true;
 		}
@@ -113,9 +114,9 @@ export class Handovers {
 			released = true;
 			if (over) continue;
 			this.ports.log(
-				`[run.start] ${this.ports.markOf(run.task)}: ${run.label}: handed over ${timeLength(now - run.at, { language: "en" })} ago and its agent never seen at work: released`,
+				`[run.start] ${this.ports.markOf(run.taskId)}: ${run.label}: handed over ${timeLength(now - run.at, { language: "en" })} ago and its agent never seen at work: released`,
 			);
-			this.ports.lapsed(run.task, run.label, now - run.at);
+			this.ports.lapsed(run.taskId, run.label, now - run.at);
 		}
 		return released;
 	}

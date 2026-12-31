@@ -25,19 +25,19 @@ export function waitsOn(
 ): BufferId | undefined {
   switch (then.kind) {
     case "closeWindow":
-      return windowOf(session, then.window).buffer;
+      return windowOf(session, then.windowId).bufferId;
     case "closeAll":
       return undefined;
     case "delete":
     case "reload":
-      return then.buffer;
+      return then.bufferId;
   }
 }
 
 /** For the question of what a step's command would lose. */
 export interface StepAgain {
   readonly again: CommandAgain;
-  readonly window: PageId | undefined;
+  readonly windowId: PageId | undefined;
 }
 
 const typed = (name: string, rest = ""): CommandAgain => ({
@@ -53,41 +53,41 @@ export function goOn(
   const { force } = then;
   switch (then.kind) {
     case "closeWindow": {
-      const { window } = then;
+      const { windowId: window } = then;
       if (!session.windows.has(window)) return undefined;
       return {
-        step: closeWindow(session, { window, force }),
+        step: closeWindow(session, { windowId: window, force }),
         again: typed("q"),
-        window,
+        windowId: window,
       };
     }
     case "closeAll":
       return {
         step: quitAll(session, { force }),
         again: typed("qa"),
-        window: session.current,
+        windowId: session.current,
       };
     case "delete": {
-      const { buffer, wipe } = then;
+      const { bufferId: buffer, wipe } = then;
       if (!session.buffers.has(buffer)) return undefined;
       return {
         step: deleteBuffers(session, { buffers: [buffer], wipe, force }),
         again: typed(wipe ? "bw" : "bd", ` ${String(buffer)}`),
-        window: session.current,
+        windowId: session.current,
       };
     }
     case "reload": {
-      const { buffer, encoding } = then;
+      const { bufferId: buffer, encoding } = then;
       if (!isLoaded(session, buffer)) return undefined;
       return {
         step: reloadOwnFile(session, {
-          buffer,
+          bufferId: buffer,
           force,
           ...(encoding === undefined ? {} : { encoding }),
         }),
         again:
           encoding === undefined ? typed("e") : typed("reopen", ` ${encoding}`),
-        window: windowShowing(session, buffer),
+        windowId: windowShowing(session, buffer),
       };
     }
   }

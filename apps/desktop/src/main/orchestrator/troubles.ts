@@ -1,9 +1,10 @@
 import type { Task } from "../../model/tasks.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import type {
-	ReportActor,
-	ScreenJudgement,
-	ScreenRelease,
+import {
+	actorNamed,
+	type ReportActor,
+	type ScreenJudgement,
+	type ScreenRelease,
 } from "../../model/screening.js";
 import { noPurposeProfile } from "../../model/orchestratorPurposes.js";
 import { OneByOne } from "./oneByOne.js";
@@ -274,7 +275,7 @@ export class Troubles {
 		// turn to ask, it goes to the master at once.
 		if (!this.#askScreening(report))
 			this.releaseTrouble(report.id, {
-				by: "devhub",
+				by: { kind: "devhub" },
 				reason: "リーダーの番がないので、確認を待たずに上げた",
 			});
 		this.ports.publish();
@@ -408,7 +409,7 @@ export class Troubles {
 					TROUBLE_SCREENING_MS
 			)
 				this.releaseTrouble(one.id, {
-					by: "devhub",
+					by: { kind: "devhub" },
 					reason: `リーダーの確認が ${timeLength(TROUBLE_SCREENING_MS)}で済まなかった`,
 				});
 	}
@@ -582,7 +583,7 @@ export class Troubles {
 		)
 			store.edit(own.id, { title: troubleTaskTitle(report) }, now);
 		this.ports.host.log(
-			`[trouble] ${this.ports.store.troubleMark(id)} revised by ${by}${change.title === undefined ? "" : ` (title: ${report.title})`}`,
+			`[trouble] ${this.ports.store.troubleMark(id)} revised by ${actorNamed(by)}${change.title === undefined ? "" : ` (title: ${report.title})`}`,
 		);
 		this.ports.publish();
 		return report;

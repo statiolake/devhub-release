@@ -203,7 +203,7 @@ describe("a file link of a conversation", () => {
 					kind: "new",
 					start: {
 						kind: "editor",
-						editor: { file: { path: file, line: 2, column: 4 } },
+						editor: { on: { kind: "file", path: file, line: 2, column: 4 } },
 					},
 				},
 			},

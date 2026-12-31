@@ -34,7 +34,7 @@ import { Unread } from "../UnreadWindows";
 import type {
   PreviewWindowsModel,
   PreviewSource,
-  PreviewUnread,
+  DrawnSource,
 } from "./preview";
 import { SETTLED_MS } from "../../../model/hand";
 import { isAbsoluteOrBelowHome } from "../../../model/homePath";
@@ -83,7 +83,7 @@ function previewActions(
   } satisfies ConversationActions;
 }
 
-function useRestedText(source: PreviewSource | undefined): string {
+function useRestedText(source: DrawnSource | undefined): string {
   const model = source?.model;
   const [text, setText] = useState(() => model?.getValue() ?? "");
   useEffect(() => {
@@ -122,17 +122,17 @@ function blockAt(body: HTMLElement, line: number): HTMLElement | undefined {
 
 function PreviewView({
   preview,
-  window,
-  buffer: shown,
+  windowId: window,
+  bufferId: shown,
   source,
   ports,
   current,
   focus,
 }: {
   readonly preview: PreviewWindowsModel;
-  readonly window: PageId;
-  readonly buffer: BufferId;
-  readonly source: PreviewSource | undefined;
+  readonly windowId: PageId;
+  readonly bufferId: BufferId;
+  readonly source: DrawnSource | undefined;
   readonly ports: PreviewWindowPorts;
   /** What is found is found in the current window's preview. */
   readonly current: boolean;
@@ -182,7 +182,7 @@ function PreviewView({
   // drawn after the cursor got there. Scrolling the drawing alone is left as it
   // is.
   const line = source?.line;
-  const buffer = source?.buffer;
+  const buffer = source?.bufferId;
   const followed = useRef<{ key: string; text: string } | undefined>(undefined);
   useEffect(() => {
     const el = scroller.current;
@@ -262,19 +262,19 @@ function PreviewPane({
   ...rest
 }: Omit<Parameters<typeof PreviewView>[0], "source" | "focus"> & {
   readonly controller: EditorController;
-  readonly source: PreviewSource | PreviewUnread | undefined;
+  readonly source: PreviewSource | undefined;
 }) {
   const focus = useCallback(() => {
     controller.focus();
   }, [controller]);
-  if (source === undefined || !("unread" in source))
+  if (source?.kind !== "unread")
     return <PreviewView source={source} focus={focus} {...rest} />;
   return (
     <Unread
-      key={source.unread}
+      key={source.bufferId}
       controller={controller}
-      window={rest.window}
-      buffer={source.unread}
+      windowId={rest.windowId}
+      bufferId={source.bufferId}
     />
   );
 }
@@ -291,16 +291,16 @@ export function PreviewWindows({
   return (
     <OverWindows controller={controller}>
       {(m) =>
-        preview.isPreview(m.buffer) ? (
-          <InWindow controller={controller} window={m.window}>
+        preview.isPreview(m.bufferId) ? (
+          <InWindow controller={controller} windowId={m.windowId}>
             <PreviewPane
               controller={controller}
               preview={preview}
-              window={m.window}
-              buffer={m.buffer}
-              source={preview.source(m.buffer)}
+              windowId={m.windowId}
+              bufferId={m.bufferId}
+              source={preview.source(m.bufferId)}
               ports={ports}
-              current={controller.session.current === m.window}
+              current={controller.session.current === m.windowId}
             />
           </InWindow>
         ) : null

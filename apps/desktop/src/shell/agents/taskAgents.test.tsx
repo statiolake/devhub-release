@@ -45,7 +45,7 @@ describe("the Orchestrator board", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     fireEvent.click(screen.getByRole("link", { name: /payments-migration/u }));
     expect(dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "agent", agentId: "a1" },
       reason: "explicit",
     });
@@ -288,7 +288,7 @@ describe("going to a Workspace from a task", () => {
     });
     fireEvent.click(terminal);
     expect(screenNow.dispatch).toHaveBeenLastCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "workspace", workspaceId: "w-pay" },
       reason: "explicit",
     });
@@ -300,7 +300,7 @@ describe("going to a Workspace from a task", () => {
       },
     );
     expect(screenNow.dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "workspace", workspaceId: "w-pay" },
       reason: "explicit",
     });
@@ -321,7 +321,7 @@ describe("going to a Workspace from a task", () => {
     screenNow.dispatch.mockClear();
     fireEvent.click(workspace);
     expect(screenNow.dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "workspace", workspaceId: "w-pay" },
       reason: "explicit",
     });
@@ -344,7 +344,7 @@ describe("going to a Workspace from a task", () => {
       screen.getByRole("link", { name: "ワークスペース payments" }),
     );
     expect(screenNow.dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "workspace", workspaceId: "w-pay" },
       reason: "explicit",
     });
@@ -355,7 +355,7 @@ describe("going to a Workspace from a task", () => {
     );
     fireEvent.click(screen.getByRole("link", { name: /payments-migration/u }));
     expect(screenNow.dispatch).toHaveBeenLastCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "agent", agentId: "a1" },
       reason: "explicit",
     });
@@ -557,7 +557,7 @@ describe("the グラフ tab", () => {
       }),
     );
     expect(dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "agent", agentId: "a1" },
       reason: "explicit",
     });
@@ -671,8 +671,8 @@ describe("shownAgents", () => {
       { agentId: anAgentId("old"), live: false },
       { agentId: anAgentId("reviewer"), live: true },
     ];
-    const order = (contact?: AgentId) =>
-      shownAgents(agents, contact).map((one) => one.agentId);
+    const order = (contactId?: AgentId) =>
+      shownAgents(agents, contactId).map((one) => one.agentId);
     expect(order()).toEqual(["member", "reviewer", "stopped-dup", "old"]);
     expect(order(anAgentId("old"))).toEqual([
       "old",

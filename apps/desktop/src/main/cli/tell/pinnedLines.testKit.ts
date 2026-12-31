@@ -213,6 +213,8 @@ agent send a1 --text a --text b
 agent send a1 --meta a=b
 agent child --text "look at x"
 agent child --text - --name helper --profile codex --model opus --resume s1 --background
+agent child --text t --profile codex --model gpt-6.3-astra --effort low
+agent new --effort High
 agent child
 agent interrupt a1
 agent interrupt

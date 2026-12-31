@@ -148,15 +148,15 @@ export class DirectTalk {
 			})),
 		);
 		if (direct.length === 0) return false;
-		const agents = new Set(direct.map((one) => one.agentId));
-		const tasks = new Set(direct.map((one) => one.taskId));
+		const agentIds = new Set(direct.map((one) => one.agentId));
+		const taskIds = new Set(direct.map((one) => one.taskId));
 		const subjects = forkSubjects([event]);
 		return (
 			subjects.length > 0 &&
 			subjects.every(
 				(one) =>
-					(one.kind === "agent" && agents.has(one.id)) ||
-					(one.kind === "task" && tasks.has(one.id)),
+					(one.kind === "agent" && agentIds.has(one.id)) ||
+					(one.kind === "task" && taskIds.has(one.id)),
 			)
 		);
 	}

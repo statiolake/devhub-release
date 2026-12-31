@@ -143,7 +143,7 @@ export class EngineClient {
 	#nextCall = 1;
 	#nextPage = 1;
 	/** As last told (`membersAre`). */
-	#members: ReadonlySet<AgentId> = new Set();
+	#memberIds: ReadonlySet<AgentId> = new Set();
 	#here = false;
 
 	constructor(options: EngineClientOptions) {
@@ -157,7 +157,7 @@ export class EngineClient {
 			},
 			started: (engine) => {
 				engine.postMessage({ type: "settings", settings: options.settings() });
-				engine.postMessage({ type: "members", ids: [...this.#members] });
+				engine.postMessage({ type: "members", ids: [...this.#memberIds] });
 				for (const proxy of this.#proxies.values()) this.#openIn(engine, proxy);
 			},
 			received: (message, engine) => this.#fromEngine(engine, message),
@@ -197,8 +197,8 @@ export class EngineClient {
 
 	/** Which Agents the Orchestrator sends on after a usage limit: the open tasks' members. */
 	membersAre(ids: ReadonlySet<AgentId>): void {
-		if (isDeepStrictEqual(ids, this.#members)) return;
-		this.#members = new Set(ids);
+		if (isDeepStrictEqual(ids, this.#memberIds)) return;
+		this.#memberIds = new Set(ids);
 		this.#engine.running?.postMessage({ type: "members", ids: [...ids] });
 	}
 
@@ -324,8 +324,8 @@ export class EngineClient {
 			showSignIn: (signIn) => call("showSignIn", signIn),
 			cancelLimitResume: () => call("cancelLimitResume"),
 			loop: (request, by) => call("loop", request, by),
-			resumeSession: (session, history) =>
-				call("resumeSession", session, history),
+			resumeSession: (sessionId, history) =>
+				call("resumeSession", sessionId, history),
 			restart: (options) => call("restart", options),
 			configure: (which, id) => call("configure", which, id),
 			aside: (question, by) => call("aside", question, by),
@@ -417,10 +417,10 @@ export class EngineClient {
 				proxy.facts = message.facts;
 				proxy.unfollowed = undefined;
 				proxy.changed();
-				const session = message.facts.sessionId;
-				if (session !== undefined && session !== proxy.named) {
-					proxy.named = session;
-					this.#sessions.tell(message.agentId, session);
+				const sessionId = message.facts.sessionId;
+				if (sessionId !== undefined && sessionId !== proxy.named) {
+					proxy.named = sessionId;
+					this.#sessions.tell(message.agentId, sessionId);
 				}
 				return;
 			}
@@ -466,7 +466,7 @@ export class EngineClient {
 	}
 
 	readonly #sessions = new Listeners<
-		(agentId: AgentId, session: SessionId) => void
+		(agentId: AgentId, sessionId: SessionId) => void
 	>();
 
 	/**
@@ -475,7 +475,7 @@ export class EngineClient {
 	 * to the session it had (`Proxy.named`), and is not told again.
 	 */
 	onSession(
-		listener: (agentId: AgentId, session: SessionId) => void,
+		listener: (agentId: AgentId, sessionId: SessionId) => void,
 	): () => void {
 		return this.#sessions.add(listener);
 	}

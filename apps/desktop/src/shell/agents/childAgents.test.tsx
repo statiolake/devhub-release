@@ -150,8 +150,8 @@ describe("its line among the background tasks", () => {
       title: "!12 の対応",
       kind: "サブエージェント",
       phase: "running",
-      call: "agent-2",
-      stop: { stoppable: true },
+      callId: "agent-2",
+      stop: {},
     });
     await row.stop!.run();
     expect(interrupt).toHaveBeenCalledWith("agent-2");
@@ -169,7 +169,10 @@ describe("its line among the background tasks", () => {
   });
 
   it("says why there is nothing to stop", () => {
-    const stoppable = (standing: AgentStanding | undefined, status = "idle") =>
+    const unstoppable = (
+      standing: AgentStanding | undefined,
+      status = "idle",
+    ) =>
       line(
         aShownAgent({
           drawn: {
@@ -178,7 +181,7 @@ describe("its line among the background tasks", () => {
           },
           standing,
         }),
-      ).stop!.stoppable;
+      ).stop!.unstoppable;
     // One whose message did not go waits for the person, with no turn to stop.
     for (const [standing, status] of [
       [{ kind: "rest" }, "idle"],
@@ -191,15 +194,15 @@ describe("its line among the background tasks", () => {
       ],
       [undefined, "unknown"],
     ] as const)
-      expect(stoppable(standing, status), standing?.kind).toEqual({
-        reason: expect.any(String) as string,
-      });
+      expect(unstoppable(standing, status), standing?.kind).toEqual(
+        expect.any(String) as string,
+      );
     // It is being taken back, so not "nothing runs".
-    expect(stoppable({ kind: "changing" }, "working")).toEqual({
-      reason: expect.stringContaining("巻き戻し") as string,
-    });
+    expect(unstoppable({ kind: "changing" }, "working")).toEqual(
+      expect.stringContaining("巻き戻し") as string,
+    );
     for (const kind of ["turn", "asked", "going", "written"] as const)
-      expect(stoppable({ kind }), kind).toBe(true);
+      expect(unstoppable({ kind }), kind).toBeUndefined();
   });
 
   it("of one whose delivery failed says why, and has what can be done in place of Stop", async () => {
@@ -226,7 +229,7 @@ describe("its line among the background tasks", () => {
       phase: "failed",
       kind: "失敗",
       detail: "失敗しました",
-      call: "agent-2",
+      callId: "agent-2",
     });
     expect(row.stop).toBeUndefined();
     expect(row.acts!.map((one) => one.label)).toEqual([
@@ -250,24 +253,24 @@ describe("a delivery's line, with no Agent to open", () => {
       kind: "キュー待ち",
       detail: "リーダーの空きがありません（2/2）",
       since: 1_000,
-      call: undefined,
+      callId: undefined,
     });
     expect(row.acts!.map((one) => one.label)).toEqual(["取り消し"]);
   });
 
   it("that the main leader carries itself is stopped by its own Stop, and says so", () => {
     const own = deliveryRow(working({ agentId: LEADER }), LEADER).stop!
-      .stoppable;
-    expect(own).toEqual({
-      reason: expect.stringContaining("メインリーダー自身") as string,
-    });
+      .unstoppable;
+    expect(own).toEqual(
+      expect.stringContaining("メインリーダー自身") as string,
+    );
     // One whose Agent is still being started is not the leader's.
     const starts = deliveryRow(
       { ...DELIVERY, kind: "starting", startedAt: 2_000 },
       LEADER,
     );
     expect(starts.kind).toBe("開始中");
-    expect(starts.stop!.stoppable).not.toEqual(own);
+    expect(starts.stop!.unstoppable).not.toEqual(own);
   });
 });
 

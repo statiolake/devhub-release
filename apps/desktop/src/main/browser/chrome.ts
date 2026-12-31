@@ -87,8 +87,8 @@ export function chromeOf(
 				!tab.contents.isDestroyed() &&
 				tab.contents.navigationHistory.canGoForward(),
 			container: tab.container,
-			...((agent) =>
-				agent === undefined ? {} : { owner: around.agentName(agent) })(
+			...((agentId) =>
+				agentId === undefined ? {} : { owner: around.agentName(agentId) })(
 				ownerOf(tab.container),
 			),
 			...(tab.problem === undefined ? {} : { problem: tab.problem }),

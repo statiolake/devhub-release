@@ -153,11 +153,12 @@ export interface TaskWork {
 	readonly worktrees: readonly TaskWorktree[];
 }
 
-/**
- * "not_found": no message carries them; "gone": it has no conversation to read
- * (closed).
- */
-export type LastWords = TurnWords | "not_found" | "gone";
+export type LastWords =
+	| { readonly kind: "turn"; readonly turn: TurnWords }
+	/** No message carries them. */
+	| { readonly kind: "not_found" }
+	/** It has no conversation to read (closed). */
+	| { readonly kind: "gone" };
 
 /**
  * What the service is made with: every port is there from the start, so no
@@ -209,7 +210,7 @@ export interface OrchestratorServicePorts {
 	/** The task each is started for (its `DEVHUB_CONTEXT`), and its Workspace. */
 	readonly startsAwaitingTrust: () => readonly (Pick<
 		StartAwaitingTrust,
-		"task"
+		"taskId"
 	> & { readonly workspace: Pick<Workspace, "root"> })[];
 	readonly settings: () => OrchestratorConfig;
 	/**
@@ -297,7 +298,7 @@ export interface OrchestratorServicePorts {
 	 * A start `run_background` accepted, through its command's own path
 	 * (`TellService.runStart`): the reply's words, or a rejection with why.
 	 */
-	readonly runStart: (task: TaskId, start: StartCommand) => Promise<string>;
+	readonly runStart: (taskId: TaskId, start: StartCommand) => Promise<string>;
 	readonly resumeMember: CliTell["resumeMember"];
 	/**
 	 * The `quick_text` step after a worded answer has gone, when many escalations
@@ -371,7 +372,7 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly declineQuestion: (
 		agentId: AgentId,
-		request: RequestId,
+		requestId: RequestId,
 		words: string,
 	) => Promise<boolean>;
 	readonly declining: AppModel["declineAgentQuestion"];
@@ -382,7 +383,7 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly answerPermission: (
 		agentId: AgentId,
-		request: RequestId,
+		requestId: RequestId,
 		answer: Extract<RequestAnswer, { kind: "choice" }>,
 	) => Promise<boolean>;
 }
@@ -541,8 +542,8 @@ export class OrchestratorService {
 			now: loop.now,
 			// A send's words are read back once the agent's facts reach where
 			// they were written: its status says the rest.
-			written: (agent) => {
-				const one = this.ports.agent(agent);
+			written: (agentId) => {
+				const one = this.ports.agent(agentId);
 				return one === undefined
 					? undefined
 					: (one.reading.injection.written ?? 0);
@@ -756,8 +757,8 @@ export class OrchestratorService {
 			cards: this.cards,
 			acts: this.acts,
 			cardReads: this.cardReads,
-			overdueBlocks: (gate) =>
-				this.reviews.overdue.find((one) => one.id === gate)?.blockedIds,
+			overdueBlocks: (gateId) =>
+				this.reviews.overdue.find((one) => one.id === gateId)?.blockedIds,
 			githubPolled: () => {
 				this.githubPolled();
 			},
@@ -1390,9 +1391,9 @@ export class OrchestratorService {
 		// Declined first: the pass tells nobody of it.
 		this.cliAsks.declineQuestions(agents);
 		this.#release(agents);
-		const leader = this.#store().orchestratorAgentId;
-		if (leader !== undefined && agents.some((one) => one.id === leader))
-			this.telling.sawLeader(leader);
+		const leaderId = this.#store().orchestratorAgentId;
+		if (leaderId !== undefined && agents.some((one) => one.id === leaderId))
+			this.telling.sawLeader(leaderId);
 		this.conditions.raise(agents);
 		this.stops.sayMembers(agents);
 		this.stops.resumeAfterReset(agents);
@@ -1554,7 +1555,7 @@ export class OrchestratorService {
 
 	#readInvariant(): void {
 		const source = this.ports.invariant();
-		const orchestrator = this.#store().orchestratorAgentId;
+		const orchestratorId = this.#store().orchestratorAgentId;
 		// An agent a start is binding is its task's already; with no task
 		// yet, it is not read until the start ends.
 		const agents = this.ports.agents();
@@ -1567,7 +1568,7 @@ export class OrchestratorService {
 				.flatMap((one) => (one.agentId === undefined ? [] : [one.agentId])),
 		);
 		this.#invariantAgents = agents
-			.filter((one) => one.id !== orchestrator)
+			.filter((one) => one.id !== orchestratorId)
 			.filter(
 				(one) => !starting.has(one.id) || starting.get(one.id) !== undefined,
 			);

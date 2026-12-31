@@ -278,7 +278,7 @@ describe("the person's answer", () => {
   const ANSWER: AnswerEntry = {
     kind: "answer",
     id: entryId("answer:toolu_q"),
-    parent: null,
+    parentId: null,
     answers: [
       {
         header: "Database",

@@ -1,6 +1,7 @@
 /** What an engine is given besides its text and its view. */
 
-import type { EditorFailure } from "../../model/vimErrors";
+import type { Result } from "../../model/result";
+import type { EditorError } from "../../model/vimErrors";
 import type { PageId } from "../../model/ids";
 import type { GitLines } from "./gitLines";
 import type {
@@ -28,15 +29,15 @@ export class StateStore {
     Map<StateRef<unknown>, unknown>
   >();
 
-  get<T>(ref: StateRef<T>, buffer: BufferId): T {
-    const map = this.mapFor(ref as StateRef<unknown>, buffer);
+  get<T>(ref: StateRef<T>, bufferId: BufferId): T {
+    const map = this.mapFor(ref as StateRef<unknown>, bufferId);
     if (!map.has(ref as StateRef<unknown>))
       map.set(ref as StateRef<unknown>, ref.init());
     return map.get(ref as StateRef<unknown>) as T;
   }
 
-  set<T>(ref: StateRef<T>, buffer: BufferId, value: T): void {
-    this.mapFor(ref as StateRef<unknown>, buffer).set(
+  set<T>(ref: StateRef<T>, bufferId: BufferId, value: T): void {
+    this.mapFor(ref as StateRef<unknown>, bufferId).set(
       ref as StateRef<unknown>,
       value,
     );
@@ -44,12 +45,12 @@ export class StateStore {
 
   private mapFor(
     ref: StateRef<unknown>,
-    buffer: BufferId,
+    bufferId: BufferId,
   ): Map<StateRef<unknown>, unknown> {
     if (ref.scope === "engine") return this.engine;
     const map =
-      this.buffers.get(buffer) ?? new Map<StateRef<unknown>, unknown>();
-    this.buffers.set(buffer, map);
+      this.buffers.get(bufferId) ?? new Map<StateRef<unknown>, unknown>();
+    this.buffers.set(bufferId, map);
     return map;
   }
 }
@@ -63,7 +64,7 @@ export class StateStore {
 export class EditorHub {
   readonly engines = new EngineShared();
   /** The page's: the current window's engine, if it shows the buffer. */
-  fallback: (buffer: BufferId) => EngineCore | undefined = () => undefined;
+  fallback: (bufferId: BufferId) => EngineCore | undefined = () => undefined;
   private readonly heard = new WeakSet<ContentChange>();
   private readonly running: EngineCore[] = [];
   /** The engines whose carried cursors are not drawn yet. */
@@ -143,7 +144,7 @@ export interface ExecutorServices {
   readonly state: StateStore;
   readonly hub: EditorHub;
   /** The session's window this engine is (its window options), where it is one. */
-  readonly window: PageId | undefined;
+  readonly windowId: PageId | undefined;
   readonly session?: SessionHost;
   readonly shell?: ShellHost;
   readonly gitLines?: GitLines;
@@ -195,8 +196,10 @@ export interface LanguagePorts
 }
 
 export type ServicesHandoff =
-  | { readonly core: EngineCore; readonly services: ExecutorServices }
-  | EditorFailure
+  | Result<
+      { readonly core: EngineCore; readonly services: ExecutorServices },
+      EditorError
+    >
   | undefined;
 
 export type SharedServices = Pick<

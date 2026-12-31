@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { isOneOf } from "../../model/oneOf.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { stringsIn } from "../../model/record.js";
@@ -42,7 +42,7 @@ const HOOK_MEMBERS = [
 
 export interface LanguagesBroker extends MemberServices {
   /** By the role it serves, whatever parts it runs. */
-  hostServing(role: PartRole, workspace: WorkspaceId): RpcPeer | undefined;
+  hostServing(role: PartRole, workspaceId: WorkspaceId): RpcPeer | undefined;
   hostOf(part: PlacedPart): RpcPeer | undefined;
   extension(repository: ExtensionKey): BrokerExtension | undefined;
   ensure(part: PlacedPart): Promise<unknown>;
@@ -134,10 +134,10 @@ function isHookOf(owner: ServerOwner, one: SubscriptionView): boolean {
 }
 
 function ownerOf(
-  { extension: { repository }, role, workspace }: Caller,
+  { extension: { repository }, role, workspaceId: workspace }: Caller,
   server: string,
 ): ServerOwner {
-  return { repository, role, workspace, server };
+  return { repository, role, workspaceId: workspace, server };
 }
 
 function serverKey(owner: ServerOwner): string {
@@ -236,10 +236,10 @@ export class BrokerLanguages {
 
   attachHost(
     rpc: RpcPeer,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     started: (repository: ExtensionKey, role: PartRole) => boolean,
   ): void {
-    this.#listen(rpc, workspace, (repository, role) =>
+    this.#listen(rpc, workspaceId, (repository, role) =>
       role === "ui" ? false : started(repository, role),
     );
   }
@@ -258,7 +258,7 @@ export class BrokerLanguages {
 
   #listen(
     rpc: RpcPeer,
-    workspace: WorkspaceId | null,
+    workspaceId: WorkspaceId | null,
     started: (repository: ExtensionKey, role: PartRole) => boolean,
   ): void {
     const roleOf = (message: PartServer): PartRole => {
@@ -276,7 +276,7 @@ export class BrokerLanguages {
           {
             repository: message.repository,
             role,
-            workspace,
+            workspaceId,
             server: message.server,
           },
           subscription,
@@ -335,16 +335,16 @@ export class BrokerLanguages {
     rpc.handle("lsp/part/launch", async (asked) => {
       // Not yet started, unlike the other messages: it is started here.
       const role = this.#declaring(asked.repository, asked.server);
-      if (role === undefined || (role === "ui") !== (workspace === null))
+      if (role === undefined || (role === "ui") !== (workspaceId === null))
         throw refused(
           `the host asked the launch of ${asked.server} of ${asked.repository}, which no part it serves declares`,
         );
       // Its server serves every Workspace: its launch is DevHub's.
-      if (workspace === null) return null;
+      if (workspaceId === null) return null;
       await this.#broker.ensure({
         repository: asked.repository,
         role,
-        workspace,
+        workspaceId,
       });
       const hooks = this.#broker.subscriptionsOf(
         "languages.resolveLaunch",
@@ -374,8 +374,13 @@ export class BrokerLanguages {
       typeof subscription.args[0] !== "string"
     )
       return;
-    const { repository, role, workspace } = subscription;
-    this.#push({ repository, role, workspace, server: subscription.args[0] });
+    const { repository, role, workspaceId: workspace } = subscription;
+    this.#push({
+      repository,
+      role,
+      workspaceId: workspace,
+      server: subscription.args[0],
+    });
   }
 
   ended(ended: PlacedPart): void {
@@ -399,7 +404,7 @@ export class BrokerLanguages {
   }
 
   #push(owner: ServerOwner): void {
-    const { repository, role, workspace, server } = owner;
+    const { repository, role, workspaceId: workspace, server } = owner;
     // A part that ended takes its hooks with it, told to the host it ran on.
     const host =
       workspace === null ? this.#ui : this.#broker.hostServing(role, workspace);
@@ -442,7 +447,7 @@ export class BrokerLanguages {
     const who = partOf(caller.role, caller.extension.manifest.name);
     if (!declaresServer(part, server))
       throw refused(`${server} is not a server ${who} declares`);
-    if (caller.workspace === null) {
+    if (caller.workspaceId === null) {
       const ui = this.#ui;
       if (!isOpen(ui))
         throw refused(`the UI host's language servers are not reachable`);

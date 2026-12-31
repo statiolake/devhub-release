@@ -105,13 +105,13 @@ export function paneDropAt(
     const [edge, far] = nearestSide(away);
     if (within(point, all) && far <= EDGE) return { kind: "edge", side: edge };
   }
-  for (const [pane, box] of boxes) {
-    if (unit.has(pane)) continue;
+  for (const [paneId, box] of boxes) {
+    if (unit.has(paneId)) continue;
     const at = placeIn(point, box);
     if (at === undefined) continue;
     return {
       kind: "pane",
-      paneId: pane,
+      paneId,
       where: at.middle && swaps ? "swap" : at.side,
     };
   }
@@ -124,8 +124,8 @@ export function paneUnder(
   boxes: ReadonlyMap<PaneId, LayoutRect>,
   unit: ReadonlySet<PaneId>,
 ): PaneId | undefined {
-  for (const [pane, box] of boxes)
-    if (!unit.has(pane) && within(point, box)) return pane;
+  for (const [paneId, box] of boxes)
+    if (!unit.has(paneId) && within(point, box)) return paneId;
   return undefined;
 }
 
@@ -201,23 +201,29 @@ const typedTab = (layout: WorkspaceLayout, id: TabId): string =>
 /** The `pane` command a dragged pane's drop is; none for one the page takes. */
 export function paneDropWords(
   layout: WorkspaceLayout,
-  pane: PaneId,
+  paneId: PaneId,
   drop: PaneDrop,
 ): readonly string[] | undefined {
   switch (drop.kind) {
     case "new-tab":
-      return ["move", pane, "new-tab"];
+      return ["move", paneId, "new-tab"];
     case "tab":
-      return ["move", pane, "tab", typedTab(layout, drop.tabId)];
+      return ["move", paneId, "tab", typedTab(layout, drop.tabId)];
     case "edge":
-      return onTabOnScreen(layout, pane)
-        ? ["move", pane, drop.side]
-        : ["move", pane, drop.side, "--tab", typedTab(layout, layout.activeId)];
+      return onTabOnScreen(layout, paneId)
+        ? ["move", paneId, drop.side]
+        : [
+            "move",
+            paneId,
+            drop.side,
+            "--tab",
+            typedTab(layout, layout.activeId),
+          ];
     case "pane":
       if (drop.where === "page") return undefined;
       return drop.where === "swap"
-        ? ["swap", pane, "--with", drop.paneId]
-        : ["move", pane, drop.where, "--of", drop.paneId];
+        ? ["swap", paneId, "--with", drop.paneId]
+        : ["move", paneId, drop.where, "--of", drop.paneId];
   }
 }
 

@@ -135,7 +135,7 @@ export function CloseConfirmation({
   const facts = closes === undefined ? [] : closeFacts(closes);
   const { saves, close } =
     closes === undefined
-      ? { saves: false as const, close: RESTART_SESSION_LABEL }
+      ? { saves: "no" as const, close: RESTART_SESSION_LABEL }
       : closeAnswers(closes);
   const destructive = { id: CONFIRM, label: close };
   const save = { id: SAVE, label: CLOSE_ANSWERS.save };
@@ -147,7 +147,7 @@ export function CloseConfirmation({
       title={confirmationHeading(purpose, agent?.name)}
       question={says === "" ? undefined : says}
       answers={
-        saves === false
+        saves === "no"
           ? { destructive }
           : saves === "default"
             ? { default: save, destructive }

@@ -154,7 +154,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 	"a message open": {
 		transcript: {
 			...DONE,
-			pending: [held({ kind: "open", by: "window", from: WAITING })],
+			pending: [held({ kind: "open", by: { kind: "window" }, from: WAITING })],
 		},
 	},
 	written: { transcript: { ...DONE, sending: sendingOf("やって") } },

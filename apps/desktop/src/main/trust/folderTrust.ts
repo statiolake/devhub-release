@@ -780,12 +780,13 @@ export class FolderTrust {
 		const own =
 			folder === undefined ? undefined : treeOf(folder).catch(() => undefined);
 		const judge = async (
-			place: PlacedDirectory,
+			placed: PlacedDirectory,
 			ownOnly: boolean,
 			asWritten: boolean,
 		): Promise<string | undefined> => {
-			if ("failed" in place)
-				return `${place.failed}${machineNote(frame.runtime.names)}。${HELD_UNTRUSTED}`;
+			if (placed.kind === "refused")
+				return `${placed.refusal}${machineNote(frame.runtime.names)}。${HELD_UNTRUSTED}`;
+			const place = placed.value;
 			if (place.inFolder && !workspaceTrusted)
 				return `ワークスペースのフォルダ ${folder ?? ""} の中にあり、そのフォルダ${
 					trustUnknown === undefined

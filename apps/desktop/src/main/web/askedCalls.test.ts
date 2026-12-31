@@ -3,7 +3,7 @@ import { CALL_HELD_MS, CALL_KEPT_MS } from "../../ipc/webWire.js";
 import { AskedCalls, type CallReply } from "./askedCalls.js";
 
 const done = (body: string): CallReply => ({ status: 200, body });
-const state = (of: string) => done(JSON.stringify({ state: of }));
+const state = (kind: string) => done(JSON.stringify({ kind }));
 
 beforeEach(() => {
 	vi.useFakeTimers();

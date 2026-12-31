@@ -109,7 +109,7 @@ describe("what a task holds", () => {
       id: anAgentId("a1"),
       name: "fix",
       named: false,
-      session: sessionId("s1"),
+      sessionId: sessionId("s1"),
     };
     const live = agentAs(said);
     const at = () => ({ machine: THIS_MACHINE, folder: "/w" });

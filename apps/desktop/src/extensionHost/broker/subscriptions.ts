@@ -52,9 +52,9 @@ function messageFor(member: ApiMemberName): string {
 }
 
 export const ofWorkspace =
-  (workspace: WorkspaceId) =>
+  (workspaceId: WorkspaceId) =>
   ({ args }: SubscriptionView): boolean =>
-    args[0] === workspace;
+    args[0] === workspaceId;
 
 const sendTo = (
   { connection, repository, role, id }: Subscription,

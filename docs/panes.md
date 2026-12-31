@@ -87,8 +87,8 @@ under what covers it.
 
 ## A stack: a page over a pane's
 
-A pane holds a stack of pages and shows the top one (`pushPage`, `pop`,
-`uncover`; the leaf's `under`). "Open over this pane" is one mechanism with
+A pane holds a stack of pages and shows the top one (`cover`,
+`uncover`; the leaf's `coveredIds`). "Open over this pane" is one mechanism with
 several entries:
 
 - **Alt added to what opens** (the glance): a file link opens an Editor window
@@ -130,7 +130,7 @@ change, a split, a zoom or a move never attaches again
 recently", has when it is discarded). The tree's own region
 (`shell/pane/PaneApp.tsx`) draws only the tree's UI — its strip, its seams, the
 placeholders, the mark on the pane with the keys — and paints nothing under its
-panes. A browser view's region is the pane's, not a tab's (`regionPage`): its
+panes. A browser view's region is the pane's, not a tab's (`regionKey`): its
 strip and toolbar stay as it shows another web tab, and main lays the web page
 over the slot it leaves empty.
 
@@ -214,9 +214,9 @@ page.
   that cannot be detached.
 
 Its one use is the Orchestrator's row ([orchestrator.md](orchestrator.md), "The
-screen: the board and the leader"): the first tab, [board | leader], worked out
-from who leads as the layout is read (`lockedPair`). When the leader becomes
-another Agent, its place gets a new pane.
+screen: the board and the leader"): the first tab, [board | leader]
+(`withLockedTab`). The leader's page shows whoever leads, and with nobody leading
+it offers Start, so its pane stays through a change of leader.
 
 **Bound panes** (`bound` on a split of exactly two; `pane split --bound`) are one
 unit: closing either closes both, all or none, each page's refusal counted; move,

@@ -22,7 +22,6 @@ import {
   clampOffset,
   defaultSpot,
   draggedOffset,
-  isAnchoredSpot,
   restingSpot,
   sameSpot,
   type SmartButtonsOffset,
@@ -96,9 +95,9 @@ function SmartButtonsBox({
   const [menuOpen, setMenuOpen] = useState(false);
   const own = useRef<HTMLDivElement | null>(null);
   const present = usePresence(lines);
-  const measured = useMetrics(own, agent, present.length + (menuOpen ? 1 : 0));
-  const waiting = measured === "waiting";
-  const metrics = waiting ? undefined : measured;
+  const look = useMetrics(own, agent, present.length + (menuOpen ? 1 : 0));
+  const waiting = look?.kind === "waiting";
+  const metrics = look?.kind === "measured" ? look.measured : undefined;
   // Set only by a drop, double-click or key move: the one time the box's
   // position is allowed to glide. Never on mount, page switch or resize.
   const [settling, setSettling] = useState(false);
@@ -117,7 +116,7 @@ function SmartButtonsBox({
     metrics === undefined
       ? // Before the first measurement — the one render that precedes the
         // layout effect, never painted — the pane's corner.
-        isAnchoredSpot(spot)
+        spot.kind === "anchored"
         ? { right: 0, bottom: 0 }
         : spot
       : clampOffset(
@@ -129,7 +128,7 @@ function SmartButtonsBox({
   const rest = metrics === undefined ? put : restingSpot(put, metrics);
   useRoom(
     own,
-    isAnchoredSpot(rest) && rest.anchored === "top"
+    rest.kind === "anchored" && rest.edge === "top"
       ? metrics === undefined
         ? undefined
         : metrics.box.height + SPACING.gap
@@ -138,7 +137,9 @@ function SmartButtonsBox({
   const shownSpot = dragTo ?? rest;
   const drawn = offsetOf(shownSpot);
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
-    metrics === undefined ? offset : snapSpot(offset, metrics, SPACING);
+    metrics === undefined
+      ? { kind: "free", ...offset }
+      : snapSpot(offset, metrics, SPACING);
   const place = (spot: SmartButtonsSpot | undefined) => {
     setSettling(true);
     clearTimeout(settleTimer.current);
@@ -154,7 +155,7 @@ function SmartButtonsBox({
   };
   const now = useRef({ metrics, snapped, place });
   now.current = { metrics, snapped, place };
-  const anchored = isAnchoredSpot(shownSpot) ? shownSpot.anchored : undefined;
+  const anchored = shownSpot.kind === "anchored" ? shownSpot.edge : undefined;
   const setAutomatic = (actionId: string, on: boolean) =>
     dispatch({
       kind: "set_automatic_action",

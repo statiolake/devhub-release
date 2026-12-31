@@ -203,8 +203,12 @@ describe("trouble", () => {
 		expect(
 			now.revisions?.map((one) => [one.by, one.title, one.markdown]),
 		).toEqual([
-			["aaaa1111-0000-4000-8000-000000000000", "壊れた", "動かない"],
-			["outside", "worktree を作れない", "動かない"],
+			[
+				{ kind: "agent", agentId: "aaaa1111-0000-4000-8000-000000000000" },
+				"壊れた",
+				"動かない",
+			],
+			[{ kind: "outside" }, "worktree を作れない", "動かない"],
 		]);
 		const shown = (await run(["task", "show", "1"])).message;
 		expect(shown).toContain("revised: by aaaa1111-0000-4000-8000-000000000000");
@@ -217,9 +221,10 @@ describe("trouble", () => {
 		});
 		// Moved by the member, which did not raise it.
 		await run(["trouble", "separate", "1", "--reason", "回避できた"], worker);
-		expect(ports.store.troubleCalled(aTroubleNumber(1)).moved?.by).toBe(
-			"aaaa1111-0000-4000-8000-000000000000",
-		);
+		expect(ports.store.troubleCalled(aTroubleNumber(1)).moved?.by).toEqual({
+			kind: "agent",
+			agentId: "aaaa1111-0000-4000-8000-000000000000",
+		});
 		const own = ports.store.troubleCalled(aTroubleNumber(1)).taskId;
 		expect(ports.store.task(own)?.title).toBe("困りごと: worktree を作れない");
 		await run([

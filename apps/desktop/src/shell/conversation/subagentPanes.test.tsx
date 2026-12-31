@@ -250,7 +250,7 @@ describe("an Agent shown in the conversation", () => {
           phase: "running",
           mark: one.mark,
           since: undefined,
-          call: one.id,
+          callId: one.id,
         })),
       },
     });

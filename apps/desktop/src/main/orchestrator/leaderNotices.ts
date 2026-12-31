@@ -72,7 +72,7 @@ export class LeaderNotices {
 			out.push({
 				...taskCondition("question", task.id, {
 					agentId: agent.id,
-					request: ask.request,
+					request: ask.requestId,
 				}),
 				text: questionText(agent, ask),
 			});

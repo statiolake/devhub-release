@@ -31,6 +31,7 @@ import {
 import {
 	quickPickRequest,
 	type QuestionAnswerWire,
+	type PickAnswer,
 	type QuickPickRequestWire,
 } from "./quickPick.js";
 import type { PickedElement } from "../../../../packages/extension-api/devhub.js";
@@ -185,7 +186,7 @@ export const PAGE_HOST_PAGE_CALLS = family(
 	"pageHostPage",
 	{
 		/** A row's menu's, or `g?`'s: answered as `askEditor` is (`ipc/editor.ts`). */
-		askPage: call<(request: QuickPickRequestWire) => number | string>({
+		askPage: call<(request: QuickPickRequestWire) => PickAnswer>({
 			heard: takes(["request", quickPickRequest]),
 		}),
 		/** A search that went round, a change refused in a read-only view. */

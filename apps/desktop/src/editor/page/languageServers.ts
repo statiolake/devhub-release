@@ -3,6 +3,7 @@
  * asks of the client, and `:lsp` over the hosts.
  */
 
+import { rowOf } from "../../ipc/quickPick";
 import { LSP_TRACE_NAME } from "../../model/editorSession";
 import { byCodeUnit } from "../../model/nameOrder";
 import { rangeStart } from "../core/types";
@@ -23,15 +24,6 @@ import type { LspTraceStore } from "./lspTrace/store";
 import { Refusal } from "../../model/refusal";
 import type { EditorController, EditorPagePorts } from "./controller";
 import type { ExtensionDiagnostics } from "./diagnostics";
-
-/** Undefined: cancelled, or words typed. */
-export const rowChosen = (
-  answer: number | string,
-  rows: readonly unknown[],
-): number | undefined =>
-  typeof answer === "number" && answer >= 0 && answer < rows.length
-    ? answer
-    : undefined;
 
 export interface ServersTarget
   extends OutsideOpener,
@@ -65,7 +57,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
         question: text,
         rows: actions.map((label) => ({ label })),
       });
-      return rowChosen(answer, actions) ?? null;
+      return rowOf(answer) ?? null;
     },
     showDocument: ({ server, target: shown, selection, takeFocus }) => {
       if (shown.kind === "external") {

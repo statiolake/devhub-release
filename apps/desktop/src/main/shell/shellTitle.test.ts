@@ -46,11 +46,11 @@ function facts(
 }
 
 function row(
-	workspace: WorkspaceId,
+	workspaceId: WorkspaceId,
 	working: Partial<WorkspaceRepository> = {},
 ): WorkspaceRepository {
 	return {
-		workspaceId: workspace,
+		workspaceId,
 		branch: "feature/123-login",
 		repositoryUrl: "https://github.com/acme/widget",
 		issueRepository: { owner: "acme", repository: "widget" },

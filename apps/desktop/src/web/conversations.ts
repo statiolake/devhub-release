@@ -34,8 +34,11 @@ import type { PushStream } from "./link";
 import type { PhoneUi } from "./bridge";
 
 type Read =
-  | { readonly attachment: ConversationAttachment }
-  | { readonly failure: unknown };
+  | {
+      readonly kind: "attached";
+      readonly attachment: ConversationAttachment;
+    }
+  | { readonly kind: "failed"; readonly failure: unknown };
 
 interface Followed {
   /**
@@ -210,6 +213,7 @@ export function followConversations(options: {
       if (gone) return undefined;
     }
     return {
+      kind: "attached",
       attachment: {
         transcript: {
           ...transcript,
@@ -234,7 +238,7 @@ export function followConversations(options: {
     const wanted = () =>
       followed.get(agentId) === each && each.reading === reading;
     const read = await whole(answer, wanted).catch(
-      (failure: unknown): Read => ({ failure }),
+      (failure: unknown): Read => ({ kind: "failed", failure }),
     );
     if (!wanted()) return;
     // DevHub let go of the parts: the page was away for too long.
@@ -257,7 +261,7 @@ export function followConversations(options: {
       if (answer.kind === "anew") await readForPane(agentId, each, answer);
       else if (!isOnItsWay(each)) waitedFor(each);
     } catch (failure: unknown) {
-      attachAgain(each, { failure });
+      attachAgain(each, { kind: "failed", failure });
     }
   };
 
@@ -305,7 +309,7 @@ export function followConversations(options: {
     attach: async (agentId, onEvent, onRestarted, opensAt) => {
       const known = followed.get(agentId);
       const next = known?.next;
-      if (known !== undefined && next !== undefined && "attachment" in next) {
+      if (known !== undefined && next?.kind === "attached") {
         known.next = undefined;
         known.pane = { onEvent, onRestarted };
         giveWaiting(known);
@@ -324,7 +328,7 @@ export function followConversations(options: {
       };
       followed.set(agentId, each);
       try {
-        if (next !== undefined && "failure" in next) throw next.failure;
+        if (next?.kind === "failed") throw next.failure;
         await draft.told(agentId);
         const answer = await askFor(
           agentId,

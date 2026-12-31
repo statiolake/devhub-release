@@ -3,6 +3,7 @@
  * put in the tables of its mode, or left out and said why.
  */
 
+import { ok, refused, type Result } from "../../model/result";
 import { sequenceId, beginningsOf } from "../../model/keySequence";
 import { failureText } from "../../model/failure";
 import { entryName, type NamedEntryKind } from "./entryKeys";
@@ -107,7 +108,7 @@ export function withPersonBindings(
       const by = keys.map((k) => takenFirst.get(k)).find((x) => x);
       if (by === undefined) continue;
       const mine = list.find((c) => c.person === true);
-      if (mine === undefined && by.source === "default") continue;
+      if (mine === undefined && by.source.kind === "default") continue;
       problems.push(
         `${mine?.source ?? bindingSourceSaid(by.source)}: ${name} の ${printKeys(keys)} (${list[0].source}) はエディタに届きません。DevHub が先に ${by.keys[0]} を ${by.command} として受け取ります (${bindingSourceSaid(by.source)})`,
       );
@@ -142,8 +143,9 @@ function bindPerson(
   extras: Map<string, KeymapTable>,
 ): string | undefined {
   const mode = b.place;
-  const resolved = resolvePerson(b, find, mode);
-  if (typeof resolved === "string") return resolved;
+  const read = resolvePerson(b, find, mode);
+  if (read.kind === "refused") return read.refusal;
+  const resolved = read.value;
   const keys = b.keys;
   const pseudo = keys.find(isEntryMark);
   if (pseudo !== undefined)
@@ -230,8 +232,8 @@ function resolvePerson(
   b: EditorBinding,
   find: FindEntry,
   mode: KeymapMode,
-): Resolved | string {
-  if (unbinds(b)) return { kind: "remove" };
+): Result<Resolved> {
+  if (unbinds(b)) return ok({ kind: "remove" });
   if (b.command === KEYS_COMMAND) {
     let parts: readonly FeedPart[];
     try {
@@ -239,30 +241,36 @@ function resolvePerson(
         (p): FeedPart => (p.kind === "keys" ? { ...p, noremap: true } : p),
       );
     } catch (error) {
-      return failureText(error);
+      return refused(failureText(error));
     }
-    return { kind: "add", binding: { kind: "feed", parts } };
+    return ok({ kind: "add", binding: { kind: "feed", parts } });
   }
   const owner = commandOwner(b.command);
   if (owner === "devhub" || owner === "extension") {
-    return {
+    return ok({
       kind: "add",
       binding: {
         kind: "feed",
         parts: [{ kind: "command", command: b.command, args: b.args }],
       },
-    };
+    });
   }
   const named = editorCommandOf(b.command);
-  if (named === undefined) return noSuchCommand(b.command);
+  if (named === undefined) return refused(noSuchCommand(b.command));
   const entry = find(named.kind, named.id);
-  if (entry === undefined) return `エディタに ${entryName(named)} はありません`;
+  if (entry === undefined)
+    return refused(`エディタに ${entryName(named)} はありません`);
   // An insert mode command is the menu's too (`completion`: insert mode
   // while it shows).
-  const placed = (modes: readonly string[], one: KeyedEntry) =>
+  const placed = (
+    modes: readonly string[],
+    one: KeyedEntry,
+  ): Result<Resolved> =>
     modes.includes(mode) || (mode === "completion" && modes.includes("insert"))
-      ? ({ kind: "add", binding: bindingOf(one) } as const)
-      : `${b.command} は ${modes.join(", ")} モードのコマンドなので、${b.place} には割り当てられません`;
+      ? ok({ kind: "add", binding: bindingOf(one) })
+      : refused(
+          `${b.command} は ${modes.join(", ")} モードのコマンドなので、${b.place} には割り当てられません`,
+        );
   switch (entry.kind) {
     case "motion":
     case "operator":
@@ -283,6 +291,6 @@ function resolvePerson(
         entry,
       );
     default:
-      return `${b.command} はキーに割り当てるコマンドではありません`;
+      return refused(`${b.command} はキーに割り当てるコマンドではありません`);
   }
 }

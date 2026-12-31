@@ -72,26 +72,26 @@ export class TabContainers {
 	}
 
 	/** The one the Agent has, else a new one. */
-	named(agent: AgentId, name: string): BrowserContainer {
+	named(agentId: AgentId, name: string): BrowserContainer {
 		return (
-			this.ofAgent(agent).find((one) => one.of?.name === name) ??
-			this.make({ kind: "secret", number: this.free(), of: { agent, name } })
+			this.ofAgent(agentId).find((one) => one.of?.name === name) ??
+			this.make({ kind: "secret", number: this.free(), of: { agentId, name } })
 		);
 	}
 
 	/** A new one, by the smallest of 1, 2, 3 … that names none of the Agent's. */
-	freshOf(agent: AgentId): BrowserContainer {
-		const used = new Set(this.ofAgent(agent).map((one) => one.of?.name));
+	freshOf(agentId: AgentId): BrowserContainer {
+		const used = new Set(this.ofAgent(agentId).map((one) => one.of?.name));
 		let n = 1;
 		while (used.has(String(n))) n += 1;
-		return this.named(agent, String(n));
+		return this.named(agentId, String(n));
 	}
 
 	ofAgent(
-		agent: AgentId,
+		agentId: AgentId,
 	): readonly Extract<BrowserContainer, { readonly kind: "secret" }>[] {
 		return this.all().filter(
-			(one) => one.kind === "secret" && ownerOf(one) === agent,
+			(one) => one.kind === "secret" && ownerOf(one) === agentId,
 		) as Extract<BrowserContainer, { readonly kind: "secret" }>[];
 	}
 

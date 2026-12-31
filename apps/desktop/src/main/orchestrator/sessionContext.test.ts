@@ -20,13 +20,13 @@ import { withContext } from "../shell/agentEnvironment.js";
 
 const gateChecker: SessionContext = {
 	role: "gate-check",
-	gate: aGateId(4),
+	gateId: aGateId(4),
 	delivery: "fork-3",
 };
 const handler: SessionContext = {
 	role: "handler",
-	task: aTaskId(3),
-	escalation: anEscalationId(5),
+	taskId: aTaskId(3),
+	escalationId: anEscalationId(5),
 	delivery: "fork-2",
 };
 
@@ -34,9 +34,9 @@ describe("DEVHUB_CONTEXT", () => {
 	it("is written as words", () => {
 		const all: SessionContext = {
 			role: "handler",
-			task: aTaskId(3),
-			escalation: anEscalationId(5),
-			gate: aGateId(4),
+			taskId: aTaskId(3),
+			escalationId: anEscalationId(5),
+			gateId: aGateId(4),
 			item: itemAt("https://github.com/o/r/issues/1"),
 			delivery: "fork-2",
 		};
@@ -57,7 +57,7 @@ describe("DEVHUB_CONTEXT", () => {
 	it("is read by one helper, acts on another subject said", () => {
 		expect(contextWords(handler, kitMarks)).toBe("handler %3 !5 (fork-2)");
 		expect(
-			contextWords(handler, kitMarks, { also: true, tasks: [aTaskId(7)] }),
+			contextWords(handler, kitMarks, { also: true, taskIds: [aTaskId(7)] }),
 		).toBe("handler %3 !5 (fork-2), also acted on %7");
 	});
 });
@@ -101,7 +101,7 @@ describe("a delivery's context", () => {
 		const context = deliveryContext("fork-3", events);
 		expect(context).toEqual({
 			role: "gate-check",
-			gates: [aGateId(4), aGateId(6)],
+			gateIds: [aGateId(4), aGateId(6)],
 			delivery: "fork-3",
 		});
 		expect(formatContext(context, kitMarks)).toContain("gates=4,6");
@@ -135,9 +135,9 @@ it("a screening delivery is a leader turn with screen= set", () => {
 	]);
 	expect(context).toMatchObject({
 		role: "handler",
-		task: aTaskId(3),
+		taskId: aTaskId(3),
 		screening: [anEscalationId(12)],
-		escalation: anEscalationId(12),
+		escalationId: anEscalationId(12),
 	});
 	expect(formatContext(context, kitMarks)).toContain("screen=12");
 	// One delivery with anything else in it is not a screening turn.

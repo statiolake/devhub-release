@@ -299,13 +299,13 @@ describe("a gate never watches a closed item", () => {
 		});
 	const gateOn = (
 		run: ReturnType<typeof world>,
-		task: TaskId,
+		taskId: TaskId,
 		condition: GateTerm,
 	) =>
 		run.service.gates.newGate({
 			conditions: [condition],
 			by: { kind: "party", name: "human" },
-			before: [taskRef(task)],
+			before: [taskRef(taskId)],
 		});
 
 	it("is met at once when made on an item already closed or merged, with the record", () => {

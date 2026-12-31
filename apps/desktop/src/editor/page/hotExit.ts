@@ -65,7 +65,7 @@ export function placeHotExit(
         lastCursor: record.cursor,
       });
       s = added.session;
-      number = added.buffer;
+      number = added.bufferId;
     }
     placed.set(number, record);
     const entry = s.buffers.get(number) as BufferEntry;

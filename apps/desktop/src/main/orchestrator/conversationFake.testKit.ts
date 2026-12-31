@@ -87,7 +87,7 @@ export class ConversationFake {
 		this.#add((id) =>
 			toolEntry({
 				id,
-				parent: null,
+				parentId: null,
 				tool: "Bash",
 				title: { verb: "Bash", target: `${command}` },
 				input: { command },

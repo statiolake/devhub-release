@@ -4,12 +4,13 @@
  * (`docs/editor.md` "Window commands are pane commands").
  */
 
+import { ok as found, refused, type Result } from "../../model/result";
 import { clamp } from "../../model/clamp";
 import { type PaneId } from "../../model/ids";
 import { PANE_EX } from "../../model/paneCommands";
 import { ringPlace } from "../../model/ringPlace";
 import { tabNumber, tabTyped } from "../../model/tabNames";
-import { type EditorFailure, vimError } from "../../model/vimErrors";
+import { type EditorError, vimError } from "../../model/vimErrors";
 import { panesOfTab } from "../../model/layoutShape";
 import { isPageOf, type Page } from "../../model/page";
 import type { PageFaces } from "../../model/tabNames";
@@ -73,8 +74,8 @@ export function treeTabsOf(
 export function tabIndex(
   arg: string,
   tree: TreeTabs,
-): number | undefined | EditorFailure {
-  if (arg === "") return undefined;
+): Result<number | undefined, EditorError> {
+  if (arg === "") return found(undefined);
   const length = tree.tabs.length;
   let n: number;
   const m = /^([+-])(\d*)$/u.exec(arg);
@@ -86,10 +87,10 @@ export function tabIndex(
   } else if (/^\d+$/u.test(arg)) {
     n = Math.max(0, tabTyped(arg));
   } else {
-    return { error: vimError.argument() };
+    return refused(vimError.argument());
   }
-  if (n < 0 || n >= length) return { error: vimError.argument() };
-  return n;
+  if (n < 0 || n >= length) return refused(vimError.argument());
+  return found(n);
 }
 
 /**
@@ -99,11 +100,14 @@ export function tabIndex(
 export function tabMoveTarget(
   arg: string,
   tree: TreeTabs,
-): number | EditorFailure {
+): Result<number, EditorError> {
   const last = tree.tabs.length - 1;
-  if (!/^\d+$/u.test(arg)) return tabIndex(arg, tree) ?? last;
+  if (!/^\d+$/u.test(arg)) {
+    const index = tabIndex(arg, tree);
+    return index.kind === "refused" ? index : found(index.value ?? last);
+  }
   const n = Number(arg);
-  return clamp(n <= tree.active ? n : n - 1, 0, last);
+  return found(clamp(n <= tree.active ? n : n - 1, 0, last));
 }
 
 /** `index`: 0 first. */
@@ -145,8 +149,8 @@ export function closeTabs(
   force: boolean,
 ): SessionStep {
   const index = tabIndex(arg, tree);
-  if (typeof index === "object") return failed(session, index.error);
-  const tab = tree.tabs[index ?? tree.active];
+  if (index.kind === "refused") return failed(session, index.refusal);
+  const tab = tree.tabs[index.value ?? tree.active];
   if (tab === undefined) return failed(session, vimError.argument());
   return ok(session, [
     pane(
@@ -165,8 +169,8 @@ export function moveTab(
   arg: string,
 ): SessionStep {
   const to = tabMoveTarget(arg, tree);
-  if (typeof to === "object") return failed(session, to.error);
-  return ok(session, [pane("tab", "move", String(tabNumber(to)))]);
+  if (to.kind === "refused") return failed(session, to.refusal);
+  return ok(session, [pane("tab", "move", String(tabNumber(to.value)))]);
 }
 
 /**
@@ -181,7 +185,7 @@ export function listTabs(session: Session, tree: TreeTabs): string[] {
       const id = windowOfPane(pane);
       const window = id === undefined ? undefined : session.windows.get(id);
       const modified =
-        window !== undefined && isModified(bufferOf(session, window.buffer));
+        window !== undefined && isModified(bufferOf(session, window.bufferId));
       return `${here ? ">" : " "}${modified ? "+" : " "}  ${pane.label}`;
     }),
   ]);

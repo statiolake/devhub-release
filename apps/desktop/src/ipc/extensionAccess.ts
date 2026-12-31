@@ -23,7 +23,7 @@ import {
 } from "./extensionHost.js";
 
 /** Who called, as DevHub knows it from the port its call came in on. */
-export interface Caller extends Pick<PlacedPart, "role" | "workspace"> {
+export interface Caller extends Pick<PlacedPart, "role" | "workspaceId"> {
 	readonly extension: BrokerExtension;
 	readonly place: PartPlace;
 	readonly label: string;
@@ -74,7 +74,7 @@ export function capabilityRefusal(
 		caller.place,
 		new Map(caller.extension.grants),
 	);
-	switch (access) {
+	switch (access.kind) {
 		case "granted":
 			return undefined;
 		case "undeclared":
@@ -89,10 +89,10 @@ export function capabilityRefusal(
 			return denied(
 				`${what} needs "${capability}", which ${who} cannot have on ${partPlaceLabel(caller.place)}`,
 			);
-		default:
+		case "byHostsLine":
 			return denied(
-				`${what} needs "${capability}", which ${who} on ${partPlaceLabel(caller.place)} has only by a grant: add ${access.hostsLine} under [extensions."${caller.extension.repository}".hosts] in ${SETTINGS_FILE_NAME}`,
-				access.hostsLine,
+				`${what} needs "${capability}", which ${who} on ${partPlaceLabel(caller.place)} has only by a grant: add ${access.line} under [extensions."${caller.extension.repository}".hosts] in ${SETTINGS_FILE_NAME}`,
+				access.line,
 			);
 	}
 }
@@ -114,19 +114,19 @@ export function homeOf<Named extends string>(
  * has none, whatever it says.
  */
 export function isOwnWorkspace(
-	part: Pick<PlacedPart, "role" | "workspace">,
+	part: Pick<PlacedPart, "role" | "workspaceId">,
 	workspace: string,
 ): boolean {
 	return (
-		part.workspace === workspace && homeOf(part.role, workspace) === workspace
+		part.workspaceId === workspace && homeOf(part.role, workspace) === workspace
 	);
 }
 
 export function hears(
-	part: Pick<PlacedPart, "role" | "workspace">,
-	workspace: WorkspaceId,
+	part: Pick<PlacedPart, "role" | "workspaceId">,
+	workspaceId: WorkspaceId,
 ): boolean {
-	return part.workspace === null || isOwnWorkspace(part, workspace);
+	return part.workspaceId === null || isOwnWorkspace(part, workspaceId);
 }
 
 /**

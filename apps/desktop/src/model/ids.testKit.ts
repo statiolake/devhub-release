@@ -5,7 +5,6 @@
 
 import type { MarkedNode } from "../ipc/orchestratorBoard.js";
 import type { AttachmentId } from "../ipc/terminal.js";
-import type { WebSessionId } from "../main/web/webSessions.js";
 import type {
   AgentId,
   AgentProfileId,
@@ -21,6 +20,7 @@ import type {
   TabId,
   TaskId,
   TroubleId,
+  WebSessionId,
   WorkspaceId,
 } from "./ids.js";
 import type {
@@ -30,7 +30,7 @@ import type {
   TroubleNumber,
 } from "./orchestrationNumbers.js";
 import { gateMark, taskMark } from "./orchestrationNumbers.js";
-import type { ExtensionKey } from "./page.js";
+import type { ExtensionKey } from "./extensionKey.js";
 import { gateRef, type NodeRef, taskRef } from "./plan.js";
 
 export const aPageId = (raw: string): PageId => raw as PageId;

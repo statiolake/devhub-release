@@ -27,8 +27,8 @@ const refusal = (words: string) => errorWire(new Refusal(words));
 
 const reply = (status: number, body: unknown) =>
   new Response(wireStringify(body), { status });
-const value = (of: unknown) => reply(200, { value: of });
-const state = (of: string) => reply(200, { state: of });
+const value = (of: unknown) => reply(200, { kind: "done", value: of });
+const state = (kind: string) => reply(200, { kind });
 const lost = () => Promise.reject(new TypeError("Load failed"));
 /** Never answers, until the page lets go of it. */
 const silent: Answer = (_ask, init) =>
@@ -170,7 +170,7 @@ describe("a call from the page", () => {
   });
 
   it("answers with nothing what DevHub answers with nothing, not with null", async () => {
-    const { calls, asked } = fixture(() => state("nothing"));
+    const { calls, asked } = fixture(() => state("done"));
     expect(await ask(calls, DISPATCH, [])).toBeUndefined();
     expect(asked).toHaveLength(1);
   });

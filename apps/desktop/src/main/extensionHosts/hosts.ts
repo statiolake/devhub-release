@@ -7,7 +7,7 @@
  * No port joins the machine host and the toolchain host, nor two Workspaces.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { PartServerSource } from "./servers.js";
 import type { HelperProcess } from "../process/supervised.js";
 import type { RegisteredCommand } from "../../model/registeredCommand.js";
@@ -144,7 +144,7 @@ export interface ExtensionHostsPorts
 	 * that did not come back, a host `down` while its Workspace's Editor page
 	 * is not open, the UI host `down`.
 	 */
-	failed(workspace: WorkspaceId | undefined, message: string): void;
+	failed(workspaceId: WorkspaceId | undefined, message: string): void;
 	readonly inactiveStopMs?: number;
 	readonly helloMs?: number;
 	readonly stopMs?: number;
@@ -177,7 +177,7 @@ export interface PageEnds {
 
 export interface HostReading extends ExtensionHostStateWire {
 	/** `undefined` for the UI host. */
-	readonly workspace: WorkspaceId | undefined;
+	readonly workspaceId: WorkspaceId | undefined;
 	readonly log: readonly HostLog[];
 }
 
@@ -259,8 +259,8 @@ export class ExtensionHosts {
 		this.#servers = new HostServers(ports);
 		ports.packages?.onDidChange(() => void this.#tellAll());
 		this.#settings = new HostSettings(ports, {
-			read: (workspace, settings) => this.#tellBroker(workspace, settings),
-			isOpen: (workspace) => this.#workspaces.has(workspace),
+			read: (workspaceId, settings) => this.#tellBroker(workspaceId, settings),
+			isOpen: (workspaceId) => this.#workspaces.has(workspaceId),
 		});
 	}
 
@@ -300,33 +300,33 @@ export class ExtensionHosts {
 				this.#settings.forget(record.id);
 			}
 		}
-		for (const workspace of open) {
+		for (const workspaceId of open) {
 			const record =
-				this.#workspaces.get(workspace) ?? this.#open(workspace, undefined);
-			this.#activity(record, active.has(workspace));
+				this.#workspaces.get(workspaceId) ?? this.#open(workspaceId, undefined);
+			this.#activity(record, active.has(workspaceId));
 		}
 		const before = this.#agents;
 		this.#agents = new Map(open.map((id) => [id, this.#ports.agents(id)]));
-		for (const [workspace, agents] of this.#agents)
-			if (before.has(workspace) && before.get(workspace) !== agents)
-				this.#ui?.control?.notify("broker/agentsChanged", { workspace });
+		for (const [workspaceId, agents] of this.#agents)
+			if (before.has(workspaceId) && before.get(workspaceId) !== agents)
+				this.#ui?.control?.notify("broker/agentsChanged", { workspaceId });
 	}
 
 	/**
 	 * The hosts' ends kept for the page are handed to it. A page after another
 	 * one has new hosts, since a link's ports are fixed when it starts.
 	 */
-	attachPage(workspace: WorkspaceId, page: PageEnds): void {
+	attachPage(workspaceId: WorkspaceId, page: PageEnds): void {
 		if (this.#disposed) return;
-		let record = this.#workspaces.get(workspace);
+		let record = this.#workspaces.get(workspaceId);
 		if (record?.pageHad === true) {
 			const { active, suspended } = record;
 			this.#end(record);
-			record = this.#open(workspace, page);
+			record = this.#open(workspaceId, page);
 			record.suspended = suspended;
 			this.#activity(record, active);
 		} else if (record === undefined) {
-			record = this.#open(workspace, page);
+			record = this.#open(workspaceId, page);
 		} else {
 			record.page = page;
 			record.pageHad = true;
@@ -345,9 +345,9 @@ export class ExtensionHosts {
 		}
 	}
 
-	#open(workspace: WorkspaceId, page: PageEnds | undefined): WorkspaceRecord {
+	#open(workspaceId: WorkspaceId, page: PageEnds | undefined): WorkspaceRecord {
 		const record: WorkspaceRecord = {
-			id: workspace,
+			id: workspaceId,
 			page,
 			pageHad: page !== undefined,
 			active: false,
@@ -359,7 +359,7 @@ export class ExtensionHosts {
 			generation: 0,
 			ended: false,
 		};
-		this.#workspaces.set(workspace, record);
+		this.#workspaces.set(workspaceId, record);
 		const ui = this.#ensureUi();
 		if (page !== undefined) {
 			if (ui.process !== undefined) this.#connectPageToUi(record);
@@ -405,7 +405,7 @@ export class ExtensionHosts {
 		for (const host of record.hosts ?? []) {
 			host.run?.control?.notify("host/suspend", null);
 		}
-		this.#ui?.control?.notify("broker/suspend", { workspace: record.id });
+		this.#ui?.control?.notify("broker/suspend", { workspaceId: record.id });
 	}
 
 	#resume(record: WorkspaceRecord): void {
@@ -422,7 +422,7 @@ export class ExtensionHosts {
 			this.#ports.log(message);
 			this.#ports.failed(record.id, message);
 		};
-		control.request("broker/resume", { workspace: record.id }).then(
+		control.request("broker/resume", { workspaceId: record.id }).then(
 			({ failures }) => {
 				for (const failure of failures) failed(failure);
 			},
@@ -437,38 +437,38 @@ export class ExtensionHosts {
 	 * A new end replaces the one it had. Someone is at that page, so a UI host
 	 * that is down is started once more; its restarts stay counted.
 	 */
-	attachPageHost(workspace: WorkspaceId, ends: PageEnds): void {
+	attachPageHost(workspaceId: WorkspaceId, ends: PageEnds): void {
 		if (this.#disposed) return;
 		const pageHost = {
 			ends,
-			generation: this.#pageHosts.get(workspace)?.generation ?? 0,
+			generation: this.#pageHosts.get(workspaceId)?.generation ?? 0,
 		};
-		this.#pageHosts.set(workspace, pageHost);
+		this.#pageHosts.set(workspaceId, pageHost);
 		if (this.#ui?.state === "down") {
 			this.#startUiAgain(this.#ui);
 			return;
 		}
 		const ui = this.#ensureUi();
-		if (ui.process !== undefined) this.#connectPageHostToUi(workspace);
+		if (ui.process !== undefined) this.#connectPageHostToUi(workspaceId);
 		else ends.state(stateOf(ui));
 	}
 
-	detachPageHost(workspace: WorkspaceId, ends: PageEnds): void {
-		if (this.#pageHosts.get(workspace)?.ends === ends)
-			this.#pageHosts.delete(workspace);
+	detachPageHost(workspaceId: WorkspaceId, ends: PageEnds): void {
+		if (this.#pageHosts.get(workspaceId)?.ends === ends)
+			this.#pageHosts.delete(workspaceId);
 	}
 
 	/**
 	 * The page went, if `page` is still the one its Workspace's hosts are for:
 	 * they run on.
 	 */
-	detachPage(workspace: WorkspaceId, page: PageEnds): void {
-		const record = this.#workspaces.get(workspace);
+	detachPage(workspaceId: WorkspaceId, page: PageEnds): void {
+		const record = this.#workspaces.get(workspaceId);
 		if (record?.page === page) record.page = undefined;
 	}
 
-	reconnect(workspace: WorkspaceId): void {
-		const record = this.#workspaces.get(workspace);
+	reconnect(workspaceId: WorkspaceId): void {
+		const record = this.#workspaces.get(workspaceId);
 		if (record === undefined) return;
 		if (record.hosts === undefined) {
 			if (record.placing !== undefined) {
@@ -484,7 +484,8 @@ export class ExtensionHosts {
 
 	/** This Mac woke up, or a machine connected. */
 	reconnectDropped(): void {
-		for (const workspace of this.#workspaces.keys()) this.reconnect(workspace);
+		for (const workspaceId of this.#workspaces.keys())
+			this.reconnect(workspaceId);
 	}
 
 	readings(): readonly HostReading[] {
@@ -502,14 +503,14 @@ export class ExtensionHosts {
 		return this.#uiControl().request("host/status", null);
 	}
 
-	workspaceStatus(workspace: WorkspaceId): Promise<HostStatus[]> {
-		const hosts = this.#workspaces.get(workspace)?.hosts ?? [];
+	workspaceStatus(workspaceId: WorkspaceId): Promise<HostStatus[]> {
+		const hosts = this.#workspaces.get(workspaceId)?.hosts ?? [];
 		return Promise.all(
 			hosts.map((host) => {
 				const control = host.run?.control;
 				return control === undefined
 					? Promise.reject(
-							new Error(`${hostName(workspace, host)} is not running`),
+							new Error(`${hostName(workspaceId, host)} is not running`),
 						)
 					: control.request("host/status", null);
 			}),
@@ -598,7 +599,7 @@ export class ExtensionHosts {
 			},
 		);
 		process.connect({ type: "connect", peer: { kind: "main" } }, control.port2);
-		ui.control.handle("host/folder", async ({ workspace }) => {
+		ui.control.handle("host/folder", async ({ workspaceId: workspace }) => {
 			const record = this.#workspaces.get(workspace);
 			const places = record?.places ?? (await this.#ports.places(workspace));
 			return { folder: places.info.folder };
@@ -607,7 +608,7 @@ export class ExtensionHosts {
 		this.#configure(ui.control);
 		for (const record of this.#workspaces.values()) {
 			if (record.suspended) {
-				ui.control.notify("broker/suspend", { workspace: record.id });
+				ui.control.notify("broker/suspend", { workspaceId: record.id });
 			}
 		}
 		process.onExit((code) => {
@@ -635,8 +636,8 @@ export class ExtensionHosts {
 	 */
 	#startUiAgain(ui: UiHost): void {
 		this.#startUi(ui);
-		for (const workspace of this.#pageHosts.keys()) {
-			this.#connectPageHostToUi(workspace);
+		for (const workspaceId of this.#pageHosts.keys()) {
+			this.#connectPageHostToUi(workspaceId);
 		}
 		for (const record of this.#workspaces.values()) {
 			this.#connectPageToUi(record);
@@ -666,14 +667,14 @@ export class ExtensionHosts {
 	}
 
 	async offerFile(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		file: string,
 		line: number | undefined,
 	): Promise<boolean> {
 		const control = this.#ui?.control;
 		if (control === undefined) return false;
 		const { taken } = await control.request("link/file", {
-			workspace,
+			workspaceId,
 			file,
 			...(line === undefined ? {} : { line }),
 		});
@@ -685,7 +686,7 @@ export class ExtensionHosts {
 	 * need be, and the part's failure is the rejection.
 	 */
 	async runCommand(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		repository: ExtensionKey,
 		id: string,
 		context?: CommandContext,
@@ -695,7 +696,7 @@ export class ExtensionHosts {
 		await control.request(
 			"command/run",
 			{
-				workspace,
+				workspaceId,
 				repository,
 				id,
 				...(args.length === 0 ? {} : { args }),
@@ -707,13 +708,13 @@ export class ExtensionHosts {
 
 	/** None before the first host was ever started. */
 	async listCommands(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		repository: ExtensionKey,
 	): Promise<readonly RegisteredCommand[]> {
 		if (this.#ui === undefined) return [];
 		const { commands } = await this.#uiControl().request(
 			"command/list",
-			{ workspace, repository },
+			{ workspaceId, repository },
 			COMMAND_LIST_MS,
 		);
 		return commands;
@@ -726,11 +727,11 @@ export class ExtensionHosts {
 	 * command since refused.
 	 */
 	workspaceSettingsChanged(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		settings: SettingsTree,
 		restart = false,
 	): void {
-		const record = this.#workspaces.get(workspace);
+		const record = this.#workspaces.get(workspaceId);
 		for (const host of record?.hosts ?? []) {
 			const control = host.run?.control;
 			if (control === undefined) continue;
@@ -757,7 +758,7 @@ export class ExtensionHosts {
 					});
 			});
 		}
-		this.#tellBroker(workspace, settings);
+		this.#tellBroker(workspaceId, settings);
 	}
 
 	personSettingsChanged(settings: SettingsTree): void {
@@ -770,14 +771,14 @@ export class ExtensionHosts {
 	 * what its parts' settings are (`extensionSettingsFrom`).
 	 */
 	#tellBroker(
-		workspace: WorkspaceId | undefined,
+		workspaceId: WorkspaceId | undefined,
 		settings: SettingsTree,
 	): void {
 		const control = openControl(this.#ui);
 		if (control === undefined) return;
-		if (workspace === undefined)
+		if (workspaceId === undefined)
 			control.notify("broker/personSettings", { settings });
-		else control.notify("broker/workspaceSettings", { workspace, settings });
+		else control.notify("broker/workspaceSettings", { workspaceId, settings });
 	}
 
 	themeChanged(): void {
@@ -894,7 +895,7 @@ export class ExtensionHosts {
 		const { extensions } = this.#ports;
 		// A tree the broker was not told yet (a part starting first): read as
 		// a host's is, its failure the same last-good and notice.
-		control.handle("broker/settingsTree", ({ workspace }) => {
+		control.handle("broker/settingsTree", ({ workspaceId: workspace }) => {
 			const ui = this.#ui;
 			if (ui?.control !== control) throw new Error(UI_HOST_GONE);
 			return this.#settings.treeFor(ui, workspace ?? undefined);
@@ -930,7 +931,7 @@ export class ExtensionHosts {
 		});
 		// A page's Workspace, for `pages.open`: its facts, the folder the
 		// machine's, whether or not its Editor page is open.
-		control.handle("ext/workspace", async ({ workspace }) => {
+		control.handle("ext/workspace", async ({ workspaceId: workspace }) => {
 			const known = this.#workspaces.get(workspace)?.places;
 			return (known ?? (await this.#ports.places(workspace))).info;
 		});
@@ -938,76 +939,84 @@ export class ExtensionHosts {
 		control.handle("ext/service", (params) =>
 			extensions.service(params, this.#placeOf(params)),
 		);
-		control.handle("ext/files", async ({ workspace, role, files, to }) => ({
-			files: await extensions.files(workspace, role, files, to),
-		}));
-		control.handle("ext/host", async ({ workspace, role }) => {
+		control.handle(
+			"ext/files",
+			async ({ workspaceId: workspace, role, files, to }) => ({
+				files: await extensions.files(workspace, role, files, to),
+			}),
+		);
+		control.handle("ext/host", async ({ workspaceId: workspace, role }) => {
 			this.reconnect(workspace);
 			return { down: await this.#comesUp(workspace, role) };
 		});
-		control.handle("ext/deliver", async ({ repository, workspace, role }) => {
-			const record = this.#workspaces.get(workspace);
-			const places = record?.places;
-			const host = record && hostServing(record, role);
-			if (places === undefined || host === undefined) {
-				throw new Error(
-					`the ${role} host of ${workspace} is not running, so ${repository} cannot be delivered there`,
-				);
-			}
-			const folder = places.info.folder;
-			const root = host.place.paths.toToolchain(folder);
-			if (root === undefined) {
-				throw new Error(
-					`${folder} is not mounted in the toolchain${machineWhere(host.place.names)}, so a toolchain part has no folder there`,
-				);
-			}
-			const extension = extensionOf(extensions.config(), repository);
-			const part = extension?.manifest.parts[role];
-			if (extension === undefined || part === undefined)
-				throw new Error(`${repository} has no ${role} part that may run`);
-			const { title } = extension.manifest;
-			const placesOf = async (paths: readonly string[]) => {
-				try {
-					return await grantedPlaces(host.place, root, paths);
-				} catch (failure: unknown) {
-					this.#ports.log(
-						`where ${paths.join(", ")} are${machineWhere(host.place.names)} cannot be told, so ${partOf(role, repository)} counts as given the Workspace's folder: ${failureText(failure)}`,
+		control.handle(
+			"ext/deliver",
+			async ({ repository, workspaceId: workspace, role }) => {
+				const record = this.#workspaces.get(workspace);
+				const places = record?.places;
+				const host = record && hostServing(record, role);
+				if (places === undefined || host === undefined) {
+					throw new Error(
+						`the ${role} host of ${workspace} is not running, so ${repository} cannot be delivered there`,
 					);
-					return undefined;
 				}
-			};
-			const judged = async (): Promise<
-				{ readonly byTrust: boolean } | { readonly untrusted: string }
-			> => {
-				const byTrust = await runsFolderCode(part, root, placesOf);
-				const why = byTrust
-					? (await this.#ports.whyUntrusted(workspace))?.reason.shown
-					: undefined;
-				if (why === undefined) return { byTrust };
-				this.#ports.waitsForTrust(workspace, { extensions: [title] });
-				return { untrusted: `拡張機能 ${title} は、${why}` };
-			};
-			const before = await judged();
-			if ("untrusted" in before) return before;
-			const directory = await extensions.deliver(repository, host.place);
-			// A delivery to a host takes as long as its link: asked again, where
-			// its paths are too.
-			const after = await judged();
-			if ("untrusted" in after) return after;
-			return {
-				directory,
-				root,
-				byTrust: after.byTrust,
-				workspace: { ...places.info, folder: root },
-			};
-		});
+				const folder = places.info.folder;
+				const root = host.place.paths.toToolchain(folder);
+				if (root === undefined) {
+					throw new Error(
+						`${folder} is not mounted in the toolchain${machineWhere(host.place.names)}, so a toolchain part has no folder there`,
+					);
+				}
+				const extension = extensionOf(extensions.config(), repository);
+				const part = extension?.manifest.parts[role];
+				if (extension === undefined || part === undefined)
+					throw new Error(`${repository} has no ${role} part that may run`);
+				const { title } = extension.manifest;
+				const placesOf = async (paths: readonly string[]) => {
+					try {
+						return await grantedPlaces(host.place, root, paths);
+					} catch (failure: unknown) {
+						this.#ports.log(
+							`where ${paths.join(", ")} are${machineWhere(host.place.names)} cannot be told, so ${partOf(role, repository)} counts as given the Workspace's folder: ${failureText(failure)}`,
+						);
+						return undefined;
+					}
+				};
+				const judged = async (): Promise<
+					| { readonly kind: "mayStart"; readonly byTrust: boolean }
+					| { readonly kind: "untrusted"; readonly why: string }
+				> => {
+					const byTrust = await runsFolderCode(part, root, placesOf);
+					const why = byTrust
+						? (await this.#ports.whyUntrusted(workspace))?.reason.shown
+						: undefined;
+					if (why === undefined) return { kind: "mayStart", byTrust };
+					this.#ports.waitsForTrust(workspace, { extensions: [title] });
+					return { kind: "untrusted", why: `拡張機能 ${title} は、${why}` };
+				};
+				const before = await judged();
+				if (before.kind === "untrusted") return before;
+				const directory = await extensions.deliver(repository, host.place);
+				// A delivery to a host takes as long as its link: asked again, where
+				// its paths are too.
+				const after = await judged();
+				if (after.kind === "untrusted") return after;
+				return {
+					kind: "delivered",
+					directory,
+					root,
+					byTrust: after.byTrust,
+					workspace: { ...places.info, folder: root },
+				};
+			},
+		);
 	}
 
 	/** Where the part that asks for a member runs, by the host main started for it. */
 	#placeOf({
 		role,
-		workspace,
-	}: Pick<MainServiceParams, "role" | "workspace">): PartPlace | undefined {
+		workspaceId: workspace,
+	}: Pick<MainServiceParams, "role" | "workspaceId">): PartPlace | undefined {
 		if (role === "ui") return { kind: "local" };
 		if (workspace === null) return undefined;
 		const record = this.#workspaces.get(workspace);
@@ -1043,13 +1052,13 @@ export class ExtensionHosts {
 	}
 
 	#connectPageToUi(record: WorkspaceRecord): void {
-		this.#joinUi({ kind: "page", workspace: record.id }, record, record.page);
+		this.#joinUi({ kind: "page", workspaceId: record.id }, record, record.page);
 	}
 
-	#connectPageHostToUi(workspace: WorkspaceId): void {
-		const pageHost = this.#pageHosts.get(workspace);
+	#connectPageHostToUi(workspaceId: WorkspaceId): void {
+		const pageHost = this.#pageHosts.get(workspaceId);
 		if (pageHost === undefined) return;
-		this.#joinUi({ kind: "pageHost", workspace }, pageHost, pageHost.ends);
+		this.#joinUi({ kind: "pageHost", workspaceId }, pageHost, pageHost.ends);
 	}
 
 	#joinUi(
@@ -1134,11 +1143,11 @@ export class ExtensionHosts {
 
 	/** Settles once `workspace`'s host of `role` is up, or with why it is not coming. */
 	async #comesUp(
-		workspace: WorkspaceId,
+		workspaceId: WorkspaceId,
 		role: PartRole,
 	): Promise<string | null> {
 		for (;;) {
-			const record = this.#workspaces.get(workspace);
+			const record = this.#workspaces.get(workspaceId);
 			if (record === undefined)
 				return "ワークスペースが閉じているため、拡張機能のホストがありません。";
 			const host = hostServing(record, role);
@@ -1146,7 +1155,9 @@ export class ExtensionHosts {
 				if (record.placing !== undefined) return record.placing;
 			} else if (host.state === "running") return null;
 			else if (host.state !== "starting")
-				return host.message ?? `${hostName(workspace, host)} is ${host.state}`;
+				return (
+					host.message ?? `${hostName(workspaceId, host)} is ${host.state}`
+				);
 			await new Promise<void>((resolve) => this.#waiting.push(resolve));
 		}
 	}
@@ -1290,7 +1301,7 @@ export class ExtensionHosts {
 			uiProcess.connect(
 				{
 					type: "connect",
-					peer: { kind: "host", workspace: record.id, roles: host.roles },
+					peer: { kind: "host", workspaceId: record.id, roles: host.roles },
 					place: host.placeWire,
 				},
 				ui.port1,
@@ -1310,24 +1321,25 @@ export class ExtensionHosts {
 			for await (const chunk of stream.stdout) void chunk;
 		})();
 		let ending:
-			| (ProgramEnded & { readonly stderr: string })
-			| { failure: unknown };
+			| ({ readonly kind: "exited"; readonly stderr: string } & ProgramEnded)
+			| { readonly kind: "lost"; readonly failure: unknown };
 		try {
 			const end = await Promise.race([stream.ended, lingers]);
 			ending = {
+				kind: "exited",
 				code: end.code,
 				signal: end.signal,
 				stderr: end.stderr.toString("utf8"),
 			};
 		} catch (failure: unknown) {
-			ending = { failure };
+			ending = { kind: "lost", failure };
 		}
 		run.control?.close();
 		// Ended by DevHub: however its stream ended, nothing was lost.
 		if (host.run !== run || run.stopping || record.ended) return;
 		host.run = undefined;
 		this.#servers.failing(record.id, host, []);
-		if ("failure" in ending) {
+		if (ending.kind === "lost") {
 			const why = failureReason(
 				ending.failure,
 				`${hostName(record.id, host)} was lost`,
@@ -1416,9 +1428,11 @@ export class ExtensionHosts {
 				} catch (failure: unknown) {
 					const message = `信頼が変わった後に言語サーバーを判断し直せなかったため、それぞれ起動するときに確かめます: ${failureReason(failure, "the language servers were not judged again")}`;
 					keep(host.log, { level: "error", text: message });
-					this.#ports.serverProblems(record.id, problemSource(host, "judged"), [
-						{ file: TRUST_CHECK, kind: "program", message },
-					]);
+					this.#ports.serverProblems(
+						record.id,
+						problemSource(host, { kind: "judged" }),
+						[{ file: TRUST_CHECK, kind: "program", message }],
+					);
 					if (!control.closed) control.notify("host/recheck", null);
 				}
 			}
@@ -1522,11 +1536,11 @@ function stateOf(host: Supervised): ExtensionHostStateWire {
 }
 
 function readingOf(
-	workspace: WorkspaceId | undefined,
+	workspaceId: WorkspaceId | undefined,
 	host: Supervised,
 ): HostReading {
 	return {
-		workspace,
+		workspaceId,
 		roles: host.roles,
 		state: host.state,
 		message: host.message,
@@ -1534,6 +1548,6 @@ function readingOf(
 	};
 }
 
-function hostName(workspace: WorkspaceId, { roles }: Supervised): string {
-	return describePeer({ kind: "host", workspace, roles });
+function hostName(workspaceId: WorkspaceId, { roles }: Supervised): string {
+	return describePeer({ kind: "host", workspaceId, roles });
 }

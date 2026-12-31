@@ -125,8 +125,8 @@ export function taskRepository(
  */
 export function shownAgents<T extends Pick<TaskAgentWire, "agentId" | "live">>(
 	agents: readonly T[],
-	contact: AgentId | undefined,
+	contactId: AgentId | undefined,
 ): readonly T[] {
-	const rank = (one: T) => (one.agentId === contact ? 0 : one.live ? 1 : 2);
+	const rank = (one: T) => (one.agentId === contactId ? 0 : one.live ? 1 : 2);
 	return [...agents].sort((a, b) => rank(a) - rank(b));
 }

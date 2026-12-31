@@ -136,7 +136,7 @@ function main(): void {
     return;
   }
 
-  const { roles, workspace } = parsed;
+  const { roles, workspaceId: workspace } = parsed;
   const link = new StdioLink(
     Object.values(HOST_LINK_PORTS),
     (bytes) => {
@@ -149,7 +149,7 @@ function main(): void {
   );
   const peers: Record<keyof typeof HOST_LINK_PORTS, HostPeer> = {
     main: { kind: "main" },
-    page: { kind: "page", workspace },
+    page: { kind: "page", workspaceId: workspace },
     ui: { kind: "ui" },
   };
   for (const [name, number] of Object.entries(HOST_LINK_PORTS)) {
@@ -160,7 +160,7 @@ function main(): void {
   }
   host.log(
     "info",
-    `${describePeer({ kind: "host", workspace, roles })} started`,
+    `${describePeer({ kind: "host", workspaceId: workspace, roles })} started`,
   );
   process.stdout.on("error", (error) => {
     // EPIPE: the far end of stdout is gone, which is DevHub letting go.

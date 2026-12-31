@@ -1,3 +1,4 @@
+import { ok } from "../../model/result";
 import { describe, expect, it } from "vitest";
 import { lineChanges, splitLines } from "../../model/lineDiff";
 import { vim } from "./vim.testKit";
@@ -5,9 +6,11 @@ import { vim } from "./vim.testKit";
 const against = (base: string, notation: string) =>
   vim(notation, {
     gitLines: (lines) =>
-      lineChanges(
-        splitLines(base),
-        lines.length === 1 && lines[0] === "" ? [] : lines,
+      ok(
+        lineChanges(
+          splitLines(base),
+          lines.length === 1 && lines[0] === "" ? [] : lines,
+        ),
       ),
   });
 

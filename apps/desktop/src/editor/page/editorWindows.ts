@@ -35,8 +35,8 @@ import type { TypedRange } from "../core/context";
 import type { Cursor, VisualMode } from "../core/types";
 
 export interface ShownBuffer {
-  readonly window: PageId;
-  readonly buffer: BufferId;
+  readonly windowId: PageId;
+  readonly bufferId: BufferId;
 }
 
 /** A window with its editor and engine. */
@@ -67,8 +67,8 @@ export function showsStill(
   texts: EditorController["texts"]["models"],
 ): boolean {
   return (
-    session.windows.get(m.window)?.buffer === m.buffer &&
-    texts.get(m.buffer)?.gen === m.gen
+    session.windows.get(m.windowId)?.bufferId === m.bufferId &&
+    texts.get(m.bufferId)?.gen === m.gen
   );
 }
 
@@ -171,28 +171,28 @@ export class EditorWindows {
   nameContainer(name: string | undefined): boolean {
     if (name === this.container) return false;
     this.container = name;
-    for (const m of this.there.values()) this.writePath(m.window, m.frame);
+    for (const m of this.there.values()) this.writePath(m.windowId, m.frame);
     return true;
   }
 
-  drawn(window: PageId): boolean {
-    return this.slots.has(window);
+  drawn(windowId: PageId): boolean {
+    return this.slots.has(windowId);
   }
 
   /** Whether its place is drawn where it can be seen: a Workspace behind keeps its places, unseen. */
-  visible(window: PageId): boolean {
-    const slot = this.slots.get(window);
+  visible(windowId: PageId): boolean {
+    const slot = this.slots.get(windowId);
     return slot === undefined || isSeen(slot);
   }
 
   /** False when that is so already. */
-  setSlot(window: PageId, element: HTMLElement | undefined): boolean {
-    const old = this.slots.get(window);
+  setSlot(windowId: PageId, element: HTMLElement | undefined): boolean {
+    const old = this.slots.get(windowId);
     if (old === element) return false;
     if (old !== undefined) this.slotSizes.unobserve(old);
-    if (element === undefined) this.slots.delete(window);
+    if (element === undefined) this.slots.delete(windowId);
     else {
-      this.slots.set(window, element);
+      this.slots.set(windowId, element);
       this.slotSizes.observe(element);
     }
     return true;
@@ -210,7 +210,7 @@ export class EditorWindows {
       if (same && wanted.includes(id)) continue;
       if (same && !closed.has(id)) this.views.keep(m);
       if (this.editor.running) {
-        this.there.delete(m.window);
+        this.there.delete(m.windowId);
         this.left.push(m);
       } else {
         this.unmount(m);
@@ -225,19 +225,19 @@ export class EditorWindows {
     for (const m of this.left.splice(0)) this.unmount(m);
   }
 
-  private mount(window: PageId): void {
-    const win = this.editor.session.windows.get(window);
-    if (!win) throw new Error(`editor page: no window ${String(window)}`);
-    const loaded = this.editor.texts.models.get(win.buffer);
+  private mount(windowId: PageId): void {
+    const win = this.editor.session.windows.get(windowId);
+    if (!win) throw new Error(`editor page: no window ${String(windowId)}`);
+    const loaded = this.editor.texts.models.get(win.bufferId);
     if (!loaded) {
       throw new Error(
-        `editor page: window ${String(window)} shows buffer ${String(win.buffer)}, which is not loaded`,
+        `editor page: window ${String(windowId)} shows buffer ${String(win.bufferId)}, which is not loaded`,
       );
     }
     const doc = this.holder.ownerDocument;
     const frame = doc.createElement("div");
     frame.className = "devhub-editor-frame devhub-editor-page";
-    frame.dataset.window = String(window);
+    frame.dataset.window = String(windowId);
     // The keyboard placed on its place goes on to its editor
     // (`window/keyboard.ts`).
     frame.tabIndex = -1;
@@ -245,14 +245,14 @@ export class EditorWindows {
     addPathLine(frame);
     const host = doc.createElement("div");
     host.className = "devhub-editor-window";
-    host.dataset.window = String(window);
+    host.dataset.window = String(windowId);
     frame.append(host);
     // Laid out before it is created: the engine shows its cursors and
     // reveals the primary as it starts, and an editor of 0x0 renders none
     // of it until something else changes (a new window had no caret).
-    const size = this.placeFrame(window, frame);
+    const size = this.placeFrame(windowId, frame);
     const floats = editorFloats();
-    floats.dataset.window = String(window);
+    floats.dataset.window = String(windowId);
     const editor = monaco.editor.create(host, {
       ...editorOptions(loaded.model),
       fixedOverflowWidgets: true,
@@ -262,17 +262,17 @@ export class EditorWindows {
       theme: THEME_NAME,
       ...fontOptions(this.theme.font),
     });
-    const restored = this.views.take(window, loaded, editor);
+    const restored = this.views.take(windowId, loaded, editor);
     const on: WindowEditor = {
-      window,
-      buffer: win.buffer,
+      windowId,
+      bufferId: win.bufferId,
       gen: loaded.gen,
       frame,
       host,
       floats,
       editor,
       view: new MonacoView(editor),
-      lines: new EngineBuffer(win.buffer, loaded.model),
+      lines: new EngineBuffer(win.bufferId, loaded.model),
       model: loaded.model,
     };
     const made: { m?: Mounted } = {};
@@ -281,7 +281,7 @@ export class EditorWindows {
     if (restored !== undefined)
       m.disposables.push(keepRestoredScroll(editor, restored));
     this.applyOptions(m);
-    this.there.set(window, m);
+    this.there.set(windowId, m);
     this.editor.opened(m);
     this.syncActive();
   }
@@ -290,7 +290,7 @@ export class EditorWindows {
     // A command of its waiting for an answer ends unanswered.
     m.engine.abandon();
     // One left mid-command (`left`) has its window's new editor in its place.
-    if (this.there.get(m.window) === m) this.there.delete(m.window);
+    if (this.there.get(m.windowId) === m) this.there.delete(m.windowId);
     for (const one of m.disposables) one.dispose();
     m.lines.dispose();
     m.editor.dispose();
@@ -307,13 +307,13 @@ export class EditorWindows {
     const { current } = this.editor.session;
     const elsewhere = this.editor.keysElsewhere();
     for (const m of this.there.values()) {
-      m.view.showKeys(!elsewhere && m.window === current && hasKeys(m.frame));
+      m.view.showKeys(!elsewhere && m.windowId === current && hasKeys(m.frame));
     }
   }
 
   private applyOptions(m: Mounted): void {
     const get = (name: EditorSettingKey) =>
-      this.editor.options.get(name, m.lines, m.window);
+      this.editor.options.get(name, m.lines, m.windowId);
     const options = windowOptions(get, this.reducedMotion);
     const marks = invisibleMode(get);
     const key = JSON.stringify([options, marks]);
@@ -329,7 +329,7 @@ export class EditorWindows {
 
   layout(): void {
     for (const m of this.there.values()) {
-      const size = this.placeFrame(m.window, m.frame);
+      const size = this.placeFrame(m.windowId, m.frame);
       if (!sameSize(m.editor.getLayoutInfo(), size)) m.editor.layout(size);
     }
   }
@@ -338,15 +338,15 @@ export class EditorWindows {
    * Window `window`'s frame into its place's slot (else the hidden holder), and
    * the size its editor takes there: the slot's less the path line.
    */
-  private placeFrame(window: PageId, frame: HTMLElement): Size {
-    const slot = this.slots.get(window);
+  private placeFrame(windowId: PageId, frame: HTMLElement): Size {
+    const slot = this.slots.get(windowId);
     const parent = slot ?? this.holder;
     if (frame.parentElement !== parent) parent.append(frame);
     frame.toggleAttribute(
       "data-current",
-      this.editor.session.current === window,
+      this.editor.session.current === windowId,
     );
-    this.writePath(window, frame);
+    this.writePath(windowId, frame);
     if (slot === undefined) return this.lastSize;
     const host = frame.querySelector(":scope > .devhub-editor-window");
     const size = {
@@ -357,10 +357,13 @@ export class EditorWindows {
     return size;
   }
 
-  private writePath(window: PageId, frame: HTMLElement): void {
+  private writePath(windowId: PageId, frame: HTMLElement): void {
     const s = this.editor.session;
-    const win = s.windows.get(window);
+    const win = s.windows.get(windowId);
     if (win === undefined) return;
-    writePathLine(frame, shownName(s, bufferOf(s, win.buffer), this.container));
+    writePathLine(
+      frame,
+      shownName(s, bufferOf(s, win.bufferId), this.container),
+    );
   }
 }

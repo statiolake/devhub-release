@@ -151,7 +151,7 @@ const terminalRuntimes = (
 		effectiveSocketName: "devhub",
 		controlSocketPath: "/home/here/.devhub/control.sock",
 		owner: OWNER,
-		named: () => ({ workspaces: new Set(), agents: new Set() }),
+		named: () => ({ workspaceIds: new Set(), agentIds: new Set() }),
 		installDevhubCommand: install,
 	});
 

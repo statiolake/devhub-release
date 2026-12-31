@@ -76,7 +76,6 @@ const ready = (
 const search: RunningTask = aRunningTask({
 	kind: "subagent",
 	title: "Search the logs",
-	stoppable: true,
 });
 
 /**

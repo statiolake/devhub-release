@@ -39,7 +39,7 @@ describe("opening an item", () => {
   it("opens a file in the current window, or in a split to the right or below", () => {
     const s = oneWindow();
     const here = openItem(s, file("src/x.ts"), "window").session;
-    expect(here.buffers.get(currentWindow(here).buffer)?.file?.path).toBe(
+    expect(here.buffers.get(currentWindow(here).bufferId)?.file?.path).toBe(
       "/work/src/x.ts",
     );
     expect(here.windows.size).toBe(1);
@@ -60,7 +60,7 @@ describe("opening an item", () => {
     s = open(s, "b.ts");
     const [first] = bufferItems(s);
     const after = openItem(s, first, "window").session;
-    expect(after.buffers.get(currentWindow(after).buffer)?.file?.path).toBe(
+    expect(after.buffers.get(currentWindow(after).bufferId)?.file?.path).toBe(
       "/work/a.ts",
     );
     const gone: FoundItem = {

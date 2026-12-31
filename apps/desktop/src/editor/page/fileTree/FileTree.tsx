@@ -45,14 +45,14 @@ export function FileTreeWindows({
   return (
     <OverWindows controller={controller}>
       {(m) =>
-        m.buffer === ownBuffer(controller.session, "files") ? (
+        m.bufferId === ownBuffer(controller.session, "files") ? (
           <FileTreePane
             tree={tree}
             git={controller.git.states}
             unread={controller.git.unread}
             // Several windows may show the one tree: the keys, its marks and
             // its rows' element (`<C-d>`'s page) are the one `ownWindow` names.
-            keyed={m.window === ownWindow(controller.session, "files")}
+            keyed={m.windowId === ownWindow(controller.session, "files")}
           />
         ) : null
       }

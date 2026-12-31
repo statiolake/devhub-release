@@ -87,15 +87,15 @@ export function conversationAnswers(
 		// A session another Agent is on is that one's: the person is taken there.
 		conversations: {
 			...conversations,
-			resume: async (agentId, session) => {
-				const other = holder(session);
+			resume: async (agentId, sessionId) => {
+				const other = holder(sessionId);
 				if (other !== undefined && other.id !== agentId) {
-					await held(session)?.started;
+					await held(sessionId)?.started;
 					return;
 				}
-				await conversations.resume(agentId, session);
+				await conversations.resume(agentId, sessionId);
 				const agent = model().agent(agentId);
-				if (agent !== undefined) sessionMeta.resumedIn(agent, session);
+				if (agent !== undefined) sessionMeta.resumedIn(agent, sessionId);
 			},
 		},
 		drafts,

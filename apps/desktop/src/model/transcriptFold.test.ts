@@ -83,7 +83,7 @@ const STREAM: ConversationEvent[] = [
   { kind: "restarted" },
   READY,
   ...turn(6),
-  { kind: "session-switched", session: sessionId("other") },
+  { kind: "session-switched", sessionId: sessionId("other") },
   ...turn(7),
 ];
 
@@ -148,7 +148,7 @@ describe("a TranscriptFold", () => {
       tool("u1", "running"),
       assistant("child", false, "a1"),
       { kind: "rewound", from: entryId("a1") },
-      { kind: "request-closed", request: requestId("r") },
+      { kind: "request-closed", requestId: requestId("r") },
     ];
     for (const event of refusals) {
       expect(() => fold.apply(event)).toThrow(TranscriptInvariantError);

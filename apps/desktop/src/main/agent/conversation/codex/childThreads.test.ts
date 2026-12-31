@@ -55,7 +55,7 @@ describe("subagents", () => {
 			"explorer/succeeded",
 		]);
 		expect(harness.entry(`${CHILD}/child-say`)).toMatchObject({
-			parent: `${MAIN}/item-spawn`,
+			parentId: `${MAIN}/item-spawn`,
 		});
 		// A message in the subagent's thread that DevHub did not send is its
 		// parent Agent's, not the person's; nor is one in the Agent's own
@@ -134,10 +134,9 @@ describe("subagents", () => {
 				id: `${MAIN}/item-spawn`,
 				kind: "subagent",
 				title: expect.any(String),
-				call: entryId(`${MAIN}/item-spawn`),
+				callId: entryId(`${MAIN}/item-spawn`),
 				// The spawn call's own start, as app-server's item/started said it.
 				startedAt: 1_790_000_000_000,
-				stoppable: true,
 			},
 		]);
 		harness.receive(lines[childEnd]!);
@@ -172,10 +171,8 @@ describe("subagents", () => {
 			expect(harness.transcript.backgroundTasks).toEqual([
 				expect.objectContaining({
 					id: SPAWN,
-					stoppable: {
-						reason:
-							"このサブエージェントがどのターンを実行中か Codex がまだ伝えていないため、中断する対象がありません。",
-					},
+					unstoppable:
+						"このサブエージェントがどのターンを実行中か Codex がまだ伝えていないため、中断する対象がありません。",
 				}),
 			]);
 		});
@@ -184,7 +181,9 @@ describe("subagents", () => {
 			const { harness, lines } = delegated();
 			for (const line of lines.slice(0, upTo(lines, childStart) + 1))
 				harness.receive(line);
-			expect(harness.transcript.backgroundTasks[0]!.stoppable).toBe(true);
+			expect(harness.transcript.backgroundTasks[0]).not.toHaveProperty(
+				"unstoppable",
+			);
 			const from = harness.written.length;
 			harness.command({ kind: "stop-task", task: SPAWN });
 			const [written] = harness.writesSince(from) as [
@@ -260,7 +259,7 @@ describe("subagents", () => {
 		});
 		harness.command({
 			kind: "instruct",
-			subagent: entryId(`${MAIN}/item-spawn`),
+			subagentId: entryId(`${MAIN}/item-spawn`),
 			text: "look in lib/ too",
 		});
 		expect(harness.lastWrite()).toMatchObject({
@@ -274,7 +273,7 @@ describe("subagents", () => {
 		for (const line of lines.slice(childTurnStarted + 1)) harness.receive(line);
 		harness.command({
 			kind: "instruct",
-			subagent: entryId(`${MAIN}/item-spawn`),
+			subagentId: entryId(`${MAIN}/item-spawn`),
 			text: "now summarize",
 		});
 		expect(harness.lastWrite()).toMatchObject({
@@ -472,7 +471,7 @@ describe("multi-agent v2 subagents", () => {
 			  "turn-end completed 2100ms",
 			]
 		`);
-		expect(harness.entry(`${A}/a-say`)).toMatchObject({ parent: SPAWN_A });
+		expect(harness.entry(`${A}/a-say`)).toMatchObject({ parentId: SPAWN_A });
 	});
 
 	it("follows each subagent from running to done or failed, and lists it in the background while it runs", () => {
@@ -514,7 +513,7 @@ describe("multi-agent v2 subagents", () => {
 		});
 		expect(
 			harness.transcript.backgroundTasks.find((task) => task.id === SPAWN_B),
-		).toMatchObject({ stoppable: true });
+		).not.toHaveProperty("unstoppable");
 		const from = harness.written.length;
 		harness.command({ kind: "stop-task", task: SPAWN_B });
 		expect(harness.writesSince(from)).toEqual([
@@ -526,7 +525,7 @@ describe("multi-agent v2 subagents", () => {
 		]);
 		harness.command({
 			kind: "instruct",
-			subagent: entryId(SPAWN_A),
+			subagentId: entryId(SPAWN_A),
 			text: "look in lib/ too",
 		});
 		expect(harness.lastWrite()).toMatchObject({
@@ -610,7 +609,7 @@ describe("multi-agent v2 subagents", () => {
 		).toEqual([]);
 		for (let n = 0; n < count; n += 1) {
 			expect(harness.entry(`${thread(n)}/say-${n}`)).toMatchObject({
-				parent: `${MAIN}/call_${n}`,
+				parentId: `${MAIN}/call_${n}`,
 			});
 			expect(harness.entry(`${MAIN}/call_${n}`)).toMatchObject({
 				spawns: { label: `/root/helper_${n}`, state: "succeeded" },

@@ -4,6 +4,7 @@
  * is `browser/cookieImport.test.ts`'s.
  */
 
+import { CANCELLED } from "../../ipc/quickPick.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportChoice } from "../../model/cookieSites.js";
@@ -30,7 +31,7 @@ const modals = {
 		sheets.push({ id, request, closed });
 		return id;
 	},
-	closeModal: (id: string) => {
+	closeModal: (id: string, _answer: unknown) => {
 		const closing = sheets.find((one) => one.id === id);
 		sheets = sheets.filter((one) => one.id !== id);
 		closing?.closed();
@@ -134,7 +135,7 @@ describe("the sites to import, asked of the person", () => {
 	it("are none when the person closes the sheet", async () => {
 		const one = importing();
 		const done = one.importFromBrowser();
-		modals.closeModal(sheets[0]!.id);
+		modals.closeModal(sheets[0]!.id, CANCELLED);
 		await done;
 		expect(chosen).toEqual([undefined]);
 	});

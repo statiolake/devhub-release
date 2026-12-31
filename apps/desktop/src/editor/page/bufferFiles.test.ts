@@ -5,6 +5,7 @@
  * gets is `core/reload.test.ts`' and `files.test.ts`'.
  */
 
+import { rowPicked } from "../../ipc/quickPick";
 import { aWindow } from "../core/tree.testKit";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
@@ -101,7 +102,7 @@ describe("reading a file", () => {
   it("says when it is read, at once for one that is", async () => {
     const e = new TestEditor({ files: { [A]: ONE } });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     const heard: string[] = [];
     void e.controller.whenRead(1).then(() => heard.push(e.text));
     await settled();
@@ -116,7 +117,7 @@ describe("reading a file", () => {
     const lines = { line: 2, column: 1, end: { line: 3, column: 999 } };
     const e = new TestEditor({ files: { [A]: ONE } });
     e.reads.hold();
-    e.openUnread({ file: { path: A, ...lines } });
+    e.openUnread({ on: { kind: "file", path: A, ...lines } });
     await settled();
     e.reads.release();
     await settled();
@@ -146,11 +147,11 @@ describe("reading a file", () => {
       openPath(e.controller.session, { file: machineFile(B) }),
     );
     let settledNow = false;
-    void e.controller.whenRead(added.buffer).then(() => {
+    void e.controller.whenRead(added.bufferId).then(() => {
       settledNow = true;
     });
     void e.controller.apply(
-      deleteBuffers(e.controller.session, { buffers: [added.buffer] }),
+      deleteBuffers(e.controller.session, { buffers: [added.bufferId] }),
     );
     await settled();
     expect(settledNow).toBe(true);
@@ -246,12 +247,12 @@ describe("reading a file", () => {
         read === undefined ? {} : { files: { [A]: read } },
       );
       if (read === undefined) e.nextRead = new Refusal("接続が切れました");
-      const window = await e.open(A);
+      const windowId = await e.open(A);
       const said = e.controller.unopened(1);
       expect(said?.summary).toBe("a.txt を読み込めませんでした");
       expect(said?.detail).toContain("接続が切れました");
       expect(said?.again?.label).toBe("再試行");
-      expect(e.pageNotices.get(window) ?? []).toEqual([]);
+      expect(e.pageNotices.get(windowId) ?? []).toEqual([]);
       expect(e.reported).toEqual([]);
       e.write(A, ONE);
       e.take();
@@ -271,11 +272,11 @@ describe("reading a file", () => {
     e.write(B, { kind: "refused", reason: "接続が切れました", failed: true });
     e.line("e b.txt");
     await settled();
-    const window = e.controller.session.current!;
-    expect(e.pageNotices.get(window) ?? []).toEqual([]);
+    const windowId = e.controller.session.current!;
+    expect(e.pageNotices.get(windowId) ?? []).toEqual([]);
     e.line("e a.txt");
     await settled();
-    expect(e.pageNotices.get(window)).toMatchObject([
+    expect(e.pageNotices.get(windowId)).toMatchObject([
       { key: "read:2", summary: "b.txt を読み込めませんでした" },
     ]);
   });
@@ -284,7 +285,7 @@ describe("reading a file", () => {
     const e = new TestEditor({
       files: { [A]: LARGE_FILE },
     });
-    e.nextAnswer = 0;
+    e.nextAnswer = rowPicked(0);
     await e.open(A);
     expect(e.take().slice(3)).toEqual([
       `read ${A}`,
@@ -300,7 +301,7 @@ describe("reading a file", () => {
     const e = new TestEditor({
       files: { [A]: LARGE_FILE },
     });
-    e.nextAnswer = 1;
+    e.nextAnswer = rowPicked(1);
     await e.open(A);
     expect(e.text).toBe("");
     expect(e.reported).toEqual([]);
@@ -431,6 +432,7 @@ describe("reading a file", () => {
     const range = { ...at, endLineNumber: 2, endColumn: 1 };
     const refused = await e.controller.applyWorkspaceEdit([
       {
+        kind: "edit",
         file: { on: "machine", path: A },
         version: e.controller.modelOf(1)?.getVersionId(),
         edits: [{ range, text: "two\n" }],
@@ -450,7 +452,11 @@ describe("reading a file", () => {
       endColumn: 4,
     };
     const done = e.controller.applyWorkspaceEdit([
-      { file: { on: "machine", path: B }, edits: [{ range, text: "sea" }] },
+      {
+        kind: "edit",
+        file: { on: "machine", path: B },
+        edits: [{ range, text: "sea" }],
+      },
     ]);
     await settled();
     expect(await done).toBeUndefined();
@@ -460,6 +466,7 @@ describe("reading a file", () => {
     e.write("/w/c.txt", { kind: "refused", reason: "バイナリファイルです" });
     const refused = e.controller.applyWorkspaceEdit([
       {
+        kind: "edit",
         file: { on: "machine", path: "/w/c.txt" },
         edits: [{ range, text: "sea" }],
       },
@@ -493,6 +500,7 @@ describe("writing a file", () => {
     const first = { startLineNumber: 1, startColumn: 1 };
     const edit = e.controller.applyWorkspaceEdit([
       {
+        kind: "edit",
         file: { on: "machine", path: B },
         edits: [
           { range: { ...first, endLineNumber: 1, endColumn: 4 }, text: "sea" },
@@ -1068,7 +1076,7 @@ describe("two paths of one file (a link, another case)", () => {
 
   it("a place asked for in the link is gone to", async () => {
     const e = await linked();
-    e.openUnread({ file: { path: LINK, line: 3, column: 2 } });
+    e.openUnread({ on: { kind: "file", path: LINK, line: 3, column: 2 } });
     await settled();
     expect(filesOf(e)).toEqual([A]);
     expect(e.cursor).toEqual([3, 2]);
@@ -1097,7 +1105,7 @@ describe("a file changed on the disk", () => {
       const m = e.controller.current();
       seen.push({
         text: e.text,
-        mark: m.services.state.get(marks, m.buffer).get("a"),
+        mark: m.services.state.get(marks, m.bufferId).get("a"),
         cursor: m.engine.cursors.cursors[0]?.head,
       });
     };
@@ -1168,14 +1176,16 @@ describe("a file changed on the disk", () => {
     const { diskDiff } = e.controller;
     const sides = () => {
       const [, view] =
-        diskDiff.over({ window: aWindow(1), buffer: 1 })?.state.regions ?? [];
+        diskDiff.over({ windowId: aWindow(1), bufferId: 1 })?.state.regions ??
+        [];
       return view?.type === "diffView" ? [view.old, view.new] : undefined;
     };
     const press = (label: string) => {
       const [strip] =
-        diskDiff.over({ window: aWindow(1), buffer: 1 })?.state.regions ?? [];
+        diskDiff.over({ windowId: aWindow(1), bufferId: 1 })?.state.regions ??
+        [];
       if (strip?.type !== "toolbar") throw new Error("no toolbar");
-      diskDiff.over({ window: aWindow(1), buffer: 1 })?.pressStrip(
+      diskDiff.over({ windowId: aWindow(1), bufferId: 1 })?.pressStrip(
         "#0",
         strip.items
           .filter((one) => one.kind !== "text")

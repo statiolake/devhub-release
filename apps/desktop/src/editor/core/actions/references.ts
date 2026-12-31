@@ -34,7 +34,7 @@ export const documentSymbols = defineAction({
         }
         after.pickers.symbols(symbols);
       },
-      { deadlineMs: DEADLINE_MS.short },
+      { deadline: { kind: "after", ms: DEADLINE_MS.short } },
     );
   },
 });

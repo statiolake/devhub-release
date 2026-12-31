@@ -348,7 +348,7 @@ describe("streams started by the process host", () => {
 		const five = testChannel();
 		// The program answers port 5 with an end-of-port frame, whatever it hears.
 		const running = stream(
-			String.raw`head -c 4 >/dev/null; printf '\000\000\000\025{"port":5,"end":true}'; cat >/dev/null`,
+			String.raw`head -c 4 >/dev/null; printf '\000\000\000\027{"kind":"end","port":5}'; cat >/dev/null`,
 			new CancellationToken(),
 			{
 				link: new Map([

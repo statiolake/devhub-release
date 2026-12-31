@@ -1057,8 +1057,8 @@ its mode's `-c approval_policy=…` / `-c sandbox_mode=…`. They come from
 `mode`; built in: `BUILT_IN_CLI_DEFAULTS`, `model/cliDefaults.ts`), and one rule decides between them and a
 profile: **what the Agent's command line already names wins, and
 `[agents.<cli>]` fills in what it leaves out.** The command line is the
-profile's `args` with a model given to the Agent (`agent new --model`) over
-them; a Codex profile's `-m` names its model too, and is handed on as
+profile's `args` with a model and effort given to the Agent (`agent new
+--model`, `--effort`) over them; a Codex profile's `-m` names its model too, and is handed on as
 `-c model=…`, which its app-server reads. A Claude profile's
 `--dangerously-skip-permissions` names its mode, and so does anything a Codex
 profile says of its approvals or sandbox (`-c approval_policy=…`,
@@ -1247,8 +1247,9 @@ call started is a notice. Its work is drawn in one place at a time:
   and ← back to the conversation on the left when 「最大化」 has filled the
   pane with the subagent's transcript. The composer still talks to the
   conversation then (a side question's pane sets it aside: "A question on the
-  side"). The column starts under the pane's handle's line, as the conversation
-  beside it does, so the handle covers none of its buttons.
+  side"). The column's first header is on the pane's handle's line and ends
+  before the handle, as a maximized one's does, so the handle covers none of
+  its buttons and no line above it stands empty.
 - The waiting line over the composer finds a request card wherever it is,
   switching back to the conversation if the card is there. It stands only
   while no card of what waits is in view: half of one, or a good part of a
@@ -1258,7 +1259,7 @@ call started is a notice. Its work is drawn in one place at a time:
 children"), or a session DevHub starts for itself on an Agent's behalf (a fork
 of the main leader for a delivery, a gate check, a text step:
 `docs/orchestrator.md`, "DevHub's own sessions are the leader's subagents"),
-has a parent (`AgentWire.parent`) and is a subagent of its conversation. It is
+has a parent (`AgentWire.parentId`) and is a subagent of its conversation. It is
 placed by the rules above and drawn by the same parts: listed in the column
 while it is there, filling the pane, folded, with the same header, mark and ←.
 What is its own follows from what it is:
@@ -2495,8 +2496,9 @@ profile, and is shown and used as a subagent is, in its parent's conversation
 and nowhere else (no row, no tab), with a message box.
 
 - **Only the words are required.** It runs in its parent's Workspace, on its
-  parent's profile and model; `--profile` and `--model` say otherwise, `--name`
-  names it (else its request's first line). It may do what any Agent of its
+  parent's profile, model and effort; `--profile`, `--model` and `--effort` say
+  otherwise (`docs/orchestrator.md`, "Choosing the model and the effort"),
+  `--name` names it (else its request's first line). It may do what any Agent of its
   profile may, editing files included.
 - **Its answer is the command's output**: the last words of its conversation
   once its turn is over and nothing it started works on in the background.
@@ -3287,9 +3289,10 @@ the new profile (`Claude Work 1`) unless it has a name of its own.
   own), asked of the CLI's store by the session id at that moment; the
   Orchestrator, which runs from `[orchestrator]`, not from a profile. And
   whatever refuses Restart Session (`agentRestart`).
-- A model the Agent's start chose (`--model`) goes on with it; a model only
-  the old profile's arguments named is the new profile's now. To change the
-  model itself, stop the Agent and `agent resume --model`.
+- It goes on on the new profile's model and effort: what the Agent's start
+  chose (`--model`, `--effort`) was over the old profile's and is not carried
+  over, which the answer says. To choose either, stop the Agent and `agent
+resume --model` or `--effort`.
 - The model holds the new profile as the restart starts, and the state is
   written down once the CLI runs from it; a restart that fails leaves it on
   the new profile, and Restart Session tries it again.

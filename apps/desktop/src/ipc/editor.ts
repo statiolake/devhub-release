@@ -6,9 +6,8 @@
  * (`EDITORS_CALLS`).
  */
 
-import type { ExtensionKey } from "../model/page.js";
-import type { ModalResponse } from "./picker.js";
-import type { BufferId } from "../model/editorIds.js";
+import type { ExtensionKey } from "../model/extensionKey.js";
+import type { BufferId, BufferStart } from "../model/editorIds.js";
 import type { PageId } from "../model/ids.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { EditorWindow } from "../model/editorSession.js";
@@ -60,7 +59,11 @@ import {
 	text,
 	whole,
 } from "./takes.js";
-import { quickPickRequest, type QuickPickRequestWire } from "./quickPick.js";
+import {
+	quickPickRequest,
+	type PickAnswer,
+	type QuickPickRequestWire,
+} from "./quickPick.js";
 
 export interface EditorSettingsWire extends Required<GlobalLayers> {
 	/**
@@ -95,7 +98,7 @@ export const EDITORS_CALLS = family(
 );
 
 export interface EditorStartWire {
-	readonly workspace: WorkspaceId;
+	readonly workspaceId: WorkspaceId;
 	readonly root: string;
 	/** The Workspace machine's home directory (`~` in file names). */
 	readonly home: string;
@@ -141,8 +144,8 @@ export interface EditorFileTreeViewWire {
  * it showed.
  */
 export interface EditorViewWire {
-	readonly window: PageId;
-	readonly buffer: BufferId;
+	readonly windowId: PageId;
+	readonly bufferId: BufferId;
 	readonly state: unknown;
 }
 
@@ -169,16 +172,20 @@ export interface EditorOpenWire extends EditorFileAt {
 	readonly focus?: false;
 }
 
+/** What a new Editor window shows first. */
+export type WindowStart =
+	| BufferStart
+	| { readonly kind: "files" }
+	/** Its buffer, the cursor where asked. */
+	| ({ readonly kind: "file" } & EditorFileAt);
+
 /**
  * A new Editor window. `fromId`: the window it is split from, whose cursors it
- * takes. Without a `buffer` it shows that window's, else a new empty one.
+ * takes. Without `on` it shows that window's buffer, else a new empty one.
  */
 export interface NewEditorWindow {
-	/** `"new"`: a new empty buffer (`:tabnew`); `"files"`: the file tree's. */
-	readonly buffer?: BufferId | "new" | "files";
+	readonly on?: WindowStart;
 	readonly fromId?: PageId;
-	/** A file: its buffer, the cursor where asked. */
-	readonly file?: EditorFileAt;
 }
 
 /**
@@ -190,14 +197,14 @@ export interface NewEditorWindow {
  */
 export type PlaceAsk =
 	/** `window`: the page it is. */
-	| ({ readonly kind: "open"; readonly window: PageId } & NewEditorWindow)
+	| ({ readonly kind: "open"; readonly windowId: PageId } & NewEditorWindow)
 	| {
 			readonly kind: "save";
-			readonly windows?: readonly PageId[];
+			readonly windowIds?: readonly PageId[];
 	  }
 	| {
 			readonly kind: "close";
-			readonly windows: readonly PageId[];
+			readonly windowIds: readonly PageId[];
 			readonly force: boolean;
 	  };
 export type EditorPaneAskWire = PlaceAsk & { readonly id: number };
@@ -258,15 +265,15 @@ const editorWindow = recordOf<EditorWindow>({
 	id: page,
 	number: whole,
 	label: text,
-	buffer: whole,
+	bufferId: whole,
 	modified: optional(oneOf(true)),
 	file: optional(workspaceFile),
 	files: optional(oneOf(true)),
 });
 
 const view = recordOf<EditorViewWire>({
-	window: page,
-	buffer: whole,
+	windowId: page,
+	bufferId: whole,
 	state: anything,
 });
 const localSettings = recordOf<LocalValues>({
@@ -440,7 +447,7 @@ export const EDITOR_CALLS = family(
 		readEditorEmbed: embeds.readEmbedFile,
 		editorEmbedSignature: embeds.embedSignature,
 		/** A question in DevHub's quick pick: the row's index, the text typed, or -1 when cancelled. */
-		askEditor: call<(request: QuickPickRequestWire) => ModalResponse>({
+		askEditor: call<(request: QuickPickRequestWire) => PickAnswer>({
 			heard: takes(["request", quickPickRequest]),
 		}),
 	},

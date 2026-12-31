@@ -34,7 +34,7 @@ export interface TaskPlaceChipsProps extends TaskPlacePresses {
   /** `useTaskWorkspaces`. */
   readonly workspaces: readonly TaskWorkspace[];
   /** An open question's agent. */
-  readonly contact: AgentId | undefined;
+  readonly contactId: AgentId | undefined;
   /** `TASK_WORKSPACE_KEY` selects the first Workspace (the task's popover's own key). */
   readonly shortcut?: boolean;
 }
@@ -46,7 +46,7 @@ export interface TaskPlaceChipsProps extends TaskPlacePresses {
 export function TaskPlaceChips({
   task,
   workspaces,
-  contact,
+  contactId: contact,
   shortcut = false,
   onFocusAgent,
   onFocusWorkspace,

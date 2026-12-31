@@ -99,7 +99,7 @@ function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
  * (docs/agent-gui.md, "Run in Background"). Inside the row's `<summary>`, so
  * its press is kept from folding the call open or shut.
  */
-function RunInBackground({ call }: { readonly call: EntryId }) {
+function RunInBackground({ callId: call }: { readonly callId: EntryId }) {
   const { runInBackground, reportFailure } = useConversationActions();
   return (
     <AskButton
@@ -139,7 +139,7 @@ export function ToolSummary({
         {note === undefined ? null : (
           <span className="conversation-tool-status">{note}</span>
         )}
-        {backgroundable ? <RunInBackground call={entry.id} /> : null}
+        {backgroundable ? <RunInBackground callId={entry.id} /> : null}
         <StatusMark {...workMark(workState(entry))} />
       </span>
     </summary>

@@ -54,7 +54,7 @@ export function user(
 ): TranscriptEntry {
   return aUserEntry({
     id: entryId(id),
-    parent: parentId(parent),
+    parentId: parentId(parent),
     text,
     origin,
     rewindable: true,
@@ -72,7 +72,7 @@ export function assistant(
   return {
     kind: "assistant",
     id: entryId(id),
-    parent: parentId(parent),
+    parentId: parentId(parent),
     blocks:
       typeof blocks === "string"
         ? [{ kind: "text", markdown: blocks }]
@@ -119,7 +119,7 @@ export function tool(
   return {
     kind: "tool",
     id: entryId(id),
-    parent: parentId(parent),
+    parentId: parentId(parent),
     tool: name,
     title: callTitleIn({ title }) ?? { target: name },
     input,
@@ -196,7 +196,7 @@ export function toolRequest(
 ): PendingRequest {
   return {
     id: requestId(id),
-    entry: entry === undefined ? undefined : entryId(entry),
+    entryId: entry === undefined ? undefined : entryId(entry),
     subject: {
       kind: "tool",
       tool: "Bash",
@@ -217,7 +217,7 @@ export function delta(
   text: string,
   block = 0,
 ): ConversationEvent {
-  return { kind: "text-delta", entry: entryId(entry), block, text };
+  return { kind: "text-delta", entryId: entryId(entry), block, text };
 }
 
 /** For the highlighting cost: one sample a language. */

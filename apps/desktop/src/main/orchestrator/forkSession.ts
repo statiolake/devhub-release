@@ -7,11 +7,11 @@ import { forkArgs } from "../agent/conversation/claude/sessionArgs.js";
  * the router's own launch has one.
  */
 export function deliveryArgs(
-	session: SessionId,
+	sessionId: SessionId,
 	effort: string | undefined,
 ): readonly string[] {
 	return [
 		...(effort === undefined ? [] : [CLAUDE_FLAGS.effort, effort]),
-		...forkArgs(session),
+		...forkArgs(sessionId),
 	];
 }

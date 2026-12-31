@@ -1,3 +1,4 @@
+import type { RunsOn } from "./agentModel.js";
 import { aWorkspaceId } from "./ids.testKit.js";
 import { OPENING_CUT_SHORT } from "./workspaceOpeningWords.js";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -155,31 +156,40 @@ describe("projection", () => {
     ).toBe(true);
   });
 
-  it("round-trips the model an Agent's start chose, apart from one its arguments name otherwise", () => {
-    const claude = (chosen?: string) =>
+  it("round-trips the model and effort an Agent's start chose, apart from ones its arguments name otherwise", () => {
+    const claude = (chosen?: RunsOn) =>
       AgentProfile.create(
         agentProfileId("claude"),
         "Claude",
         "claude",
         "claude",
-        ["--model", "haiku"],
+        ["--model", "haiku", "--effort", "high"],
         new Map(),
         chosen,
       );
     const model = populatedModel();
-    addRunningAgent(model, WS_A, AG_B, claude("haiku"));
+    addRunningAgent(
+      model,
+      WS_A,
+      AG_B,
+      claude({ model: "haiku", effort: "high" }),
+    );
     const state = stateFromSnapshot(model.snapshot());
     const record = state.workspaces[0].agents.find(
       (one) => one.agent_id === AG_B,
     )!;
     expect(record.profile_chosen_model).toBe("haiku");
+    expect(record.profile_chosen_effort).toBe("high");
     expect(
       "profile_chosen_model" in
         state.workspaces[0].agents.find((one) => one.agent_id === AG_A)!,
     ).toBe(false);
     const restored = hydrateModel(state, today());
-    expect(restored.agent(AG_B)?.profile.chosenModel).toBe("haiku");
-    expect(restored.agent(AG_A)?.profile.chosenModel).toBeUndefined();
+    expect(restored.agent(AG_B)?.profile.chosen).toEqual({
+      model: "haiku",
+      effort: "high",
+    });
+    expect(restored.agent(AG_A)?.profile.chosen).toEqual({});
     expect(() =>
       validateState({
         ...state,
@@ -686,7 +696,7 @@ describe("navigation restore", () => {
   it("lands, for an Agent that does not come back, where closing it would have: the next row, else the one before", () => {
     const model = populatedModel();
     addRunningAgent(model, WS_A, AG_B, codex);
-    const agents = [AG_A, AG_B] as const;
+    const agentIds = [AG_A, AG_B] as const;
     const opensOn = (selected: AgentId, held: readonly string[]) => {
       const state = stateFromSnapshot(model.snapshot());
       state.navigation.context = { kind: "agent", agent_id: selected };
@@ -700,7 +710,7 @@ describe("navigation restore", () => {
     };
     expect(opensOn(AG_A, [AG_A])).toEqual({ kind: "agent", agentId: AG_B });
     expect(opensOn(AG_B, [AG_B])).toEqual({ kind: "agent", agentId: AG_A });
-    expect(opensOn(AG_B, agents)).toEqual({
+    expect(opensOn(AG_B, agentIds)).toEqual({
       kind: "workspace",
       workspaceId: WS_A,
     });

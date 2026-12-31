@@ -66,7 +66,7 @@ export const diagnostics = defineEx({
           all.map(({ d }) => diagnosticListText(d)),
         );
       },
-      { deadlineMs: DEADLINE_MS.long },
+      { deadline: { kind: "after", ms: DEADLINE_MS.long } },
     );
   },
 });

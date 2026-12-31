@@ -38,7 +38,8 @@ function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
 	const conversations = new WebConversations({
 		open: () => Promise.resolve(),
 		draft: () => Promise.resolve("half a thought"),
-		stopEditing: (_agentId, by) => gaveUp.push(by),
+		stopEditing: (_agentId, by) =>
+			gaveUp.push(by.kind === "phone" ? by.sessionId : by.kind),
 		engine: {
 			openPort: (): EnginePortEnd => ({
 				postMessage: (message) => {
@@ -101,7 +102,7 @@ function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
 		page: (session = "S1") => {
 			const sent: { channel: string; payload: unknown }[] = [];
 			const client: WebConversationClient = {
-				session: aWebSessionId(session),
+				sessionId: aWebSessionId(session),
 				attached: new Set(),
 				send: (channel, json) =>
 					sent.push({ channel, payload: JSON.parse(json) as unknown }),
@@ -359,7 +360,7 @@ describe("a held message a phone has open to change", () => {
 
 		await conversations.attach(other.client, A1);
 		conversations.detach(again.client, A1);
-		expect(gaveUp).toEqual(["phone:S1"]);
+		expect(gaveUp).toEqual(["S1"]);
 	});
 
 	it("is given up once no page can go on in the conversation", async () => {
@@ -371,14 +372,14 @@ describe("a held message a phone has open to change", () => {
 		goesOn("a little");
 		expect(gaveUp).toEqual([]);
 		goesOn("x".repeat(600_000), "x".repeat(600_000));
-		expect(gaveUp).toEqual(["phone:S1"]);
+		expect(gaveUp).toEqual(["S1"]);
 	});
 
 	it("is given up as the phone is signed out", () => {
 		const { conversations, gaveUp } = fixture();
 		conversations.editor(aWebSessionId("S1"), A1);
 		conversations.editor(aWebSessionId("S2"), A1);
-		conversations.signedOut((session) => session === "S2");
-		expect(gaveUp).toEqual(["phone:S1"]);
+		conversations.signedOut((sessionId) => sessionId === "S2");
+		expect(gaveUp).toEqual(["S1"]);
 	});
 });

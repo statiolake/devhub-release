@@ -178,7 +178,7 @@ export class CodexSentMessages {
 				entry: {
 					kind: "user",
 					id: entryId(`${threadId}/sent/${each.message.id}`),
-					parent: null,
+					parentId: null,
 					text: each.message.text,
 					images: each.message.images,
 					origin: each.message.origin,

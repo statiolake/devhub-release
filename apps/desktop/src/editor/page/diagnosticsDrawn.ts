@@ -33,14 +33,14 @@ export class DiagnosticsDrawn {
 
   constructor(private readonly editor: DiagnosticsDrawnTarget) {}
 
-  private pathOf(buffer: BufferId): string | undefined {
-    return machinePath(this.editor.session.buffers.get(buffer));
+  private pathOf(bufferId: BufferId): string | undefined {
+    return machinePath(this.editor.session.buffers.get(bufferId));
   }
 
-  of(buffer: BufferId): readonly Diagnostic[] {
+  of(bufferId: BufferId): readonly Diagnostic[] {
     return this.editor.extensions.join(
-      this.editor.hosts.diagnostics(buffer),
-      this.pathOf(buffer),
+      this.editor.hosts.diagnostics(bufferId),
+      this.pathOf(bufferId),
     );
   }
 
@@ -61,15 +61,15 @@ export class DiagnosticsDrawn {
   private drawIn(m: Mounted): void {
     const set = m.engine.cursors;
     this.inWindows.set(m.editor, {
-      drawing: this.drawing(m.lines, m.window),
-      list: this.of(m.buffer),
+      drawing: this.drawing(m.lines, m.windowId),
+      list: this.of(m.bufferId),
       cursorLine: primaryOf(set).head.lineNumber,
     });
   }
 
-  private drawing(buffer: TextBuffer, window?: PageId): DiagnosticDrawing {
+  private drawing(buffer: TextBuffer, windowId?: PageId): DiagnosticDrawing {
     const get = (key: EditorSettingKey) =>
-      this.editor.options.get(key, buffer, window);
+      this.editor.options.get(key, buffer, windowId);
     return {
       underline: get("editor.diagnostics.underline") === true,
       signs: get("editor.diagnostics.signs") === true,

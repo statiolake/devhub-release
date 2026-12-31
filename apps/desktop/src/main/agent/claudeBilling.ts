@@ -9,6 +9,7 @@ import {
 	GO_ON_BY_API_LABEL,
 	WAIT_FOR_RESET_LABEL,
 	UNTIL_THE_RESET,
+	KEY_REGISTERED,
 	type KeyState,
 	type KeyRemedy,
 	type ApiAsk,
@@ -122,7 +123,13 @@ export interface ApiBillingRecord {
 }
 
 /** What a switch to the API wants of the start it asks for: the rest of the record is the start's. */
-type WantedOnApi = Pick<ApiBillingRecord, "until" | "stop">;
+type RunsOnNext =
+	| {
+			readonly kind: "api";
+			/** Why its record will say it is there. */
+			readonly wanted: Pick<ApiBillingRecord, "until" | "stop">;
+	  }
+	| { readonly kind: "cli" };
 
 export const API_BILLING_RECORDS: AgentRecordsKind<ApiBillingRecord> = {
 	id: readId<AgentId>,
@@ -409,7 +416,7 @@ export interface ClaudeBillingOptions {
 	 * window that is out says nothing of an Agent on another. Absent: there is
 	 * one.
 	 */
-	readonly subscriptionOf?: (profile: AgentProfileId) => string;
+	readonly subscriptionOf?: (profileId: AgentProfileId) => string;
 	/** Whether `subscription` is read as back since `since`. */
 	readonly subscriptionBack: (since: number, subscription: string) => boolean;
 	/** Whether extra usage of `subscription` remains, as the usage endpoint last said; absent: never. */
@@ -478,10 +485,9 @@ export class ClaudeBilling {
 	readonly #switchAgain = new Map<AgentId, number>();
 	/**
 	 * What the next start of an Agent's CLI is to run on, where that is not
-	 * what it is on: the API, with why its record will say it is there, or the
-	 * CLI itself.
+	 * what it is on.
 	 */
-	readonly #next = new Map<AgentId, WantedOnApi | "cli">();
+	readonly #next = new Map<AgentId, RunsOnNext>();
 	/**
 	 * Each Agent's `ApiBillingRecord.refused`, which outlives its record: that
 	 * turn end stands until a turn runs, whatever its CLI is started on meanwhile,
@@ -532,10 +538,10 @@ export class ClaudeBilling {
 	 * period ran on that session then. What a request read in a transcript is
 	 * kept as.
 	 */
-	billedAt(machine: MachineId, session: SessionId, at: number): boolean {
+	billedAt(machine: MachineId, sessionId: SessionId, at: number): boolean {
 		return this.#periods.value.some(
 			(period) =>
-				isOnSession(period, { machine, id: session }) && ranAt(period, at),
+				isOnSession(period, { machine, id: sessionId }) && ranAt(period, at),
 		);
 	}
 
@@ -610,8 +616,8 @@ export class ClaudeBilling {
 		return this.#options.records.get(agentId) !== undefined;
 	}
 
-	#subscriptionOf(profile: AgentProfileId): string {
-		return this.#options.subscriptionOf?.(profile) ?? "";
+	#subscriptionOf(profileId: AgentProfileId): string {
+		return this.#options.subscriptionOf?.(profileId) ?? "";
 	}
 
 	/** Where the key the settings name is kept; undefined: they name none, or its use is turned off. */
@@ -624,7 +630,8 @@ export class ClaudeBilling {
 	#apiFacts(): Pick<BillingFacts, "keyed" | "apiAllowed"> {
 		const source = this.#keySource();
 		return {
-			keyed: source !== undefined && this.#keyState(source) === "registered",
+			keyed:
+				source !== undefined && this.#keyState(source)?.kind === "registered",
 			apiAllowed: this.#allowance().allowed,
 		};
 	}
@@ -655,8 +662,8 @@ export class ClaudeBilling {
 	}
 
 	/** What a new Claude session of `profile`, or an idle Agent's next turn, is billed to now. */
-	choice(profile: AgentProfileId): BillingChoice {
-		const facts = this.#facts(this.#subscriptionOf(profile));
+	choice(profileId: AgentProfileId): BillingChoice {
+		const facts = this.#facts(this.#subscriptionOf(profileId));
 		const choice = billingChoice(facts);
 		this.#noteNoKey(choice !== "api" && this.#wantedWithoutKey(facts));
 		this.#noteBlocked(
@@ -726,13 +733,15 @@ export class ClaudeBilling {
 
 	#keyState(source: SecretRef): KeyState | undefined {
 		const { keyState } = this.#options;
-		return keyState === undefined ? "registered" : keyState(source);
+		return keyState === undefined ? KEY_REGISTERED : keyState(source);
 	}
 
 	/** Whether a key is named but cannot be had now. */
 	#keyMissing(): boolean {
 		const source = this.#keySource();
-		return source !== undefined && this.#keyState(source) !== "registered";
+		return (
+			source !== undefined && this.#keyState(source)?.kind !== "registered"
+		);
 	}
 
 	#remedy(): KeyRemedy | undefined {
@@ -788,7 +797,7 @@ export class ClaudeBilling {
 	/** Whether the Agent's next start may be given the key: what is known of the keys is worth waiting for. */
 	mayBeGivenKey(agentId: AgentId): boolean {
 		const next = this.#next.get(agentId);
-		return next === undefined ? this.onApi(agentId) : next !== "cli";
+		return next === undefined ? this.onApi(agentId) : next.kind === "api";
 	}
 
 	/**
@@ -822,9 +831,9 @@ export class ClaudeBilling {
 		const record = this.#options.records.get(agentId);
 		const refused = this.#refused.get(agentId) ?? record?.refused;
 		this.#options.records.set(agentId, {
-			...(next === undefined || next === "cli"
+			...(next === undefined || next.kind === "cli"
 				? (record ?? { since: now, until: undefined })
-				: { since: now, ...next }),
+				: { since: now, ...next.wanted }),
 			key,
 			...(refused === undefined ? {} : { refused }),
 		});
@@ -992,7 +1001,10 @@ export class ClaudeBilling {
 	startOnApi(agent: AgentOnProfile): void {
 		if (this.onApi(agent.agentId) || this.#switching.has(agent.agentId)) return;
 		this.#next.set(agent.agentId, {
-			until: this.#windowsUntil(this.#subscriptionOf(agent.profile)),
+			kind: "api",
+			wanted: {
+				until: this.#windowsUntil(this.#subscriptionOf(agent.profileId)),
+			},
 		});
 		this.#options.log(
 			`[claude-billing] ${agent.agentId} is to start on the API backend: Claude's subscription window is full`,
@@ -1216,21 +1228,21 @@ export class ClaudeBilling {
 	 * Have the Agent's CLI started again on `next`: whether it was. What it runs
 	 * on is written by that start alone (`docs/claude-billing.md`, "Switching").
 	 */
-	async #startAgain(agent: Agent, next: WantedOnApi | "cli"): Promise<boolean> {
+	async #startAgain(agent: Agent, next: RunsOnNext): Promise<boolean> {
 		const options = this.#options;
 		this.#switching.add(agent.id);
 		this.#next.set(agent.id, next);
 		try {
-			await options.restart(agent.id, { limitLifted: next !== "cli" });
+			await options.restart(agent.id, { limitLifted: next.kind === "api" });
 			return true;
 		} catch (error: unknown) {
 			const first = !this.#switchAgain.has(agent.id);
 			this.#switchAgain.set(agent.id, options.now() + SWITCH_AGAIN_MS);
 			const onApi = this.onApi(agent.id);
 			options.log(
-				`[claude-billing] ${agent.id} (${agent.name}) could not be switched ${next === "cli" ? "back to the subscription" : "to the API backend"}, and ${onApi ? "is counted as on the API still" : "stays on the subscription"}: ${failureText(error)}`,
+				`[claude-billing] ${agent.id} (${agent.name}) could not be switched ${next.kind === "cli" ? "back to the subscription" : "to the API backend"}, and ${onApi ? "is counted as on the API still" : "stays on the subscription"}: ${failureText(error)}`,
 			);
-			if (next === "cli" && onApi && first)
+			if (next.kind === "cli" && onApi && first)
 				options.notice(
 					`${agent.name} を Claude のサブスクリプションに戻せなかったため、まだ API キーで動いているものとして支出を数えています。ターンが動いていなければ ${timeLength(SWITCH_AGAIN_MS)}ごとにもう一度試します。すぐに戻すには、${RESTART_THE_SESSION}。`,
 				);
@@ -1249,8 +1261,11 @@ export class ClaudeBilling {
 		const options = this.#options;
 		void (async () => {
 			const started = await this.#startAgain(agent, {
-				until,
-				...(why === "limit" ? { stop: true as const } : {}),
+				kind: "api",
+				wanted: {
+					until,
+					...(why === "limit" ? { stop: true as const } : {}),
+				},
 			});
 			// A start that could not be given the key after all has said so.
 			if (!started || !this.onApi(agent.id)) return;
@@ -1265,8 +1280,8 @@ export class ClaudeBilling {
 	#nextKey(agent: Agent, { until, stop }: ApiBillingRecord): void {
 		void (async () => {
 			const started = await this.#startAgain(agent, {
-				until,
-				...(stop === undefined ? {} : { stop }),
+				kind: "api",
+				wanted: { until, ...(stop === undefined ? {} : { stop }) },
 			});
 			if (started && this.onApi(agent.id))
 				this.#options.notice(
@@ -1282,7 +1297,7 @@ export class ClaudeBilling {
 	#recover(agent: Agent, why: Reason, notice = true): void {
 		const options = this.#options;
 		void (async () => {
-			if (!(await this.#startAgain(agent, "cli"))) return;
+			if (!(await this.#startAgain(agent, { kind: "cli" }))) return;
 			options.log(
 				`[claude-billing] ${agent.id} (${agent.name}) back on the subscription: ${why.message}`,
 			);

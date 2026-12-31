@@ -44,10 +44,10 @@ function mentionsOf(entry: TranscriptEntry): readonly IssueMention[] {
     // Its id and its parent's name entries, not Issues.
     const {
       id: _id,
-      parent: _parent,
+      parentId: _parent,
       ...said
     } = entry as TranscriptEntry & {
-      parent?: unknown;
+      parentId?: unknown;
     };
     stringsOf(said, strings);
     mentions = strings.flatMap((text) => issueMentions(text));

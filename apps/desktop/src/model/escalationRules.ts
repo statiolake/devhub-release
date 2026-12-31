@@ -272,8 +272,8 @@ export function reattachWords(
   const flags: string[] = [];
   if (one.step !== undefined) flags.push(`--step ${one.step}`);
   if (one.suppress !== undefined) {
-    const { event, subject } = askedMute(one.suppress);
-    flags.push(`--event ${event}${subject === "" ? "" : ` --pr ${subject}`}`);
+    const { event, pull } = askedMute(one.suppress);
+    flags.push(`--event ${event}${pull === undefined ? "" : ` --pr ${pull}`}`);
   }
   const own = KIND_CARDS[kind].options;
   if (own === undefined)

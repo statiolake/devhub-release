@@ -84,13 +84,13 @@ function marksNow(
 export function withItemsRenamed(file: TasksFile, names: ItemNames): ToldTasks {
   if (names.size === 0) return { file, said: [] };
   const present = (item: GitHubItem) => itemNow(names, item);
-  const idNow = <Id extends GitHubItemId | "">(id: Id): Id | GitHubItemId => {
-    const now = id === "" ? undefined : names.get(id);
+  const idNow = (id: GitHubItemId): GitHubItemId => {
+    const now = names.get(id);
     return now === undefined ? id : itemId(now);
   };
   const mute = <M extends EventSuppression>(one: M): M => {
-    const subject = idNow(one.subject);
-    return subject === one.subject ? one : { ...one, subject };
+    const cardId = one.cardId && idNow(one.cardId);
+    return cardId === one.cardId ? one : { ...one, cardId };
   };
 
   const said: string[] = [];

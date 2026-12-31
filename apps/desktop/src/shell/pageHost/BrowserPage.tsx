@@ -62,14 +62,14 @@ import { downloadPercent } from "../../model/voiceInput";
  * and the toolbar stay.
  */
 export function BrowserPage({
-  tab,
+  tabId: tab,
   focused,
   slot,
-  pane,
+  paneId: pane,
 }: {
-  readonly tab: PageId;
+  readonly tabId: PageId;
   /** The pane this view is in: what its strip switches (`pane switch`). */
-  readonly pane: PaneId;
+  readonly paneId: PaneId;
   /** Its pane has the keys in the tree on screen. */
   readonly focused: boolean;
   readonly slot: BrowserPaneProps["slot"];
@@ -144,7 +144,7 @@ export function BrowserPage({
       show={show}
       workspaceId={side.workspaceId}
       browser={side.browser}
-      tab={tab}
+      tabId={tab}
       focused={focused}
       act={act}
       send={send}
@@ -156,14 +156,14 @@ export function BrowserPage({
 
 /** What the pane of one browser tab is handed, and its parts with it. */
 export interface BrowserPaneProps extends PageHostWire {
-  readonly tab: PageId;
+  readonly tabId: PageId;
   readonly focused: boolean;
   readonly act: (action: PageHostAction) => void;
   /** What names its tab itself: the tab in front stays. */
   readonly send: BrowserPaneProps["act"];
   readonly run: (command: PaneCommand) => void;
   /** Show another of the browser's tabs in this view. */
-  readonly show: (tab: PageId) => void;
+  readonly show: (tabId: PageId) => void;
   /** Where its page is seen (`slots.ts`). */
   readonly slot: (element: HTMLElement | null) => void;
 }
@@ -172,7 +172,7 @@ export interface BrowserPaneProps extends PageHostWire {
 function BrowserPane({
   workspaceId,
   browser,
-  tab,
+  tabId: tab,
   focused,
   act,
   send,

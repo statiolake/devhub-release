@@ -46,12 +46,12 @@ export interface LeaderRoomPorts extends Pick<OrchestratorLoop, "leader"> {
  */
 export function leaderLeftAlone(
 	ports: Pick<LeaderRoomPorts, "network" | "mode" | "directTalk">,
-	leader: AgentId,
+	leaderId: AgentId,
 ): boolean {
 	return (
 		ports.network.away ||
 		ports.mode.mode === "off" ||
-		ports.directTalk().isDirectTalk(leader)
+		ports.directTalk().isDirectTalk(leaderId)
 	);
 }
 
@@ -62,8 +62,8 @@ export class LeaderRoom {
 	#asked: string | undefined;
 
 	look(agents: readonly Agent[]): void {
-		const leader = this.ports.leader();
-		const agent = agents.find((one) => one.id === leader);
+		const leaderId = this.ports.leader();
+		const agent = agents.find((one) => one.id === leaderId);
 		if (
 			agent === undefined ||
 			agent.profile.kind !== "claude" ||

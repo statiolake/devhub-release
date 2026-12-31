@@ -10,6 +10,7 @@
  * decides it for them.
  */
 
+import type { RunsOn } from "../../../model/agentModel.js";
 import { SEEN_IN_IT } from "../../../model/browserVerbCards.js";
 import { GROUPS_AGENTS } from "../../../model/group.js";
 import {
@@ -117,7 +118,7 @@ export type MetaChange =
 	| { readonly op: "unset"; readonly key: string };
 
 export interface StartFlags
-	extends Pick<AgentStart, "profile" | "name" | "model"> {
+	extends Pick<AgentStart, "profile" | "name" | "model" | "effort"> {
 	readonly prompt?: string;
 }
 
@@ -218,16 +219,15 @@ type MadeCommand =
 			readonly agent: string;
 			readonly set: readonly AgentGrantSetting[];
 	  }
-	| {
+	| ({
 			readonly verb: "agent-child";
 			readonly text: string;
 			/** Absent: what it is asked, in short. */
 			readonly name?: string;
 			readonly profile?: string;
-			readonly model?: string;
 			readonly resume?: string;
 			readonly background?: boolean;
-	  }
+	  } & RunsOn)
 	| ({
 			readonly verb: "agent-new";
 			readonly workspace?: string;

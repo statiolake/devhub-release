@@ -20,7 +20,7 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
 export function isDestinationSurface(surface: KeySurface): boolean {
 	const region = regionOf(surface);
 	if (region !== undefined) return DESTINATION_REGIONS.includes(region);
-	const url = "url" in surface ? surface.url : "";
+	const url = surface.kind === "page" ? surface.url : "";
 	if (isDevhubPage(url)) return false;
 	return (
 		!isBlankTab(url) &&

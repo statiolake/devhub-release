@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { builtinRegistry, entriesOf } from "./builtins";
-import type { MotionContext } from "./context";
+import type { MotionContext, MotionResult } from "./context";
 import { parseKeys, printKeys } from "./keys";
 import { RESERVED, type KeymapMode } from "./parser";
 import { keyNotation } from "./entryKeys";
@@ -21,21 +21,25 @@ import { registryOf, vim } from "./vim.testKit";
 import { viewRegistry } from "./view/mode";
 import { PLATFORMS, type Platform } from "../../model/keyNotation";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
-import type { Cursor, Pos } from "./types";
+import type { Cursor } from "./types";
 
 /** A motion of this file's own: to the next `;` on the line. */
 const nextSemicolon = defineMotion({
   id: "test.nextSemicolon",
   keys: ["<F5>"],
   type: "inclusive",
-  run(ctx: MotionContext, cursor: Cursor, count: number): Pos | undefined {
+  run(
+    ctx: MotionContext,
+    cursor: Cursor,
+    count: number,
+  ): MotionResult | undefined {
     const text = ctx.buffer.getLineContent(cursor.head.lineNumber);
     let at = cursor.head.column - 1;
     for (let i = 0; i < count; i++) {
       at = text.indexOf(";", at + 1);
       if (at < 0) return undefined;
     }
-    return { lineNumber: cursor.head.lineNumber, column: at + 1 };
+    return { pos: { lineNumber: cursor.head.lineNumber, column: at + 1 } };
   },
 });
 
@@ -107,7 +111,7 @@ describe("the built-in keymap on each platform", () => {
       id: "test.badMode",
       keys: [{ keys: "<F9>", in: ["insert"], on: ["windows"] }],
       type: "exclusive",
-      run: (_ctx, c) => c.head,
+      run: (_ctx, c) => ({ pos: c.head }),
     });
     expect(() => new Registry([bad], "mac")).toThrow(/not a mode/u);
   });
@@ -117,7 +121,7 @@ describe("the built-in keymap on each platform", () => {
       id: "test.bad",
       keys: [{ keys: "<C-W>", on: ["windows"] }],
       type: "exclusive",
-      run: (_ctx, c) => c.head,
+      run: (_ctx, c) => ({ pos: c.head }),
     });
     expect(() => new Registry([bad], "mac")).toThrow(/canonical/u);
   });
@@ -227,7 +231,12 @@ describe("the built-in ex commands", () => {
 
 describe("the registry checks what it is given", () => {
   const motion = (id: string, keys: string[]) =>
-    defineMotion({ id, keys, type: "exclusive", run: (_ctx, c) => c.head });
+    defineMotion({
+      id,
+      keys,
+      type: "exclusive",
+      run: (_ctx, c) => ({ pos: c.head }),
+    });
   const action = (
     id: string,
     keys: string[],

@@ -76,8 +76,8 @@ export class UnreadReader {
     );
     if (read.kind === "devhub") return true;
     if (read.kind === "action") {
-      if ("error" in read.action) return true;
-      const entry = this.from.registry.findNamed(read.action);
+      if (read.action.kind === "refused") return true;
+      const entry = this.from.registry.findNamed(read.action.value);
       return entry?.kind === "action" && entry.apart === true;
     }
     // One that is no command is refused, which needs no text either.

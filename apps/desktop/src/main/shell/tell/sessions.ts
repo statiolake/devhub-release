@@ -20,7 +20,7 @@ import type {
 	WorkspaceId,
 	AgentProfileId,
 } from "../../../model/ids.js";
-import type { StartModel } from "../../../model/agentModel.js";
+import type { StartRunsOn } from "../../../model/agentModel.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import type { AgentStart } from "../../../model/paneCommands.js";
 import type { AppModel } from "../../../model/appModel.js";
@@ -33,7 +33,7 @@ export interface TellSessionsParts {
 	readonly model: () => AppModel;
 	readonly profiles: Pick<AgentProfiles, "configured">;
 	readonly past: Pick<PastSessions, "listed" | "kept">;
-	readonly meta: Pick<SessionMetaKeeper, "known" | "modelOf" | "set">;
+	readonly meta: Pick<SessionMetaKeeper, "known" | "runsOver" | "set">;
 	readonly folderOpens: Pick<FolderOpens, "ask">;
 	readonly goOn: Pick<WorktreeResume, "resumeUnfocused">;
 }
@@ -52,8 +52,8 @@ export interface TellSessions {
 		workspaceId: WorkspaceId,
 		profileId: AgentProfileId,
 		session: PastSession,
-		/** Absent: the model the session ran on, else the profile's. */
-		model?: StartModel,
+		/** Absent: what the session ran on, else the profile's. */
+		runsOn?: StartRunsOn,
 		context?: SessionContext,
 		held?: AgentStart["held"],
 	): Promise<AgentId>;
@@ -68,7 +68,7 @@ export interface TellSessions {
 	): Promise<readonly PastSession[]>;
 	readonly sessionPresent: PastSessions["kept"];
 	/** From `session-meta.json`, and the open Agent running it now, if one is. */
-	knownSession(profileId: AgentProfileId, session: SessionId): KnownSession;
+	knownSession(profileId: AgentProfileId, sessionId: SessionId): KnownSession;
 	/**
 	 * In `folder`, opened as a Workspace if it is not open (in the Sidebar,
 	 * unselected, nothing focused), or, for a session of another worktree
@@ -78,7 +78,7 @@ export interface TellSessions {
 		folder: MachineFolder,
 		profileId: AgentProfileId,
 		session: PastSession,
-		model?: StartModel,
+		runsOn?: StartRunsOn,
 		context?: SessionContext,
 		held?: AgentStart["held"],
 	): Promise<AgentId>;
@@ -89,7 +89,7 @@ export interface TellSessions {
 	 */
 	setSessionMeta(
 		profileId: AgentProfileId,
-		session: SessionId,
+		sessionId: SessionId,
 		key: string,
 		value: string | undefined,
 	): Promise<Readonly<Record<string, string>>>;
@@ -104,13 +104,13 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 			),
 		pastSessionsIn: ({ machine, root }, profileId, scope) =>
 			parts.past.listed(requestedOnMachine(machine, root), profileId, scope),
-		resumeSession: (workspaceId, profileId, session, model, context, held) =>
+		resumeSession: (workspaceId, profileId, session, runsOn, context, held) =>
 			parts.goOn.resumeUnfocused(
 				openWorkspace(parts.model(), workspaceId).location,
 				() => Promise.resolve(openWorkspace(parts.model(), workspaceId).id),
 				profileId,
 				session,
-				model,
+				runsOn,
 				context,
 				held,
 			),
@@ -118,7 +118,7 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 			{ machine, root },
 			profileId,
 			session,
-			model,
+			runsOn,
 			context,
 			held,
 		) => {
@@ -136,25 +136,25 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 					).opened,
 				profileId,
 				session,
-				model,
+				runsOn,
 				context,
 				held,
 			);
 		},
-		sessionPresent: (folder, profileId, session) =>
-			parts.past.kept(folder, profileId, session),
-		knownSession: (profileId, session) => {
+		sessionPresent: (folder, profileId, sessionId) =>
+			parts.past.kept(folder, profileId, sessionId),
+		knownSession: (profileId, sessionId) => {
 			const kind = parts.profiles.configured(profileId)?.kind;
 			return (
 				(isFollowedKind(kind)
-					? parts.meta.known(kind).get(session)
+					? parts.meta.known(kind).get(sessionId)
 					: undefined) ?? {}
 			);
 		},
-		setSessionMeta: (profileId, session, key, value) => {
+		setSessionMeta: (profileId, sessionId, key, value) => {
 			const kind = parts.profiles.configured(profileId)?.kind;
 			if (kind === undefined) throw noSuchProfile(profileId);
-			return parts.meta.set(kind, session, key, value);
+			return parts.meta.set(kind, sessionId, key, value);
 		},
 	};
 }

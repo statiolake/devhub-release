@@ -248,17 +248,17 @@ describe("following a link on the Agents page", () => {
     await navigateLink({ kind: "orchestrator" }, to);
     expect(to.dispatch.mock.calls.map(([intent]) => intent)).toEqual([
       {
-        type: "select_context",
+        kind: "select_context",
         context: { kind: "agent", agentId: AGENT },
         reason: "explicit",
       },
       {
-        type: "select_context",
+        kind: "select_context",
         context: { kind: "workspace", workspaceId: "w1" },
         reason: "explicit",
       },
       {
-        type: "select_context",
+        kind: "select_context",
         context: { kind: "orchestrator" },
         reason: "explicit",
       },
@@ -277,7 +277,7 @@ describe("following a link on the Agents page", () => {
     );
     expect(to.dispatch.mock.calls.map(([intent]) => intent)).toEqual([
       {
-        type: "show_orchestrator_view",
+        kind: "show_orchestrator_view",
         view: { kind: "task", id: aTaskId(3) },
         reason: "explicit",
       },
@@ -313,7 +313,7 @@ describe("following a link on the Agents page", () => {
     const to = ports();
     await navigateLink({ kind: "session", session: aSessionId("s-1") }, to);
     expect(to.dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "agent", agentId: AGENT },
       reason: "explicit",
     });

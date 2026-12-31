@@ -43,7 +43,7 @@ export function formatSpans(
       if (!applyFormatting(after, answers.flat())) return;
       done(after);
     },
-    { deadlineMs: DEADLINE_MS.long },
+    { deadline: { kind: "after", ms: DEADLINE_MS.long } },
   );
 }
 

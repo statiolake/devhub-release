@@ -9,7 +9,7 @@ function harness() {
 	theme.onDidChange(() => {
 		surfaces.push(theme.palette().surface);
 	});
-	let answer: (index: number) => void = () => undefined;
+	let answer: (index: number | undefined) => void = () => undefined;
 	let shown: { rows: readonly DetailedRow[]; current: number } | undefined;
 	const problems: string[] = [];
 	const preview = new ThemePreview({
@@ -30,7 +30,7 @@ function harness() {
 		surfaces,
 		problems,
 		shown: () => shown,
-		answer: (at: number) => answer(at),
+		answer: (at: number | undefined) => answer(at),
 		index,
 	};
 }
@@ -44,7 +44,7 @@ describe("Theme: Preview…", () => {
 		expect(rows[h.shown()?.current ?? -1]?.label).toBe("DevHub Dark");
 		expect(rows[h.index("Nord")]?.detail).toBe("ダーク · 組み込み");
 		expect(rows[h.index("DevHub Light")]?.detail).toBe("ライト · DevHub");
-		h.answer(-1);
+		h.answer(undefined);
 		await opening;
 	});
 
@@ -54,7 +54,7 @@ describe("Theme: Preview…", () => {
 		h.preview.preview("Nord");
 		expect(h.theme.palette().surface).toBe("#2e3440");
 		expect(h.theme.temporaryTheme()).toEqual({ name: "Nord", kind: "preview" });
-		h.answer(-1);
+		h.answer(undefined);
 		await opening;
 		expect(h.theme.palette().surface).toBe("#121314");
 		expect(h.theme.temporaryTheme()).toBeUndefined();
@@ -90,7 +90,7 @@ describe("Theme: Preview…", () => {
 		const opening = h.preview.open();
 		expect(h.shown()?.current).toBe(h.index("Nord"));
 		h.preview.preview("DevHub Light");
-		h.answer(-1);
+		h.answer(undefined);
 		await opening;
 		expect(h.theme.temporaryTheme()).toEqual({ name: "Nord", kind: "session" });
 	});
@@ -101,7 +101,7 @@ describe("Theme: Preview…", () => {
 		h.preview.preview("Gone");
 		expect(h.problems).toEqual(["No colour theme is called 'Gone'."]);
 		expect(h.theme.wornName()).toBe("DevHub Dark");
-		h.answer(-1);
+		h.answer(undefined);
 		await opening;
 	});
 

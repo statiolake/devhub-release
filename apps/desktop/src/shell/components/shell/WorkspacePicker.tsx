@@ -329,7 +329,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
 
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title="ワークスペースを開く"
       question={undefined}
       items={[

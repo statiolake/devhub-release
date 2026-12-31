@@ -134,7 +134,13 @@ describe(
         ),
       ).toEqual([
         // The title is whatever the session it was taken in from had.
-        { agentId, workspaceId, runs: "cli", title: expect.any(String) },
+        {
+          agentId,
+          ptyId: expect.any(String),
+          workspaceId,
+          runs: "cli",
+          title: expect.any(String),
+        },
       ]);
     });
 
@@ -255,8 +261,8 @@ describe(
         // One of its two Agents: the other's row was dropped by a build that
         // read it as ended.
         named: () => ({
-          workspaces: new Set([workspaceId]),
-          agents: new Set([named]),
+          workspaceIds: new Set([workspaceId]),
+          agentIds: new Set([named]),
         }),
       });
       mkdirSync(join(test.home, "workspace"), { recursive: true });
@@ -319,20 +325,19 @@ describe(
       const windows = await listAgents(test.runtime);
       const of = (pid: number) => windows.find((one) => one.pid === pid);
       expect(of(agent)).toMatchObject({
-        id: named,
-        kind: "agent",
-        owner: OWNER,
+        owner: { kind: "agent", agentId: named },
+        devhub: OWNER,
         workspaceId,
       });
       // No longer named, it runs on as a terminal of its Workspace.
       expect(of(orphan)).toMatchObject({
-        kind: "terminal",
-        owner: OWNER,
+        owner: { kind: "terminal" },
+        devhub: OWNER,
         workspaceId,
       });
       expect(of(terminal)).toMatchObject({
-        kind: "terminal",
-        owner: OWNER,
+        owner: { kind: "terminal" },
+        devhub: OWNER,
         workspaceId,
       });
       expect(of(foreign)).toBeUndefined();

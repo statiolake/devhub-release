@@ -4,7 +4,7 @@
  * place.
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { ExtensionServiceOptions } from "./service.js";
 import type { MachineId } from "../../model/machineId.js";
 import { readFileSync } from "node:fs";

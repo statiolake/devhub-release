@@ -361,7 +361,7 @@ describe("an Agent shown in the orchestrator's conversation", () => {
                 agents: [
                   ...workspace.agents,
                   agent("fork", ROOT_ID, "working", {
-                    parent: anAgentId("orch"),
+                    parentId: anAgentId("orch"),
                   }),
                 ],
               }

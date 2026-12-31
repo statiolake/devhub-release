@@ -35,7 +35,7 @@ function TaskFacts({
   onFocusAgent,
   onFocusWorkspace,
   shortcut,
-  contact,
+  contactId: contact,
 }: Required<TaskPlaceChipsProps>) {
   const links = useTaskLinks(task);
   const menuFor = useItemMenus(links(contact));
@@ -55,7 +55,7 @@ function TaskFacts({
       <TaskPlaceChips
         task={task}
         workspaces={workspaces}
-        contact={contact}
+        contactId={contact}
         shortcut={shortcut}
         onFocusAgent={onFocusAgent}
         onFocusWorkspace={onFocusWorkspace}
@@ -113,7 +113,7 @@ function TaskDetails({
         onFocusAgent={onFocusAgent}
         onFocusWorkspace={onFocusWorkspace}
         shortcut
-        contact={undefined}
+        contactId={undefined}
       />
       <PopoverFoot
         task={task}
@@ -216,7 +216,7 @@ function QuestionDetails({
         onFocusAgent={onFocusAgent}
         onFocusWorkspace={onFocusWorkspace}
         shortcut={false}
-        contact={question?.agentId}
+        contactId={question?.agentId}
       />
       {question === undefined ? null : (
         <QuestionCard

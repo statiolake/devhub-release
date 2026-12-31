@@ -59,15 +59,16 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 								return big;
 							})();
 			const frame = Buffer.concat([header, mask, masked]);
-			expect(decodeFrame(frame.subarray(0, frame.length - 1))).toBeUndefined();
+			expect(decodeFrame(frame.subarray(0, frame.length - 1))).toEqual({
+				kind: "partial",
+			});
 			const decoded = decodeFrame(frame);
 			expect(decoded).toMatchObject({
-				fin: true,
-				opcode: 1,
-				size: frame.length,
+				kind: "frame",
+				frame: { fin: true, opcode: 1, size: frame.length },
 			});
-			expect((decoded as { payload: Buffer }).payload.equals(payload)).toBe(
-				true,
+			expect(decoded.kind === "frame" && decoded.frame.payload).toEqual(
+				payload,
 			);
 		}
 	});
@@ -77,7 +78,7 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 		header[0] = 0x81;
 		header[1] = 0x80 | 127;
 		header.writeBigUInt64BE(64n * 1024n * 1024n + 1n, 2);
-		expect(decodeFrame(header)).toBe("too-big");
+		expect(decodeFrame(header)).toEqual({ kind: "too-big" });
 	});
 
 	it("writes server frames unmasked, with the length in the form it needs", () => {

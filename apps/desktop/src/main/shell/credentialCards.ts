@@ -1,3 +1,4 @@
+import { askerText } from "../questions/questions.js";
 /**
  * The questions about a secret, drawn: may this Agent have it, which login
  * is it, type it once.
@@ -108,7 +109,7 @@ export class CredentialCards {
 					return {
 						key: `credential-question:${question.id}`,
 						level: "info" as const,
-						summary: `${question.title}（${question.who}）`,
+						summary: `${question.title}（${askerText(question.who)}）`,
 						detail: question.question,
 						...(input === undefined || typedBy < 0
 							? {}

@@ -39,7 +39,7 @@ export function AgentActionsSheet({ agentId, onDismiss }: AgentActionsProps) {
 
   return (
     <Picker
-      preview="none"
+      preview={{ kind: "none" }}
       title="エージェントに送る"
       question={`${agent ? `${agent.name} ` : "このエージェント"}にどのアクションを送りますか？`}
       items={items}

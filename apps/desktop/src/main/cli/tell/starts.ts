@@ -111,10 +111,10 @@ export function startRecord(
 	call: TellCall,
 	how: StartHow,
 ): AgentMeta {
-	const parent = parentFor(ports, call, how);
+	const parentId = parentFor(ports, call, how);
 	const by = startedBy(ports, call);
 	return {
-		...(parent === undefined ? {} : { [PARENT_KEY]: parent }),
+		...(parentId === undefined ? {} : { [PARENT_KEY]: parentId }),
 		...(by === undefined ? {} : { [STARTED_BY_KEY]: by }),
 	};
 }

@@ -84,6 +84,7 @@ export interface PageOver extends DragOver, Point {
 }
 
 export interface DropLanding {
+  readonly kind: "lands";
   readonly effect: TransferWay;
   /**
    * The element the drop mark outlines. None: the page marks the place
@@ -103,6 +104,7 @@ export interface DropLanding {
 
 /** The page would take such a thing, but not this one, or not now. */
 export interface DropRefused {
+  readonly kind: "refused";
   readonly refused: string;
   /** Why, and what to do about it. */
   readonly reason?: string;
@@ -347,7 +349,7 @@ export const insertFiles: Taking<FilesDrag, FilesDropped> = {
     const found = inputOf(drag);
     return found === undefined
       ? undefined
-      : { effect: "copy", mark: found.element };
+      : { kind: "lands", effect: "copy", mark: found.element };
   },
   take: (drop) => {
     insertPaths(

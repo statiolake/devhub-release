@@ -425,7 +425,7 @@ export class TranscriptWriter {
 		const tasks = started.map((task) => ({
 			...task,
 			startedAt:
-				task.call === undefined ? undefined : this.madeAt.get(task.call),
+				task.callId === undefined ? undefined : this.madeAt.get(task.callId),
 		}));
 		if (sameRunningTasks(tasks, this.current.backgroundTasks)) return;
 		this.emit({ kind: "background-tasks", tasks });
@@ -549,11 +549,11 @@ export class TranscriptWriter {
 	 * The other session's past comes next: what was going in the one it left is
 	 * not this one's.
 	 */
-	sessionSwitched(session: SessionId): void {
+	sessionSwitched(sessionId: SessionId): void {
 		this.turnOpen(false);
 		this.dropUnanswered();
 		this.backgroundTasks([]);
-		this.emit({ kind: "session-switched", session });
+		this.emit({ kind: "session-switched", sessionId });
 	}
 
 	/**
@@ -628,7 +628,7 @@ export class TranscriptWriter {
 		said: string | undefined,
 		raw?: JsonValue,
 		/** With no `parent` it is told in the conversation itself, not under a call. */
-		more: Partial<Pick<NoticeEntry, "parent" | "id" | "folded">> & {
+		more: Partial<Pick<NoticeEntry, "parentId" | "id" | "folded">> & {
 			/** The caller logged it already, in its own words. */
 			readonly logged?: boolean;
 		} = {},
@@ -642,7 +642,7 @@ export class TranscriptWriter {
 			entry: {
 				kind: "notice",
 				id: more.id ?? this.options.noticeId(),
-				parent: more.parent ?? null,
+				parentId: more.parentId ?? null,
 				level,
 				text: words.text,
 				...(words.quoted === undefined ? {} : { quoted: words.quoted }),

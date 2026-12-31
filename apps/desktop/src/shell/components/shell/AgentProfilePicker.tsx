@@ -250,8 +250,9 @@ export function AgentProfilePicker({
       onActiveChange={onActiveChange}
       preview={
         column === "none"
-          ? "none"
+          ? { kind: "none" }
           : {
+              kind: "aside",
               aside: (
                 <SessionPreview preview={preview} empty={sessionCount === 0} />
               ),

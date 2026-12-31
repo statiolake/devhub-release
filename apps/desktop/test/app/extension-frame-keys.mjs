@@ -208,7 +208,7 @@ const sees = (what, is, timeout = 15_000) => {
 
 const chosen = (now, of) => now.chosen.length === 1 && now.chosen[0].of === of;
 const inTheFrame = (now) =>
-  now.frame && now.inFrame?.keys === true && chosen(now, "page");
+  now.frame && now.inFrame?.keys === true && chosen(now, "extension");
 const inATerminal = (now) =>
   now.within === "terminal" && chosen(now, "terminal");
 
@@ -255,7 +255,7 @@ try {
     async () => {
       await typedLine(`show_page:${REPOSITORY}`);
       const now = await sees("the keys in the frame", inTheFrame, 30_000);
-      assert.deepEqual(now.shown.toSorted(), ["page", "terminal"]);
+      assert.deepEqual(now.shown.toSorted(), ["extension", "terminal"]);
       assert.equal(now.inFrame.letters, "");
       await typedInTheFrame("a");
       await typedInTheFrame("b");
@@ -303,7 +303,7 @@ try {
       key("Escape", "Escape");
       const now = await sees(
         "the keys on the page",
-        (seen) => seen.page && !seen.inFrame?.keys && chosen(seen, "page"),
+        (seen) => seen.page && !seen.inFrame?.keys && chosen(seen, "extension"),
       );
       assert.equal(
         now.inFrame.escapes,

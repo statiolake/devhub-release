@@ -33,5 +33,5 @@ export interface SessionRowWire extends Pick<PastSession, "cwd" | "updatedAt"> {
 	readonly profileId: AgentProfileId;
 	/** "Claude". */
 	readonly cli: string;
-	readonly session: SessionId;
+	readonly sessionId: SessionId;
 }

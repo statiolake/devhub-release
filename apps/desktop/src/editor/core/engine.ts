@@ -60,6 +60,7 @@ import type {
   InsertOptions,
   CommandQuestion,
   BreaksUndo,
+  Deadline,
 } from "./context";
 import { insertedText, withCount, type InsertLogItem } from "./repeat";
 import {
@@ -93,7 +94,6 @@ import {
   type FeedOptions,
   type EngineCore,
   type KeyHandoff,
-  takesNoKeys,
   type Executor,
   EngineShared,
   type CommandWait,
@@ -436,7 +436,7 @@ export class Engine implements EngineCore {
 
   suspendForResult<T>(
     pending: PendingAnswer<T>,
-    deadlineMs: number | "person" | "none",
+    deadline: Deadline,
     resume: (value: T) => boolean,
     ignoreChanges = false,
   ): void {
@@ -472,7 +472,7 @@ export class Engine implements EngineCore {
         });
       },
     );
-    if (deadlineMs === "person") return;
+    if (deadline.kind === "person") return;
     wait.timers.push(
       this.clock.after(this.clock.waitAfterMs, () => {
         this.wake(() => {
@@ -480,9 +480,9 @@ export class Engine implements EngineCore {
         });
       }),
     );
-    if (deadlineMs === "none") return;
+    if (deadline.kind === "none") return;
     wait.timers.push(
-      this.clock.after(deadlineMs, () => {
+      this.clock.after(deadline.ms, () => {
         this.wake(() => {
           if (this.shared.wait !== wait) return;
           wait.cancel();
@@ -490,7 +490,7 @@ export class Engine implements EngineCore {
             wait,
             failing(
               uncoded(
-                `${pending.server} が ${pending.what} に ${limitLength(deadlineMs)}以内に応答しませんでした`,
+                `${pending.server} が ${pending.what} に ${limitLength(deadline.ms)}以内に応答しませんでした`,
               ),
             ),
           );
@@ -552,15 +552,18 @@ export class Engine implements EngineCore {
   private goOn(rest: readonly FedRun[]): void {
     for (const run of rest) {
       const there = this.elsewhere();
-      if (takesNoKeys(there)) {
-        this.messageNow = errorMessage(there.error);
+      if (there?.kind === "refused") {
+        this.messageNow = errorMessage(there.refusal);
         this.failedNow = true;
         this.dropHeld();
         return;
       }
       // A run that waits again keeps the runs after it (`feedKeys` while
       // waiting).
-      if ((there ?? this).feedKeys(run.keys, { noremap: run.noremap }).failed) {
+      if (
+        (there?.value ?? this).feedKeys(run.keys, { noremap: run.noremap })
+          .failed
+      ) {
         this.failedNow = true;
         this.dropHeld();
         return;
@@ -569,8 +572,8 @@ export class Engine implements EngineCore {
     while (!this.suspended && this.shared.held.length > 0) {
       // The page takes the rest (`leftHeld`).
       const there = this.elsewhere();
-      if (takesNoKeys(there)) return;
-      (there ?? this).takeHeld();
+      if (there?.kind === "refused") return;
+      (there?.value ?? this).takeHeld();
     }
   }
 
@@ -606,10 +609,10 @@ export class Engine implements EngineCore {
   takeHeld(): void {
     const item = this.shared.held.shift();
     if (item === undefined) return;
-    if ("commit" in item) {
-      this.recordKeys(typedText(item.commit));
-      if (this.typesText) this.view.insert.type(item.commit);
-      this.processCommit(item.commit);
+    if (item.kind === "commit") {
+      this.recordKeys(typedText(item.text));
+      if (this.typesText) this.view.insert.type(item.text);
+      this.processCommit(item.text);
       return;
     }
     const key = item.key;
@@ -699,7 +702,8 @@ export class Engine implements EngineCore {
     const wait = this.shared.wait;
     if (wait) {
       if (key === "<C-c>") this.interrupt();
-      else if (wait.kind === "result") this.shared.held.push({ key });
+      else if (wait.kind === "result")
+        this.shared.held.push({ kind: "key", key });
       return;
     }
     if (this.asked) {
@@ -744,7 +748,9 @@ export class Engine implements EngineCore {
       const [first] = entry.keys;
       const keys = first === undefined ? [] : parseKeys(keyNotation(first));
       this.recordKeys(keys);
-      this.typedLog?.push(...keys.map((key) => ({ key })));
+      this.typedLog?.push(
+        ...keys.map((key) => ({ kind: "key" as const, key })),
+      );
       const { command } = this.press(this.parser, bindingOf(entry), keys);
       if (command) this.run(command);
     });
@@ -762,7 +768,7 @@ export class Engine implements EngineCore {
       this.escape();
       return;
     }
-    this.typedLog?.push({ key });
+    this.typedLog?.push({ kind: "key", key });
     const result = step(
       this.parser,
       key,
@@ -816,7 +822,7 @@ export class Engine implements EngineCore {
   handleCommit(text: string): void {
     const wait = this.shared.wait;
     if (wait?.kind === "result") {
-      this.shared.held.push({ commit: text });
+      this.shared.held.push({ kind: "commit", text });
       return;
     }
     if (this.isHeld) return;
@@ -835,7 +841,7 @@ export class Engine implements EngineCore {
         return;
       }
       if (isTyping(this.modeNow)) {
-        this.typedLog?.push({ commit: text });
+        this.typedLog?.push({ kind: "commit", text });
         this.takeInsertCursors();
         const found = this.keymap.lookup(
           keymapMode(this.modeNow),
@@ -1398,12 +1404,12 @@ export class Engine implements EngineCore {
           this.session === undefined
         ) {
           const there = this.elsewhere();
-          if (takesNoKeys(there)) {
-            this.messageNow = errorMessage(there.error);
+          if (there?.kind === "refused") {
+            this.messageNow = errorMessage(there.refusal);
             return { failed: true };
           }
-          if (there !== undefined && there !== this) {
-            return there.feedKeys(keys.slice(index), options);
+          if (there !== undefined && there.value !== this) {
+            return there.value.feedKeys(keys.slice(index), options);
           }
         }
         const kind = this.awaitedLine;
@@ -1479,9 +1485,9 @@ export class Engine implements EngineCore {
 
   private replay(log: readonly InsertLogItem[]): void {
     for (const item of log) {
-      if ("commit" in item) {
-        this.insert.type(item.commit);
-        this.processCommit(item.commit);
+      if (item.kind === "commit") {
+        this.insert.type(item.text);
+        this.processCommit(item.text);
       } else {
         this.processKey(item.key);
       }

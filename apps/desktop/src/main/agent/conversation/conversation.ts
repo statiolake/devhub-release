@@ -237,6 +237,15 @@ interface PendingRewind {
 	readonly stopped: (why: string | undefined, said: boolean) => void;
 }
 
+type HeldNext =
+	| { readonly kind: "message"; readonly id: PendingId }
+	| { readonly kind: "own"; readonly words: OwnWords };
+
+const sameHeld = (now: HeldNext | undefined, was: HeldNext): boolean =>
+	now?.kind === "message"
+		? was.kind === "message" && was.id === now.id
+		: now?.kind === "own" && was.kind === "own" && was.words === now.words;
+
 const NOT_READY =
 	"エージェントが準備中のため、まだ受け取れません。準備ができてから、もう一度行ってください。";
 
@@ -465,8 +474,8 @@ export class AgentConversation {
 
 	#lostWith(failure: HostLinkFailure): void {
 		const said = this.#lost.failed(failure, this.#clock.now());
-		if (said === "same") return;
-		if (said !== "changed") this.#crash(said);
+		if (said.kind === "same") return;
+		if (said.kind === "gave-up") this.#crash(said.failure);
 		this.#readingChanged();
 	}
 
@@ -993,10 +1002,12 @@ export class AgentConversation {
 		return !this.#cli.up || this.#idleNow();
 	}
 
-	#heldToGo(): PendingId | OwnWords | undefined {
-		const next = this.#held.next ?? this.#held.nextOwn;
-		if (next === undefined) return undefined;
-		return this.#cli.asleep || this.#idleNow() ? next : undefined;
+	#heldToGo(): HeldNext | undefined {
+		if (!this.#cli.asleep && !this.#idleNow()) return undefined;
+		const id = this.#held.next;
+		if (id !== undefined) return { kind: "message", id };
+		const words = this.#held.nextOwn;
+		return words === undefined ? undefined : { kind: "own", words };
 	}
 
 	/**
@@ -1018,10 +1029,8 @@ export class AgentConversation {
 			this.#flushQueued = false;
 			const next = this.#heldToGo();
 			if (next === undefined) return;
-			const [held, own] =
-				typeof next === "string" ? [next, undefined] : [undefined, next];
-			if (own !== undefined && !own.due()) {
-				this.#held.letGo(own);
+			if (next.kind === "own" && !next.words.due()) {
+				this.#held.letGo(next.words);
 				this.#flushHeld();
 				return;
 			}
@@ -1034,9 +1043,9 @@ export class AgentConversation {
 				}
 				// Asking took a while: the conversation may have been stopped, or
 				// another come before it.
-				if (this.#heldToGo() !== next) return this.#flushHeld();
-				if (held !== undefined) return this.#held.write(held);
-				await this.#held.writeOwn(own);
+				if (!sameHeld(this.#heldToGo(), next)) return this.#flushHeld();
+				if (next.kind === "message") return this.#held.write(next.id);
+				await this.#held.writeOwn(next.words);
 				// Not written after all: what is behind it goes.
 				this.#flushHeld();
 				return;
@@ -1045,9 +1054,9 @@ export class AgentConversation {
 				await this.#wakeNow();
 			} catch (error: unknown) {
 				if (!(error instanceof HostLinkFailure)) throw error;
-				if (held === undefined) return this.#held.letGo(own, error);
+				if (next.kind === "own") return this.#held.letGo(next.words, error);
 				await this.#held.fail(
-					held,
+					next.id,
 					`眠っていた CLI を起こせなかったため送れませんでした。${error.shown}`,
 					error,
 					error.code !== "start_refused",
@@ -1057,7 +1066,7 @@ export class AgentConversation {
 	}
 
 	async resumeSession(
-		session: SessionId,
+		sessionId: SessionId,
 		history: readonly string[],
 	): Promise<void> {
 		await this.#wake();
@@ -1068,8 +1077,8 @@ export class AgentConversation {
 			this.#sayRestoring();
 			try {
 				return await this.#carryOut(
-					this.#adapter.resumeSession(session, history),
-					`セッション ${session} に移る`,
+					this.#adapter.resumeSession(sessionId, history),
+					`セッション ${sessionId} に移る`,
 				);
 			} catch (error: unknown) {
 				this.#resumed();

@@ -38,6 +38,7 @@ export function documentRegionOf(region: FocusedRegionWire): DocumentRegion {
 
 export type KeySurface =
 	| {
+			readonly kind: "document";
 			readonly region: DocumentRegion;
 			/**
 			 * An Editor whose current window the find bar searches: its Markdown
@@ -46,6 +47,7 @@ export type KeySurface =
 			readonly preview?: true;
 	  }
 	| {
+			readonly kind: "page";
 			readonly url: string;
 			/** A browser tab's page (`BrowserHost.isTabPage`), not another page. */
 			readonly browserTab?: true;
@@ -57,11 +59,11 @@ export type KeySurface =
 	  };
 
 export function isDevhubSurface(surface: KeySurface): boolean {
-	return "region" in surface || isDevhubPage(surface.url);
+	return surface.kind === "document" || isDevhubPage(surface.url);
 }
 
 export function regionOf(surface: KeySurface): DocumentRegion | undefined {
-	return "region" in surface ? surface.region : undefined;
+	return surface.kind === "document" ? surface.region : undefined;
 }
 
 /**
@@ -70,7 +72,7 @@ export function regionOf(surface: KeySurface): DocumentRegion | undefined {
  * window, a Web Inspector).
  */
 export function keyPlaceOf(surface: KeySurface): KeyRegion | undefined {
-	if ("region" in surface)
+	if (surface.kind === "document")
 		return surface.region === "page"
 			? undefined
 			: surface.region === "editor" && surface.preview === true

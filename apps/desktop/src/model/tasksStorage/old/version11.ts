@@ -1,19 +1,18 @@
 /**
- * Version 11 of the tasks file, and the archive beside it, in today's form.
+ * Version 11 of the tasks file, and the archive beside it, in version 12's form.
  * There a task, an escalation, a trouble and a gate were each named by its
  * number everywhere. Each number is given an id here, once, the same in both
  * files, those of what closed long ago too.
  */
 
-import { jsonIn } from "../../jsonValue.js";
 import { isNumbered } from "../../orchestrationNumbers.js";
 import { isRecord } from "../../record.js";
 import type { ToldTasks } from "../../tasksFile.js";
-import { tasksFromJson } from "../current/file.js";
 import {
   type IdOf,
   conditionByIds,
   each,
+  eachLine,
   escalationByIds,
   gateByIds,
   identified,
@@ -23,10 +22,9 @@ import {
   troubleByIds,
   within,
 } from "./byIds.js";
-import { unparsedRows } from "../current/ledger.js";
-import { unparsedMemory } from "../current/memory.js";
 import { escalationToday, taskToday, todaysForm } from "./records.js";
 import type { Stored } from "./values.js";
+import { archiveV12, migrateTasksV12 } from "./version12.js";
 
 function nodeByIds(node: unknown, idOf: IdOf): unknown {
   const then = nodeThen(node);
@@ -81,15 +79,8 @@ function fileByIds(file: Stored, idOf: IdOf): Stored {
   });
 }
 
-/** A line that does not read stays as it was written. */
-export function archiveByIds(text: string, idOf: IdOf): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      const one = line.trim() === "" ? undefined : jsonIn(line);
-      return isRecord(one) ? JSON.stringify(closedByIds(one, idOf)) : line;
-    })
-    .join("\n");
+export function archiveV11(text: string, idOf: IdOf): string {
+  return archiveV12(eachLine(text, (one) => closedByIds(one, idOf)));
 }
 
 function closedByIds(one: Stored, idOf: IdOf): Stored {
@@ -125,9 +116,6 @@ function closedByIds(one: Stored, idOf: IdOf): Stored {
 
 export function migrateTasksV11(value: Stored, idOf: IdOf): ToldTasks {
   const said: string[] = [];
-  const v12 = fileByIds(todaysForm(value, said), idOf);
-  return {
-    file: tasksFromJson(v12),
-    said: [...said, ...unparsedRows(v12), ...unparsedMemory(v12)],
-  };
+  const converted = migrateTasksV12(fileByIds(todaysForm(value, said), idOf));
+  return { file: converted.file, said: [...said, ...converted.said] };
 }

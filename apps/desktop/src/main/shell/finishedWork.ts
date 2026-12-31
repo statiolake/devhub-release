@@ -159,7 +159,7 @@ export class FinishedWork {
 			const closed = await this.#ports.acts.closeWorkspace(workspace.id, {
 				folder: worktree ? "remove" : "keep",
 				ends: PROGRAMS_ONLY,
-				by: "devhub",
+				by: { kind: "devhub" },
 			});
 			if (closed.kind !== "closed")
 				return {
@@ -211,7 +211,7 @@ export class FinishedWork {
 			const closed = await this.#ports.acts.closeWorkspace(workspace.id, {
 				folder: "keep",
 				ends: PROGRAMS_ONLY,
-				by: "devhub",
+				by: { kind: "devhub" },
 			});
 			return closed.kind === "closed"
 				? {}
@@ -375,7 +375,7 @@ export class FinishedWork {
 		for (const one of going) {
 			const { workspace, root } = one;
 			// Its agents as they are before the close stops them.
-			const agents = workspace?.agents.map((each) => each.id) ?? [];
+			const agentIds = workspace?.agents.map((each) => each.id) ?? [];
 			if (workspace !== undefined) {
 				const closed = await this.#ports.acts.closeWorkspace(
 					workspace.id,
@@ -395,7 +395,7 @@ export class FinishedWork {
 							// not saved stops the close, said.
 							unsavedEditors: false,
 						},
-						by: "devhub",
+						by: { kind: "devhub" },
 					},
 					{ dirty: filesLeft(read.get(root)), told: looseTold(one) },
 				);
@@ -408,7 +408,7 @@ export class FinishedWork {
 			const removed = await this.removeTaskWorktree(one, read.get(root));
 			steps.push(
 				workspace !== undefined
-					? `worktree ${root} を削除し、ワークスペースを閉じた${agents.length === 0 ? "" : `（中のエージェント ${agents.join(", ")} も止めた）`}`
+					? `worktree ${root} を削除し、ワークスペースを閉じた${agentIds.length === 0 ? "" : `（中のエージェント ${agentIds.join(", ")} も止めた）`}`
 					: removed
 						? `worktree ${root} を削除した`
 						: `worktree ${root} はもう無い`,
@@ -642,8 +642,8 @@ export class FinishedWork {
 				({ agent }) => agentOfTask(task, agent.id)?.name ?? String(agent.id),
 			),
 			worktrees: removeWorktrees
-				? { removed: read }
-				: { stay: worktrees.map((one) => one.root) },
+				? { kind: "removed", removed: read }
+				: { kind: "stay", roots: worktrees.map((one) => one.root) },
 			kept,
 		});
 		const answer = await this.#ports.questions.pick({

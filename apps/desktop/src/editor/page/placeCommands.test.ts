@@ -66,7 +66,7 @@ describe("a page place's key", () => {
           keys: ["<C-k>"],
           place: "move",
           command: "move:up",
-          source: ["keybindings", 0],
+          source: { kind: "person", row: 0 },
         }),
       ],
     });

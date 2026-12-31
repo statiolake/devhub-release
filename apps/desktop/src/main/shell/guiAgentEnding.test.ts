@@ -40,7 +40,7 @@ import { localWorkspace } from "../../model/workspaces.testKit.js";
 const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000e1");
 const AGENT = anAgentId("00000000-0000-4000-8000-0000000000e2");
 const HOME = "/home/testuser";
-const ptyOf = (agent: AgentId) => aPtyId(`pty-${agent}`);
+const ptyOf = (agentId: AgentId) => aPtyId(`pty-${agentId}`);
 
 function answered(stdout: string): ExecResult {
 	return anExecResult({

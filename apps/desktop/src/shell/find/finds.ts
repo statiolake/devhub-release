@@ -11,8 +11,8 @@ import { KeyedParts } from "../window/keyedPart";
 
 export interface PageFind {
   readonly element: () => HTMLElement | null;
-  /** Its bar is open; or it has none and finds itself, by these keys. */
-  readonly open: boolean | Exclude<FindHere, string>;
+  /** What it finds with now: its bar, open or not, or keys of its own. */
+  readonly here: Exclude<FindHere, { readonly kind: "none" }>;
   readonly act: (act: FindAct) => void;
 }
 
@@ -24,11 +24,9 @@ export function findStep(
   return event.shiftKey ? -1 : 1;
 }
 
-const finds = new KeyedParts<PageFind, FindHere>((here) => {
-  if (here === undefined) return "none";
-  if (typeof here.open === "object") return here.open;
-  return here.open ? "open" : "closed";
-});
+const finds = new KeyedParts<PageFind, FindHere>(
+  (find) => find?.here ?? { kind: "none" },
+);
 
 export function registerFind(find: PageFind): () => void {
   return finds.register(find);
@@ -61,7 +59,7 @@ export function installFindKeys(document: Document): () => void {
     const find = finds.here();
     if (find === undefined) return;
     const opens = platformChord(event, "f");
-    const by = find.open === true ? findStep(event) : undefined;
+    const by = find.here.kind === "open" ? findStep(event) : undefined;
     if (!opens && by === undefined) return;
     event.preventDefault();
     event.stopPropagation();

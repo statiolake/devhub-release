@@ -47,7 +47,7 @@ function split(
   } else {
     step = splitWindow(state, {
       side,
-      ...(empty === "new" ? { buffer: "new" as const } : {}),
+      ...(empty === "new" ? { on: { kind: "new" } as const } : {}),
       ...sized,
     });
   }

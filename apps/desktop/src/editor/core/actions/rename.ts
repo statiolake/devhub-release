@@ -30,10 +30,10 @@ function askName(ctx: ChangeContext, pos: Pos, placeholder: string): void {
           const error = done.edits.apply(edit, done);
           if (error !== undefined) done.error(uncoded(error));
         },
-        { deadlineMs: DEADLINE_MS.long },
+        { deadline: { kind: "after", ms: DEADLINE_MS.long } },
       );
     },
-    { deadlineMs: "person" },
+    { deadline: { kind: "person" } },
   );
 }
 
@@ -69,7 +69,7 @@ export const rename = defineAction({
         }
         askName(after, pos, prepared.placeholder);
       },
-      { deadlineMs: DEADLINE_MS.short },
+      { deadline: { kind: "after", ms: DEADLINE_MS.short } },
     );
   },
 });

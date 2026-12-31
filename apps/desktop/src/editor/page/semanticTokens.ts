@@ -46,7 +46,7 @@ export function registerSemanticTokens(
           token,
         );
         if (answer === null) return null;
-        if ("edits" in answer)
+        if (answer.kind === "delta")
           return {
             resultId: answer.resultId,
             edits: answer.edits.map((edit) => ({

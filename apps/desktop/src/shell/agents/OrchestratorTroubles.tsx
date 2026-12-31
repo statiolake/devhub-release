@@ -28,6 +28,24 @@ import { QuestionBody } from "./QuestionReport";
 import type { ThreadPlaces } from "./orchestratorRichText";
 import type { LinkTarget } from "../../ipc/links";
 
+function reviserWords({
+  by,
+  name = "エージェント",
+}: NonNullable<TroubleWire["revised"]>[number]): string {
+  switch (by.kind) {
+    case "person":
+      return RUNG_WORDS.master;
+    case "leader":
+      return RUNG_WORDS.leader;
+    case "outside":
+      return OUTSIDE_RAISER;
+    case "devhub":
+    case "screener":
+    case "agent":
+      return name;
+  }
+}
+
 const TROUBLE_RAISERS: Readonly<Record<TroubleWire["origin"], string>> = {
   member: RUNG_WORDS.member,
   leader: RUNG_WORDS.leader,
@@ -50,8 +68,7 @@ function TroubleCause({ report }: { readonly report: TroubleWire }) {
         ? null
         : ` · 知らせは止めてあります（${withoutStop(CLOSES_BY_ITSELF)}）`}
       {(report.revised ?? []).map(
-        (one) =>
-          ` · 改訂 ${one.by === "person" ? RUNG_WORDS.master : one.by === "leader" ? RUNG_WORDS.leader : one.by === "outside" ? OUTSIDE_RAISER : (one.name ?? "エージェント")} ${dateTime(one.at)}`,
+        (one) => ` · 改訂 ${reviserWords(one)} ${dateTime(one.at)}`,
       )}
     </p>
   );

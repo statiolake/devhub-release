@@ -122,8 +122,8 @@ describe("the watch on working members: waiting where it should not", () => {
 			},
 			activity: () => activity,
 			ports: {
-				interruptTurn: (agent) => {
-					stops.push(agent);
+				interruptTurn: (agentId) => {
+					stops.push(agentId);
 					return Promise.resolve();
 				},
 			},

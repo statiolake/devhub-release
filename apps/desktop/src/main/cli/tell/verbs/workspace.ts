@@ -169,6 +169,7 @@ async function closeWorkspace(
 			unsavedEditors: command.discardUnsaved,
 		},
 		by: {
+			kind: "asker",
 			caller: call.caller,
 			permitted: async () => {
 				const { agents } = call.workspace(workspace.id);
@@ -209,11 +210,11 @@ async function closeWorkspace(
 		);
 	const after = ports.workspaces();
 	const next = after.find((each) => each.selected);
-	const agents = workspace.agents.map((agent) => agent.id);
+	const agentIds = workspace.agents.map((agent) => agent.id);
 	const facts = [
-		agents.length === 0
+		agentIds.length === 0
 			? undefined
-			: `エージェント ${String(agents.length)} 体を止めました (${workspace.agents.map((agent) => agent.name).join(", ")})`,
+			: `エージェント ${String(agentIds.length)} 体を止めました (${workspace.agents.map((agent) => agent.name).join(", ")})`,
 		closed.busyTerminalProcesses === 0
 			? undefined
 			: `ターミナルの実行中のプロセス ${String(closed.busyTerminalProcesses)} 個を終えました`,
@@ -235,7 +236,7 @@ async function closeWorkspace(
 			workspaceId: workspace.id,
 			closed: true,
 			worktree: closed.worktree,
-			stoppedAgents: agents,
+			stoppedAgents: agentIds,
 			busyTerminalProcesses: closed.busyTerminalProcesses,
 			discarded: closed.discarded,
 			wasSelected: workspace.selected,

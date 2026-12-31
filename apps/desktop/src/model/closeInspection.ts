@@ -294,11 +294,11 @@ export interface CloseInspectionProjection extends CloseInspectionInputs {
 }
 
 export function closeInspectionProjection(
-  workspace: WorkspaceId,
+  workspaceId: WorkspaceId,
   workspaceLabel: string,
   inputs: CloseInspectionInputs,
 ): CloseInspectionProjection {
-  return { workspaceId: workspace, workspaceLabel, ...inputs };
+  return { workspaceId, workspaceLabel, ...inputs };
 }
 
 export function looseCommitsWords(count: number): string {

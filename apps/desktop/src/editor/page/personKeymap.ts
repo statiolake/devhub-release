@@ -64,18 +64,22 @@ function placeBindings(place: PagePlaceName): readonly Binding[] {
   return placeTable(defaultBindings(hostPlatform()), [], place);
 }
 
-/** `"prefix"`: `typed` begins a binding's keys. */
+type PlaceFound =
+  | { readonly kind: "binding"; readonly binding: Binding }
+  /** `typed` begins a binding's keys. */
+  | { readonly kind: "prefix" };
+
 export function lookupPlace(
   place: PagePlaceName,
   typed: readonly Key[],
-): Binding | "prefix" | undefined {
+): PlaceFound | undefined {
   let prefix = false;
   for (const binding of placeBindings(place)) {
     const how = typedOf(binding.keys, typed);
-    if (how === "all") return binding;
+    if (how === "all") return { kind: "binding", binding };
     if (how === "beginning") prefix = true;
   }
-  return prefix ? "prefix" : undefined;
+  return prefix ? { kind: "prefix" } : undefined;
 }
 
 /**
@@ -91,9 +95,9 @@ export function placeCommandOfKey<P extends PagePlaceName>(
   key: Key,
 ): PageCommandIds[P] | undefined {
   const found = lookupPlace(place, [key]);
-  return found === undefined || found === "prefix"
-    ? undefined
-    : boundPageCommandId(place, found.command);
+  return found?.kind === "binding"
+    ? boundPageCommandId(place, found.binding.command)
+    : undefined;
 }
 
 /** Undefined: the key is the page's own. */

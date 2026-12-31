@@ -41,7 +41,7 @@ describe("the pickers from normal mode", () => {
       expect(
         session.effects.filter((effect) => effect.type === "writeBuffer"),
         platform,
-      ).toEqual([{ type: "writeBuffer", buffer: 1, force: false }]);
+      ).toEqual([{ type: "writeBuffer", bufferId: 1, force: false }]);
     }
   });
 

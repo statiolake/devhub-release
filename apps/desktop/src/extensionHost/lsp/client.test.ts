@@ -162,9 +162,9 @@ function clientOf(given: Given, options: Partial<LspClientOptions> = {}) {
 }
 
 /** A page of `client`, applying every edit it is given; `workspace` as the UI host is told it. */
-function pageOn(client: LspClient, workspace?: WorkspaceId) {
+function pageOn(client: LspClient, workspaceId?: WorkspaceId) {
   const [a, b] = channelPair();
-  client.attachPage(quiet(a, "host"), workspace);
+  client.attachPage(quiet(a, "host"), workspaceId);
   const page = quiet(b, "page");
   const heard: Heard[] = [];
   for (const method of [
@@ -403,6 +403,7 @@ describe("the LSP client", () => {
     // Its `weird` token is dropped: `function` is 12, `variable` 8, `readonly`
     // bit 0.
     expect(await ask(page, "semanticTokens", {})).toEqual({
+      kind: "whole",
       resultId: expect.any(String) as string,
       data: [0, 0, 7, 12, 0, 0, 10, 1, 8, 1],
     });
@@ -554,6 +555,7 @@ describe("the LSP client", () => {
       }),
     ).toEqual([
       {
+        kind: "edit",
         file: { on: "machine", path: file },
         version: 7,
         edits: [{ range: line(1, 5), text: "start" }],
@@ -581,6 +583,7 @@ describe("the LSP client", () => {
             file: { on: "machine", path: join(file, "..", "made.txt") },
           },
           {
+            kind: "edit",
             file: { on: "machine", path: file },
             version: 8,
             edits: [
@@ -1650,7 +1653,7 @@ describe("the UI host's servers", () => {
   function uiHost(servers: HostedServer[], folders: Record<string, string>) {
     const { client } = clientOf(
       { folder: null, servers },
-      { folderOf: async (workspace) => folders[workspace] ?? null },
+      { folderOf: async (workspaceId) => folders[workspaceId] ?? null },
     );
     brokerOf(client);
     return {

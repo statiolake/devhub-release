@@ -40,7 +40,7 @@ const naming = (at: string): TasksFile => {
         suppressed: [
           {
             event: "ci_failing",
-            subject: pull,
+            cardId: pull,
             by: { kind: "escalation", id: anEscalationId(1) },
             at: 1,
           },

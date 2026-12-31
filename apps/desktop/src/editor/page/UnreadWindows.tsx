@@ -28,10 +28,10 @@ export function UnreadWindows({
       {(m) => (
         <Unread
           // Another file is another wait.
-          key={m.buffer}
+          key={m.bufferId}
           controller={controller}
-          window={m.window}
-          buffer={m.buffer}
+          windowId={m.windowId}
+          bufferId={m.bufferId}
         />
       )}
     </OverWindows>
@@ -40,8 +40,8 @@ export function UnreadWindows({
 
 export function Unread({
   controller,
-  window,
-  buffer,
+  windowId: window,
+  bufferId: buffer,
 }: ShownBuffer & { readonly controller: EditorController }) {
   const unopened = controller.unopened(buffer);
   if (unopened === undefined && !controller.beingRead(buffer)) return null;

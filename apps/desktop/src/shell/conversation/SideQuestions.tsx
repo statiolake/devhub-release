@@ -62,7 +62,7 @@ export function asideRow(asides: readonly Aside[]): BackgroundRow | undefined {
     phase: open === undefined ? "done" : "running",
     mark: workMark(open === undefined ? "succeeded" : "running"),
     since: open?.at,
-    call: ASIDES_PANE,
+    callId: ASIDES_PANE,
   };
 }
 

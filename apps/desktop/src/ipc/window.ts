@@ -14,14 +14,13 @@ import type {
 import { browserTab, type BrowserTabRef } from "./browser.js";
 import { call, family, nothing, push, send, state } from "./calls.js";
 import {
-	either,
 	finite,
 	flag,
+	kinds,
 	kindsOf,
 	listOf,
 	oneOf,
 	optional,
-	record,
 	recordOf,
 	type Taken,
 	takes,
@@ -125,17 +124,18 @@ export type FindAct = "open" | "next" | "previous";
  * command's key is the page's.
  */
 
-const findHere = either(
-	"what can be found here",
-	oneOf("none", "closed", "open"),
-	record({
+const findHere = kinds("kind", {
+	none: {},
+	closed: {},
+	open: {},
+	own: {
 		own: recordOf<Readonly<Record<FindAct, readonly string[]>>>({
 			open: listOf(text),
 			next: listOf(text),
 			previous: listOf(text),
 		}),
-	}),
-);
+	},
+});
 export type FindHere = Taken<typeof findHere>;
 
 /**

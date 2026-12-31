@@ -115,7 +115,7 @@ export interface MotionSpec extends Keyed {
     ctx: MotionContext,
     cursor: Cursor,
     count: number,
-  ): Pos | MotionResult | undefined;
+  ): MotionResult | undefined;
 }
 
 export interface TextObjectSpec extends Keyed {
@@ -318,6 +318,10 @@ function keyOf(entry: Entry): string {
       return entry.id;
   }
 }
+
+/** A motion that is a place and nothing more; none: it fails at that cursor. */
+export const landsOn = (pos: Pos | undefined): MotionResult | undefined =>
+  pos === undefined ? undefined : { pos };
 
 export function defineMotion(spec: MotionSpec): MotionEntry {
   return { ...spec, kind: "motion" };

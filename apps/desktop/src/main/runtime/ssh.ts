@@ -277,6 +277,12 @@ interface Opening {
 	quiet: boolean;
 }
 
+type SilentHow =
+	/** The connection is gone. */
+	| { readonly kind: "lost" }
+	/** Of a machine that had answered so often (`MachineStanding.unanswered`). */
+	| { readonly kind: "unanswered"; readonly answers: number };
+
 class QuietlyChecked extends Error {}
 
 /** `after-sign-in`: one after a sign-in the first asked for. */
@@ -534,7 +540,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					this.#hub.failed(failure);
 					return this.run(request);
 				}
-				this.#failed(failure, code === undefined ? { answers } : "lost");
+				this.#failed(
+					failure,
+					code === undefined
+						? { kind: "unanswered", answers }
+						: { kind: "lost" },
+				);
 				// The reason names the build's missing client, not the host.
 				if (CLIENT_GONE.has(failure as object)) throw failure;
 				// A hub that went away is the connection to the host gone, which its
@@ -561,7 +572,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			result = await this.#send(this.#controlDirectory, script, request);
 		} catch (failure: unknown) {
 			ended();
-			this.#failed(failure, { answers });
+			this.#failed(failure, { kind: "unanswered", answers });
 			throw failure;
 		} finally {
 			release();
@@ -575,7 +586,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		) {
 			ended();
 			const lost = this.#lost();
-			this.#failed(lost, "lost");
+			this.#failed(lost, { kind: "lost" });
 			throw lost;
 		}
 		// The master refused, not the host: a limit DevHub cannot see from here costs
@@ -595,14 +606,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					this.lastFailure = failureText(failure.said);
 					throw failure.said;
 				}
-				this.#failed(failure, { answers });
+				this.#failed(failure, { kind: "unanswered", answers });
 				throw failure;
 			}
 		}
 		ended();
 		const refused = clientFailure(this.#host, result);
 		if (refused) {
-			this.#failed(refused, "lost");
+			this.#failed(refused, { kind: "lost" });
 			throw refused;
 		}
 		this.#standing.answered();
@@ -612,13 +623,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		return result;
 	}
 
-	/**
-	 * `lost`: the connection is gone. Otherwise there was no answer
-	 * (`MachineStanding.unanswered`).
-	 */
-	#failed(failure: unknown, how: "lost" | { readonly answers: number }): void {
+	#failed(failure: unknown, how: SilentHow): void {
 		this.lastFailure = failureText(failure);
-		if (how === "lost") this.#standing.silent("connecting");
+		if (how.kind === "lost") this.#standing.silent("connecting");
 		else this.#standing.unanswered(failure, how.answers);
 	}
 
@@ -1215,7 +1222,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					"after-sign-in",
 					cancel,
 					person,
-					{ failure: ended },
+					{ kind: "failed", failure: ended },
 					check,
 					banners.accepted,
 				);
@@ -1236,7 +1243,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				"after-sign-in",
 				cancel,
 				person,
-				{ result, said: banners.text },
+				{ kind: "exited", result, said: banners.text },
 				check,
 				banners.accepted,
 			);
@@ -1292,13 +1299,17 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		cancel: CancellationToken,
 		person: CancellationToken,
 		end:
-			| { readonly failure: unknown }
-			| { readonly result: ExecResult; readonly said: string },
+			| { readonly kind: "failed"; readonly failure: unknown }
+			| {
+					readonly kind: "exited";
+					readonly result: ExecResult;
+					readonly said: string;
+			  },
 		check: TailscaleCheck,
 		accepted = false,
 	): unknown {
 		if (cancel.isCancelled) {
-			return "failure" in end
+			return end.kind === "failed"
 				? end.failure
 				: portFailure("cancelled", {
 						technical: `the opening of ${this.#host} was let go of`,
@@ -1315,13 +1326,15 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			// Whatever ended the connection after that, it was not the sign-in, and
 			// saying it "did not finish" would be untrue.
 			const failure =
-				"failure" in end ? end.failure : this.#refused(end.result, end.said);
+				end.kind === "failed"
+					? end.failure
+					: this.#refused(end.result, end.said);
 			console.warn(
 				`[devhub] ${this.id}: Tailscale let the sign-in through, and then ` +
 					`the connection ended (${failureWithoutLinks(failure)}); ${OPENED_AGAIN}`,
 			);
 			return this.#openFailed(failure);
-		} else if ("failure" in end) {
+		} else if (end.kind === "failed") {
 			if (!isTimedOut(end.failure)) {
 				console.warn(
 					`${waiting} failed (${failureWithoutLinks(end.failure)}); ${OPENED_AGAIN}`,
@@ -1392,7 +1405,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				"hold",
 				cancel,
 				person,
-				{ failure: timedOut ? this.#openTimedOut() : failure },
+				{ kind: "failed", failure: timedOut ? this.#openTimedOut() : failure },
 				check ?? { said: "" },
 				banners.accepted,
 			);
@@ -1418,7 +1431,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			"hold",
 			cancel,
 			person,
-			{ result, said: banners.text },
+			{ kind: "exited", result, said: banners.text },
 			check,
 			banners.accepted,
 		);
@@ -1452,7 +1465,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	}
 
 	#openFailed(failure: unknown): unknown {
-		this.#failed(failure, "lost");
+		this.#failed(failure, { kind: "lost" });
 		return this.#standing.refusal ?? failure;
 	}
 
@@ -1800,7 +1813,10 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			this.#prepared = undefined;
 			const gone = sshClientGone(this.#ssh.path);
 			CLIENT_GONE.add(gone);
-			this.#failed(gone, { answers: this.#standing.answers });
+			this.#failed(gone, {
+				kind: "unanswered",
+				answers: this.#standing.answers,
+			});
 			throw gone;
 		}
 	}

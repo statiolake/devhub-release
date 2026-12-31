@@ -287,7 +287,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       fireEvent.click(
         document.querySelector(`[data-task-id="${aTaskId(9)}"]`)!,
       );
-      expect(emphasized()).toEqual(["9"]);
+      expect(emphasized()).toEqual([aTaskId(9)]);
       fireEvent.click(
         document.querySelector(`[data-task-id="${aTaskId(9)}"]`)!,
       );
@@ -295,7 +295,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       fireEvent.click(
         document.querySelector(`[data-task-id="${aTaskId(2)}"]`)!,
       );
-      expect(emphasized()).toEqual(["2"]);
+      expect(emphasized()).toEqual([aTaskId(2)]);
     } finally {
       rect.mockRestore();
     }
@@ -420,8 +420,8 @@ describe("a question, drawn as the conversation draws a message", () => {
       lessMotion();
       // Only when the test says.
       let settleLeave: (outcome: unknown) => void = () => undefined;
-      const dispatch = vi.fn((intent: { type: string }) =>
-        intent.type === "leave_orchestrator_view"
+      const dispatch = vi.fn((intent: { kind: string }) =>
+        intent.kind === "leave_orchestrator_view"
           ? new Promise((resolve) => {
               settleLeave = resolve;
             })
@@ -529,7 +529,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     const left = (dispatch: ReturnType<typeof vi.fn>) =>
       dispatch.mock.calls.filter(
         ([intent]) =>
-          (intent as { type: string }).type === "leave_orchestrator_view",
+          (intent as { kind: string }).kind === "leave_orchestrator_view",
       );
 
     it("opens another node's popover in place of the first, and Esc closes it with one word", () => {
@@ -587,7 +587,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       expect(screen.getByRole("dialog")).toHaveAccessibleName(/%9/u);
       expect(dispatch).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          type: "show_orchestrator_view",
+          kind: "show_orchestrator_view",
           view: { kind: "graph", popover: aNode("t9") },
         }),
       );
@@ -671,12 +671,12 @@ describe("a question, drawn as the conversation draws a message", () => {
       await settle();
       // Back could land on the popover this one was moved to from.
       expect(dispatch).not.toHaveBeenCalledWith(
-        expect.objectContaining({ type: "leave_orchestrator_view" }),
+        expect.objectContaining({ kind: "leave_orchestrator_view" }),
       );
       // It never comes back as the model's order, which would close the popover
       // opened next.
       expect(dispatch).toHaveBeenLastCalledWith({
-        type: "show_orchestrator_view",
+        kind: "show_orchestrator_view",
         view: { kind: "graph" },
       });
       rect.mockRestore();

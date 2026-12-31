@@ -17,7 +17,7 @@ export type EnginePort = EventPort<EngineToPage>;
 
 interface Page {
 	readonly port: EnginePort;
-	readonly agents: Set<AgentId>;
+	readonly agentIds: Set<AgentId>;
 	queued: [AgentId, number, ConversationEvent][];
 }
 
@@ -42,7 +42,7 @@ export class EnginePages {
 	}
 
 	add(enginePage: number, port: EnginePort): void {
-		const page: Page = { port, agents: new Set(), queued: [] };
+		const page: Page = { port, agentIds: new Set(), queued: [] };
 		this.#pages.set(enginePage, page);
 		port.on("message", ({ data }) => {
 			this.#fromPage(enginePage, page, data as PageToEngine);
@@ -77,7 +77,7 @@ export class EnginePages {
 					// Subscribed as the snapshot is taken: no event falls between. What
 					// it holds already goes before it: after it, only what is newer.
 					this.#flush(enginePage);
-					page.agents.add(agentId);
+					page.agentIds.add(agentId);
 					const { transcript, revision } = conversation.snapshot();
 					page.port.postMessage({
 						type: "attached",
@@ -107,11 +107,11 @@ export class EnginePages {
 				page.port.postMessage({
 					type: "still-followed",
 					rid: message.rid,
-					followed: page.agents.has(agentId),
+					followed: page.agentIds.has(agentId),
 				});
 				return;
 			case "detach":
-				page.agents.delete(agentId);
+				page.agentIds.delete(agentId);
 				return;
 		}
 	}
@@ -122,12 +122,12 @@ export class EnginePages {
 	}
 
 	closed(agentId: AgentId): void {
-		for (const page of this.#pages.values()) page.agents.delete(agentId);
+		for (const page of this.#pages.values()) page.agentIds.delete(agentId);
 	}
 
 	publish(agentId: AgentId, revision: number, event: ConversationEvent): void {
 		for (const [enginePage, page] of this.#pages) {
-			if (!page.agents.has(agentId)) continue;
+			if (!page.agentIds.has(agentId)) continue;
 			if (page.queued.length === 0)
 				this.#options.defer(() => this.#flush(enginePage));
 			page.queued.push([agentId, revision, event]);

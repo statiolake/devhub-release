@@ -273,7 +273,7 @@ export const noPickers: PickerPort = {
 /**
  * DevHub's quick pick as a command waits for it (`rename`'s name,
  * `codeAction`'s actions): each answers `undefined` when the person cancels. A
- * command waits with `awaitResult(…, { deadlineMs: "person" })`.
+ * command waits with `awaitResult(…, { deadline: { kind: "person" } })`.
  */
 export interface Prompts {
   /** Answers the index of the row chosen. */

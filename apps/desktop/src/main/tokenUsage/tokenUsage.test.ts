@@ -135,11 +135,20 @@ function serviceOn(
 	} = {},
 ): TokenUsageService {
 	const sources: TokenSource[] = [
-		{ root: { machine: THIS_MACHINE, cli: "claude", root: CLAUDE }, machine },
-		{ root: { machine: THIS_MACHINE, cli: "codex", root: CODEX }, machine },
+		{
+			kind: "read" as const,
+			root: { machine: THIS_MACHINE, cli: "claude", root: CLAUDE },
+			machine,
+		},
+		{
+			kind: "read" as const,
+			root: { machine: THIS_MACHINE, cli: "codex", root: CODEX },
+			machine,
+		},
 		...(options.remote
 			? [
 					{
+						kind: "read" as const,
 						root: {
 							machine: machineOfHost("box"),
 							cli: "claude" as const,
@@ -549,7 +558,7 @@ describe("the store", () => {
 		key: "msg_1",
 		at: NOW,
 		model: "claude-opus-5-5",
-		session: SESSION,
+		sessionId: SESSION,
 		counts: {
 			input: 10,
 			output: 1,

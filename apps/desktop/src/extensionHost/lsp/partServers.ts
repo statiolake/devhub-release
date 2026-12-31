@@ -3,7 +3,7 @@
  * (`docs/language-servers.md`, "A part talks to its own servers").
  */
 
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { limitLength } from "../../model/amounts.js";
 import { PART_START_MS } from "../../ipc/extensionCommands.js";

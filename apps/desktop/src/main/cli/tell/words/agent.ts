@@ -1,3 +1,4 @@
+import type { RunsOn } from "../../../../model/agentModel.js";
 import { isClosing } from "../../../../model/close.js";
 import { SETTINGS_FILE_NAME } from "../../../../model/workspaceSettings.js";
 import type { StatusTaskRef } from "../../../orchestrator/boardWire.js";
@@ -128,6 +129,9 @@ export interface TellAgentStatus {
 	readonly model: string | null;
 	readonly chosenModel: string | null;
 	readonly profileModel: string | null;
+	readonly effort: string | null;
+	readonly chosenEffort: string | null;
+	readonly profileEffort: string | null;
 	/**
 	 * Null while no orchestrator service reads it. Its whole state is `status`'s
 	 * to say.
@@ -223,21 +227,22 @@ export function metaWords(
 }
 
 /**
- * Where the model came from, as far as it is known: the arguments cannot tell a
- * profile's from `[agents.<cli>]`'s default or a resumed session's once the
- * profile changed.
+ * Where the model or the effort came from, as far as it is known: the arguments
+ * cannot tell a profile's from `[agents.<cli>]`'s default or a resumed session's
+ * once the profile changed.
  */
-function modelLine(
-	model: string | null,
+function runsOnLine(
+	which: keyof RunsOn,
+	now: string | null,
 	chosen: string | null,
 	profile: string | null,
 ): string {
-	if (model === null)
-		return `CLI 自身の既定 (引数で指定なし。いまのプロファイルの値: ${String(profile)})`;
-	if (chosen === model)
-		return `${model} (開始時に --model で、プロファイルの ${profile ?? "なし"} に代えて選んだもの)`;
-	if (model === profile) return `${model} (プロファイルのもの)`;
-	return `${model} (開始時の指定: 当時のプロファイル、DevHub の既定 (${SETTINGS_FILE_NAME} の [agents]) か再開したセッションのもの。いまのプロファイルは ${profile ?? "なし"}、--model の指定なし)`;
+	if (now === null)
+		return `セッションのもの (開始時の指定なし。いまのプロファイルの値: ${profile ?? "なし"})`;
+	if (chosen === now)
+		return `${now} (開始時に --${which} で、プロファイルの ${profile ?? "なし"} に代えて選んだもの)`;
+	if (now === profile) return `${now} (プロファイルのもの)`;
+	return `${now} (開始時の指定: 当時のプロファイル、DevHub の既定 (${SETTINGS_FILE_NAME} の [agents]) か再開したセッションのもの。いまのプロファイルは ${profile ?? "なし"}、--${which} の指定なし)`;
 }
 
 export function statusFor(since: string, now: number): string {
@@ -256,7 +261,12 @@ export function statusLines(state: TellAgentStatus, now: number): string[] {
 		...(state.model === null && state.profileModel === null
 			? []
 			: [
-					`model     ${modelLine(state.model, state.chosenModel, state.profileModel)}`,
+					`model     ${runsOnLine("model", state.model, state.chosenModel, state.profileModel)}`,
+				]),
+		...(state.effort === null && state.profileEffort === null
+			? []
+			: [
+					`effort    ${runsOnLine("effort", state.effort, state.chosenEffort, state.profileEffort)}`,
 				]),
 		...(state.managed ? ["managed   yes: Orchestrator の管理下"] : []),
 		...(state.invariant === null || state.invariant.needsAction === null
@@ -357,7 +367,7 @@ export function invariantOf(
 	agent: AgentInTasks | undefined,
 ): TellAgentStatus["invariant"] {
 	if (agent === undefined) return null;
-	const { needs, task } = agent;
+	const { needs, taskId: task } = agent;
 	return {
 		settled: needs === undefined,
 		needsAction: needs === undefined ? null : STATE_KINDS[needs.type],
@@ -380,8 +390,19 @@ export function runsWell(holder: Agent | undefined): holder is Agent {
 }
 
 /** Put after an agent's profile; empty for the CLI's own default. */
-export const onModel = (model: string | undefined): string =>
-	model === undefined ? "" : `、モデル ${model}`;
+export const runsOnWords = ({ model, effort }: RunsOn): string =>
+	`${model === undefined ? "" : `、モデル ${model}`}${effort === undefined ? "" : `、effort ${effort}`}`;
+
+/** In the middle of a sentence; empty for neither. */
+export const runsOnSaid = ({ model, effort }: RunsOn): string =>
+	[
+		...(model === undefined ? [] : [`モデル ${model} `]),
+		...(effort === undefined ? [] : [` effort ${effort} `]),
+	].join("と");
+
+/** What was not carried over, as an answer's JSON has it; nothing for neither. */
+export const droppedData = (dropped: RunsOn): { readonly dropped?: RunsOn } =>
+	Object.keys(dropped).length === 0 ? {} : { dropped };
 
 /**
  * Which agent `%T` named (the task's member) and which others the task has,
@@ -417,10 +438,10 @@ export function switchedConversation(
 }
 
 export function sessionHeldWords(
-	session: SessionId,
+	sessionId: SessionId,
 	holder: Pick<Agent, "id" | "name">,
 ): string {
-	return `セッション ${session} はエージェント ${nameAndId(holder.name, holder.id)} が開いているので、もう 1 つは始めませんでした。話しかけるには ${sendLine(holder.id)} を使ってください。`;
+	return `セッション ${sessionId} はエージェント ${nameAndId(holder.name, holder.id)} が開いているので、もう 1 つは始めませんでした。話しかけるには ${sendLine(holder.id)} を使ってください。`;
 }
 
 export const carriesMeta = (

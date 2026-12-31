@@ -3,8 +3,8 @@ import { PASTE_CHUNK, sendsFor, tmuxKey } from "./input.js";
 
 describe("a key for a terminal, as tmux takes it", () => {
 	it("is its character, or tmux's name with its modifiers", () => {
-		expect(tmuxKey(";")).toEqual({ literal: ";" });
-		expect(tmuxKey(" ")).toEqual({ literal: " " });
+		expect(tmuxKey(";")).toEqual({ kind: "literal", text: ";" });
+		expect(tmuxKey(" ")).toEqual({ kind: "literal", text: " " });
 		for (const [key, name] of [
 			["<C-Space>", "C-Space"],
 			["<C-c>", "C-c"],
@@ -18,11 +18,11 @@ describe("a key for a terminal, as tmux takes it", () => {
 			["<PageDown>", "NPage"],
 			["<S-F5>", "S-F5"],
 		] as const)
-			expect(tmuxKey(key), key).toEqual({ name });
+			expect(tmuxKey(key), key).toEqual({ kind: "named", name });
 	});
 
 	it("is the capital under Meta with Shift, which tmux would send as the small letter", () => {
-		expect(tmuxKey("<M-S-x>")).toEqual({ name: "M-X" });
+		expect(tmuxKey("<M-S-x>")).toEqual({ kind: "named", name: "M-X" });
 	});
 
 	it("is refused, by its name, when a terminal has none", () => {

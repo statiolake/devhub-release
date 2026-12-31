@@ -64,7 +64,7 @@ function runtime(overrides: {
   return new TmuxTerminalRuntime({
     owner: OWNER,
     historyLines: () => 2000,
-    named: () => ({ workspaces: new Set(), agents: new Set() }),
+    named: () => ({ workspaceIds: new Set(), agentIds: new Set() }),
     context: {
       home: root,
       environment: overrides.environment ?? { PATH: "/usr/bin:/bin" },

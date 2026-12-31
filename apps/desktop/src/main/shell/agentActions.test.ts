@@ -185,13 +185,13 @@ describe("an action pressed", () => {
 		],
 		["an action the settings do not name", AGENT, "other", "`other`"],
 		["one turned off", AGENT, "off", "`off`"],
-	])("is refused in words for %s", async (_, agent, id, words) => {
+	])("is refused in words for %s", async (_, agentId, id, words) => {
 		const { agentActions, queued } = world([
 			action("tidy"),
 			action("off", { enabled: false }),
 		]);
 		const refused: unknown = await agentActions
-			.run(agent, id)
+			.run(agentId, id)
 			.catch((error: unknown) => error);
 		expect(failureText(refused)).toContain(words);
 		expect(queued).toEqual([]);

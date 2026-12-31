@@ -1,6 +1,6 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { Clock } from "../../model/clock.js";
-import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
+import type { PickAnswer, QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { PersonsAct } from "./personsAct.js";
 import { Questions, type QuestionWindow } from "./questions.js";
 
@@ -10,12 +10,12 @@ export const anAct = (theirs = true): PersonsAct => ({
 });
 
 /**
- * What the person does with each question they see, as the quick pick says it
- * (the row's index, the text typed, -1 to close it); absent, nothing is ever
+ * What the person does with each question they see, as the quick pick says it;
+ * absent, nothing is ever
  * answered there.
  */
 export function questionsFor(
-	answer?: (question: QuickPickRequestWire) => Promise<number | string>,
+	answer?: (question: QuickPickRequestWire) => Promise<PickAnswer>,
 	clock?: Clock,
 ) {
 	/** As the window drew each, the rows that came later too. */

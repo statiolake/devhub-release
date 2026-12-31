@@ -229,7 +229,7 @@ describe("the requests heard", () => {
 		key: "m1",
 		at: 7,
 		model: "claude-example-1",
-		session: SESSION,
+		sessionId: SESSION,
 		counts: {
 			input: 10,
 			output: 3,
@@ -878,11 +878,11 @@ describe("the captured session", () => {
 		});
 		const [request] = adapter.transcript.requests;
 		const bash = adapter.transcript.entries.find(
-			(entry) => entry.id === request?.entry,
+			(entry) => entry.id === request?.entryId,
 		) as ToolEntry;
 		expect(bash).toMatchObject({
 			tool: "Bash",
-			parent: agent.id,
+			parentId: agent.id,
 			status: "running",
 		});
 		expect(request?.choices.map((choice) => choice.id)).toContain("allow");
@@ -1356,7 +1356,7 @@ describe("going on with another session (/resume)", () => {
 		const step = adapter.received(switched!);
 		expect(step.events).toContainEqual({
 			kind: "session-switched",
-			session: OTHER,
+			sessionId: OTHER,
 		});
 		expect(adapter.transcript.entries).toEqual([]);
 		expect(adapter.transcript.session.sessionId).toBe(OTHER);

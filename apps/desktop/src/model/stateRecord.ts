@@ -4,7 +4,7 @@
  */
 
 import { isOrdinal } from "./agent.js";
-import { modelOf } from "./agentModel.js";
+import { startedOn } from "./agentModel.js";
 import { cliSession, readMeta } from "./sessionMeta.js";
 import { isValidSocketName } from "./configTables/runtimes.js";
 import { AGENT_PROFILE_KINDS } from "./agentProfile.js";
@@ -49,6 +49,7 @@ import {
   readAs,
   type ReadBy,
   profileId,
+  effortName,
   modelName,
 } from "./stateReading.js";
 import { landedIn } from "./sidebarOrder.js";
@@ -94,7 +95,8 @@ const WHAT_WAS_SELECTED = "選んでいたもの";
  *   `selected_path`; `split` (2); `tmux.transition`.
  * - 24: `workspaces[].panes`, the pages and their layout by ids of their own,
  *   in place of `terminal_layout`, which is not read: what it named had no such
- *   ids. A closed page's `kind`, in place of `of`.
+ *   ids. A closed page's `kind`, in place of `of`, and a `kind` of where the
+ *   Smart Buttons are.
  *
  * `session_names`, which a file may have still, is `session-meta.json`'s now
  * and is taken there before the first write without it (`namesToTake`).
@@ -118,6 +120,7 @@ const agentAsk = record({
   extra_args: optional(listOf(text)),
   resume: optional(cliSession),
   model: optional(record({ name: modelName, chosen: yesOrNo })),
+  effort: optional(record({ name: effortName, chosen: yesOrNo })),
 });
 export type AgentAskRecord = ReadBy<typeof agentAsk>;
 
@@ -139,6 +142,7 @@ const agentFields = record({
    */
   profile_secret_env: optional(mapOf(text)),
   profile_chosen_model: optional(modelName),
+  profile_chosen_effort: optional(effortName),
   profile_bare: optional(yesOrNo),
   ordinal: checked(number, isOrdinal, "a non-zero whole number"),
   /** The name a person gave it (`Agent.givenName`). */
@@ -172,9 +176,19 @@ const agent = checkedUnsaid(
     "started from a program, its arguments and its environment (profile_command, profile_args, profile_env)",
   ),
   // One whose two disagree was not written by this code.
-  ({ profile_chosen_model: chosen, profile_args: args }) =>
-    chosen === undefined || (args !== undefined && modelOf(args) === chosen),
-  "started on the model it says was chosen (profile_chosen_model)",
+  ({
+    profile_kind: kind,
+    profile_args: args = [],
+    profile_chosen_model: model,
+    profile_chosen_effort: effort,
+  }) => {
+    const on = startedOn({ kind, args });
+    return (
+      (model === undefined || on.model === model) &&
+      (effort === undefined || on.effort === effort)
+    );
+  },
+  "started on what it says was chosen (profile_chosen_model, profile_chosen_effort)",
 );
 export type AgentStateRecord = ReadBy<typeof agent>;
 
@@ -466,7 +480,7 @@ function onlyOnce(
   };
   const ids = new Set<WorkspaceId>();
   const places = new Set<string>();
-  const agents = new Set<AgentId>();
+  const agentIds = new Set<AgentId>();
   return workspaces.flatMap((one) => {
     const what = workspaceCalled(one);
     const id = one.workspace_id;
@@ -483,14 +497,14 @@ function onlyOnce(
     places.add(place);
     const kept = one.agents.filter((each) => {
       const name = agentCalled(each);
-      if (agents.has(each.agent_id))
+      if (agentIds.has(each.agent_id))
         return drop(name, `two Agents have one identity (${each.agent_id})`);
       if (each.workspace_id !== id)
         return drop(
           name,
           `an Agent under Workspace ${id} says it is another's`,
         );
-      agents.add(each.agent_id);
+      agentIds.add(each.agent_id);
       return true;
     });
     return [{ ...one, agents: kept }];

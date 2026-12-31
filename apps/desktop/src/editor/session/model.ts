@@ -71,7 +71,7 @@ export interface Win {
   readonly id: PageId;
   /** What a person calls it (`editor:3`). */
   readonly number: number;
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   /** `#`, `CTRL-^`: the buffer this window showed before. */
   readonly alternate?: BufferId;
   /** As the page last noted them (`noteCursors`), for `cursorsFor`. */
@@ -91,24 +91,24 @@ export interface Session {
 
 export type SessionEffect =
   /** Its file read, or an empty text. */
-  | { readonly type: "loadBuffer"; readonly buffer: BufferId }
+  | { readonly type: "loadBuffer"; readonly bufferId: BufferId }
   /** `discard`: it was modified, and its changes are dropped. */
   | {
       readonly type: "unloadBuffer";
-      readonly buffer: BufferId;
+      readonly bufferId: BufferId;
       readonly discard: boolean;
     }
   /** After its unload: what is kept for it goes. */
-  | { readonly type: "wipeBuffer"; readonly buffer: BufferId }
+  | { readonly type: "wipeBuffer"; readonly bufferId: BufferId }
   /**
    * `from`: the window it was split from, whose view state the new one copies.
    */
   | {
       readonly type: "openWindow";
-      readonly window: PageId;
+      readonly windowId: PageId;
       readonly from?: PageId;
     }
-  | { readonly type: "closeWindow"; readonly window: PageId }
+  | { readonly type: "closeWindow"; readonly windowId: PageId }
   /** `pane …`'s words. */
   | { readonly type: "pane"; readonly words: readonly string[] }
   /**
@@ -116,7 +116,7 @@ export type SessionEffect =
    */
   | {
       readonly type: "writeBuffer";
-      readonly buffer: BufferId;
+      readonly bufferId: BufferId;
       readonly force: boolean;
     }
   /**
@@ -128,15 +128,15 @@ export type SessionEffect =
    */
   | {
       readonly type: "placeCursor";
-      readonly buffer: BufferId;
-      readonly window?: PageId;
+      readonly bufferId: BufferId;
+      readonly windowId?: PageId;
       readonly at: Pos;
       readonly to?: Pos;
     }
   /** As one undo step: the changes are one `u` away. */
   | ({ readonly type: "reloadBuffer" } & FileReload)
   /** An output run again: the buffer's model takes `list.text`. */
-  | { readonly type: "listText"; readonly buffer: BufferId }
+  | { readonly type: "listText"; readonly bufferId: BufferId }
   /**
    * What `BufferFiles.writeElsewhere` carries out. No `spans`: all of it, as
    * `:w` writes it. An append is checked against what it read. `rename`: the
@@ -144,7 +144,7 @@ export type SessionEffect =
    */
   | {
       readonly type: "writeFile";
-      readonly buffer: BufferId;
+      readonly bufferId: BufferId;
       readonly path: string;
       readonly spans?: readonly LineSpan[];
       readonly append: boolean;
@@ -157,7 +157,7 @@ export type SessionEffect =
    */
   | {
       readonly type: "readFileInto";
-      readonly buffer: BufferId;
+      readonly bufferId: BufferId;
       readonly path: string;
       readonly after: readonly number[];
     }
@@ -168,24 +168,24 @@ export type SessionEffect =
 
 /** What lets go of a buffer's text, or takes its file's over it; `force` as the command had it (`!`). */
 export type WaitingCommand = { readonly force: boolean } & (
-  | { readonly kind: "closeWindow"; readonly window: PageId }
+  | { readonly kind: "closeWindow"; readonly windowId: PageId }
   | { readonly kind: "closeAll" }
   | {
       readonly kind: "delete";
-      readonly buffer: BufferId;
+      readonly bufferId: BufferId;
       readonly wipe: boolean;
     }
   | ({ readonly kind: "reload" } & FileReload)
 );
 
 export interface FileReload {
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   /** `:reopen`: read in this encoding, not the one found. */
   readonly encoding?: TextEncoding;
 }
 
 export interface UnsavedLoss {
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
   /** The buffer closed, or its file read again over them. */
   readonly by: "close" | "reopen";
 }
@@ -220,14 +220,14 @@ export function failed(session: Session, error: EditorError): SessionStep {
  */
 export function failedUnsaved(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   by: UnsavedLoss["by"],
   code: UnsavedCode = "E37",
 ): SessionStep {
-  const name = bufferName(session, bufferOf(session, buffer));
+  const name = bufferName(session, bufferOf(session, bufferId));
   return {
     ...failed(session, unsavedRefusal(name, code)),
-    unsaved: { buffer, by },
+    unsaved: { bufferId, by },
   };
 }
 
@@ -266,17 +266,17 @@ export function currentWindowId(session: Session): PageId {
 }
 
 /** The selector of its place. */
-export function paneOf(window: PageId): string {
-  return `editor:${window}`;
+export function paneOf(windowId: PageId): string {
+  return `editor:${windowId}`;
 }
 
 export function pane(...words: string[]): SessionEffect {
   return { type: "pane", words };
 }
 
-export function windowOf(session: Session, window: PageId): Win {
-  const win = session.windows.get(window);
-  if (!win) throw new Error(`session: there is no window ${window}`);
+export function windowOf(session: Session, windowId: PageId): Win {
+  const win = session.windows.get(windowId);
+  if (!win) throw new Error(`session: there is no window ${windowId}`);
   return win;
 }
 
@@ -291,22 +291,25 @@ export function currentWindowIfAny(session: Session): Win | undefined {
     : session.windows.get(session.current);
 }
 
-export function bufferOf(session: Session, buffer: BufferId): BufferEntry {
-  const entry = session.buffers.get(buffer);
-  if (!entry) throw new Error(`session: there is no buffer ${String(buffer)}`);
+export function bufferOf(session: Session, bufferId: BufferId): BufferEntry {
+  const entry = session.buffers.get(bufferId);
+  if (!entry)
+    throw new Error(`session: there is no buffer ${String(bufferId)}`);
   return entry;
 }
 
 /** The one the keys go to. */
 export function windowShowing(
   session: Session,
-  buffer: BufferId | undefined,
+  bufferId: BufferId | undefined,
 ): PageId | undefined {
-  return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];
+  return bufferId === undefined
+    ? undefined
+    : windowsShowing(session, bufferId)[0];
 }
 
-export function bufferIn(session: Session, window: PageId): BufferEntry {
-  return bufferOf(session, windowOf(session, window).buffer);
+export function bufferIn(session: Session, windowId: PageId): BufferEntry {
+  return bufferOf(session, windowOf(session, windowId).bufferId);
 }
 
 export function currentBuffer(session: Session): BufferEntry {
@@ -314,9 +317,9 @@ export function currentBuffer(session: Session): BufferEntry {
 }
 
 /** The current one first, then the others as they were made. */
-export function windowsShowing(session: Session, buffer: BufferId): PageId[] {
+export function windowsShowing(session: Session, bufferId: BufferId): PageId[] {
   const shows = [...session.windows.values()]
-    .filter((win) => win.buffer === buffer)
+    .filter((win) => win.bufferId === bufferId)
     .map((win) => win.id);
   const current = session.current;
   return current !== undefined && shows.includes(current)
@@ -324,9 +327,9 @@ export function windowsShowing(session: Session, buffer: BufferId): PageId[] {
     : shows;
 }
 
-export function isShown(session: Session, buffer: BufferId): boolean {
+export function isShown(session: Session, bufferId: BufferId): boolean {
   for (const win of session.windows.values()) {
-    if (win.buffer === buffer) return true;
+    if (win.bufferId === bufferId) return true;
   }
   return false;
 }
@@ -338,23 +341,23 @@ export function isShown(session: Session, buffer: BufferId): boolean {
  */
 export function cursorsFor(
   session: Session,
-  window: PageId,
+  windowId: PageId,
 ): CursorPlaces | undefined {
-  const win = windowOf(session, window);
-  const kept = win.cursorsByBuffer.get(win.buffer);
+  const win = windowOf(session, windowId);
+  const kept = win.cursorsByBuffer.get(win.bufferId);
   if (kept) return kept;
-  const last = session.buffers.get(win.buffer)?.lastCursor;
+  const last = session.buffers.get(win.bufferId)?.lastCursor;
   return last && oneCaret(last);
 }
 
 export function withCursorsIn(
   win: Win,
-  buffer: BufferId,
+  bufferId: BufferId,
   cursors: CursorPlaces,
 ): Win {
   return {
     ...win,
-    cursorsByBuffer: new Map(win.cursorsByBuffer).set(buffer, cursors),
+    cursorsByBuffer: new Map(win.cursorsByBuffer).set(bufferId, cursors),
   };
 }
 
@@ -387,12 +390,12 @@ function namedInCommand(
 
 export function namesOf(session: Session, home: string | undefined): NameEnv {
   const win = currentWindowIfAny(session);
-  const pathOf = (buffer: BufferId | undefined) =>
-    buffer === undefined ? undefined : namedInCommand(session, buffer);
+  const pathOf = (bufferId: BufferId | undefined) =>
+    bufferId === undefined ? undefined : namedInCommand(session, bufferId);
   return {
     root: session.root,
     home,
-    current: pathOf(win?.buffer),
+    current: pathOf(win?.bufferId),
     alternate: pathOf(win?.alternate),
     ofBuffer: pathOf,
   };
@@ -403,12 +406,12 @@ export function isModified(entry: BufferEntry): boolean {
   return entry.text?.modified === true;
 }
 
-export function isLoaded(session: Session, buffer: BufferId): boolean {
-  return session.buffers.get(buffer)?.loaded === true;
+export function isLoaded(session: Session, bufferId: BufferId): boolean {
+  return session.buffers.get(bufferId)?.loaded === true;
 }
 
-export function isChangeable(session: Session, buffer: BufferId): boolean {
-  return session.buffers.get(buffer)?.readOnly !== true;
+export function isChangeable(session: Session, bufferId: BufferId): boolean {
+  return session.buffers.get(bufferId)?.readOnly !== true;
 }
 
 /** Nobody has written in it: one to take, not to keep. */
@@ -432,12 +435,12 @@ export function withWindow(session: Session, win: Win): Session {
 
 export function ensureLoaded(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   effects: SessionEffect[],
 ): Session {
-  const entry = bufferOf(session, buffer);
+  const entry = bufferOf(session, bufferId);
   if (entry.loaded) return session;
-  effects.push({ type: "loadBuffer", buffer });
+  effects.push({ type: "loadBuffer", bufferId });
   return withBuffer(session, { ...entry, loaded: true });
 }
 
@@ -447,12 +450,12 @@ export function ensureLoaded(
  */
 export function unloaded(
   session: Session,
-  buffer: BufferId,
+  bufferId: BufferId,
   effects: SessionEffect[],
 ): Session {
-  const entry = bufferOf(session, buffer);
+  const entry = bufferOf(session, bufferId);
   if (!entry.loaded) return session;
-  effects.push({ type: "unloadBuffer", buffer, discard: isModified(entry) });
+  effects.push({ type: "unloadBuffer", bufferId, discard: isModified(entry) });
   return withBuffer(session, {
     ...entry,
     loaded: false,
@@ -467,7 +470,7 @@ export function unloaded(
 /** Found there, or made. */
 export interface WithBuffer {
   readonly session: Session;
-  readonly buffer: BufferId;
+  readonly bufferId: BufferId;
 }
 
 /** One that is never written is read-only from the start. */
@@ -494,7 +497,7 @@ export function addEntry(
   });
   return {
     session: { ...added, next: { ...added.next, buffer: number + 1 } },
-    buffer: number,
+    bufferId: number,
   };
 }
 

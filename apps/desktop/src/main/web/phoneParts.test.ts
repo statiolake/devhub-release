@@ -81,7 +81,7 @@ describe("what a phone's calls run", () => {
 		// The Orchestrator that already runs is not started.
 		const model = scratchModel();
 		addRunningAgent(model, model.scratchWorkspaceId, anAgentId("a-1"), claude);
-		model.setOrchestratorAgent(anAgentId("a-1"));
+		model.setOrchestrator({ root: "/orchestrator", agentId: anAgentId("a-1") });
 		const keys: Pick<ChordHost, "ground"> = {
 			ground: () => groundOf(model),
 		};
@@ -116,8 +116,8 @@ describe("a held message a phone opens to change", () => {
 		for (const call of Object.values(PHONE_EDIT_CALLS))
 			await own.get(call.channel)!({ sender: "S1" }, agent, "p1");
 		expect(edits).toEqual([
-			["start", "p1", "phone:S1"],
-			["stop", "p1", "phone:S1"],
+			["start", "p1", { kind: "phone", sessionId: "S1" }],
+			["stop", "p1", { kind: "phone", sessionId: "S1" }],
 		]);
 	});
 });

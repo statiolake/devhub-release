@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * DevHub for a phone (`docs/web-ui.md`): the HTTP server of its page, its calls
  * and its stream.
@@ -77,8 +78,8 @@ import {
 	RENEW_WARNING_MS,
 	type WebSession,
 	type WebSessions,
-	type WebSessionId,
 } from "./webSessions.js";
+import type { WebSessionId } from "../../model/ids.js";
 import { SseWriter } from "./sseWriter.js";
 import { requestFailure } from "../pageIpc.js";
 import { isWithin } from "../../model/pathWithin.js";
@@ -172,21 +173,23 @@ function cookieOf(request: IncomingMessage): string | undefined {
 function signedInAs(
 	request: IncomingMessage,
 	sessions: WebSessions,
-): WebSession | CallRefused {
+): Result<WebSession, CallRefused> {
 	const cookie = cookieOf(request);
 	const page = request.headers[PAGE_SECRET]?.toString();
 	if (cookie !== undefined && page !== undefined) {
 		const session = sessions.check({ cookie, page });
-		if (session !== undefined) return session;
+		if (session !== undefined) return ok(session);
 	}
-	return new CallRefused(
-		NOT_SIGNED_IN,
-		cookie === undefined && page === undefined
-			? SIGN_IN_BY_CODE
-			: page === undefined
-				? `このスマートフォンのサインインには、ページだけが持つ鍵がありません（DevHub の更新や、ブラウザのデータの消去のあとに起こります）。${SCAN_ANOTHER_CODE}`
-				: // A session that ended leaves nothing behind that says how.
-					`このスマートフォンのサインインは終わっています（DevHub でサインアウトされたか、期限が切れました）。${SCAN_ANOTHER_CODE}`,
+	return refused(
+		new CallRefused(
+			NOT_SIGNED_IN,
+			cookie === undefined && page === undefined
+				? SIGN_IN_BY_CODE
+				: page === undefined
+					? `このスマートフォンのサインインには、ページだけが持つ鍵がありません（DevHub の更新や、ブラウザのデータの消去のあとに起こります）。${SCAN_ANOTHER_CODE}`
+					: // A session that ended leaves nothing behind that says how.
+						`このスマートフォンのサインインは終わっています（DevHub でサインアウトされたか、期限が切れました）。${SCAN_ANOTHER_CODE}`,
+		),
 	);
 }
 
@@ -322,7 +325,7 @@ interface Context
 	readonly openStream: (
 		request: IncomingMessage,
 		response: ServerResponse,
-		session: WebSessionId,
+		sessionId: WebSessionId,
 		has: ReadonlySet<string>,
 	) => void;
 	/** What a call that failed is answered with, as a page is told it (`requestFailure`), raised when DevHub did not expect it. */
@@ -469,7 +472,7 @@ async function route(
 			);
 		}
 		const previous = signedInAs(request, sessions);
-		if (!(previous instanceof CallRefused)) sessions.end(previous.id);
+		if (previous.kind === "ok") sessions.end(previous.value.id);
 		send(
 			response,
 			200,
@@ -489,8 +492,9 @@ async function route(
 		return;
 	}
 
-	const session = signedInAs(request, sessions);
-	if (session instanceof CallRefused) throw session;
+	const signedIn = signedInAs(request, sessions);
+	if (signedIn.kind === "refused") throw signedIn.refusal;
+	const session = signedIn.value;
 
 	if (method === "GET" && path === SESSION_AT) {
 		json(response, 200, {
@@ -544,23 +548,24 @@ async function route(
 
 async function runCall(
 	context: Context,
-	session: WebSessionId,
+	sessionId: WebSessionId,
 	call: string,
 	named: unknown,
 	args: readonly unknown[],
 ): Promise<CallReply> {
 	try {
 		const { value, asks } = await withPhoneAsks(() =>
-			runWebCall(context.handler, call, args, session, () => {
+			runWebCall(context.handler, call, args, sessionId, () => {
 				// One this sign-in opened.
 				const stream = context.streams.get(String(named));
-				if (stream === undefined || stream.session !== session)
+				if (stream === undefined || stream.sessionId !== sessionId)
 					throw askedAmiss(NO_STREAM, "The page's stream is not open.");
 				return stream;
 			}),
 		);
 		const answer: CallAnswerWire = {
-			...(value === undefined ? { state: "nothing" as const } : { value }),
+			kind: "done",
+			value,
 			...(asks.length === 0 ? {} : { asks }),
 		};
 		return { status: 200, body: wireStringify(answer) };
@@ -644,15 +649,15 @@ export async function startWebServer(
 	// A phone signed out is shown nothing more from that moment.
 	const stopEnded = options.sessions.onEnded(() => {
 		for (const stream of [...streams.values()]) stream.stands();
-		options.conversations.signedOut((session) =>
-			options.sessions.stands(session),
+		options.conversations.signedOut((sessionId) =>
+			options.sessions.stands(sessionId),
 		);
 	});
 
 	const openStream = (
 		request: IncomingMessage,
 		response: ServerResponse,
-		session: WebSessionId,
+		sessionId: WebSessionId,
 		has: ReadonlySet<string>,
 	) => {
 		response.writeHead(200, {
@@ -680,7 +685,7 @@ export async function startWebServer(
 		const closed: (() => void)[] = [];
 		const stream: Stream = {
 			id,
-			session,
+			sessionId,
 			attached: new Set(),
 			send: (channel, payloadJson, key) => {
 				writer.send(streamFrame(channel, payloadJson), key);
@@ -699,7 +704,7 @@ export async function startWebServer(
 				stream.send(STREAM_ALIVE, JSON.stringify(payload), STREAM_ALIVE);
 			},
 			stands: () => {
-				if (options.sessions.stands(session)) return true;
+				if (options.sessions.stands(sessionId)) return true;
 				stream.send(STREAM_SIGNED_OUT, "null");
 				response.end();
 				// At once, not when the connection has closed: nothing more is

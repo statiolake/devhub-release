@@ -18,7 +18,7 @@ import {
 } from "../../model/agentProfile.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId, SessionId, AgentProfileId } from "../../model/ids.js";
-import { modelOverride } from "../../model/agentModel.js";
+import { type RunsOn, runsOnOf, startedOn } from "../../model/agentModel.js";
 import {
 	givenBack,
 	hasNoneOfItsOwn,
@@ -59,12 +59,19 @@ export class SessionMetaKeeper {
 			if (!this.#swept.has(agentId)) this.#swept.set(agentId, undefined);
 	}
 
-	modelOf(agent: Agent): string | undefined {
-		if (agent.profile.kind !== "claude") return undefined;
-		return modelOverride(
-			agent.profile.args,
-			this.ports.profileArgs?.(agent.profile.id),
-		);
+	/**
+	 * What `agent` runs on over its profile's own: what its start chose, and for
+	 * Claude any model but the profile's, for a session it goes on with keeps no
+	 * other record of the one it was started on.
+	 */
+	runsOver(agent: Agent): RunsOn {
+		const { id, kind, args, chosen } = agent.profile;
+		if (kind !== "claude" || chosen.model !== undefined) return chosen;
+		const { model } = startedOn({ kind, args });
+		const own = startedOn({ kind, args: this.ports.profileArgs?.(id) ?? [] });
+		return model === undefined || model === own.model
+			? chosen
+			: { ...chosen, model };
 	}
 
 	sweep(): void {
@@ -82,7 +89,7 @@ export class SessionMetaKeeper {
 				this.#givesBack(agent, kind, resumed)
 			)
 				continue;
-			const now = signature(agent, this.modelOf(agent));
+			const now = signature(agent, this.runsOver(agent));
 			if (!this.#changed(agent, now)) continue;
 			if (agent.session !== undefined) this.#write(agent, kind, agent.session);
 		}
@@ -98,29 +105,29 @@ export class SessionMetaKeeper {
 	 * over): the Agent is given that back, and nothing is written over it. False
 	 * when it was known already.
 	 */
-	sessionNamed(agent: Agent, session: SessionId): boolean {
+	sessionNamed(agent: Agent, sessionId: SessionId): boolean {
 		const kind = cliKind(agent.profile.kind);
 		if (kind === undefined) return false;
-		if (agent.session === session) return false;
+		if (agent.session === sessionId) return false;
 		const another = agent.session !== undefined;
-		this.#runs(agent, session);
-		if (!another || !this.#givesBack(agent, kind, session))
-			this.#write(agent, kind, session);
+		this.#runs(agent, sessionId);
+		if (!another || !this.#givesBack(agent, kind, sessionId))
+			this.#write(agent, kind, sessionId);
 		return true;
 	}
 
-	closed(agent: Agent, session: SessionId | undefined): void {
+	closed(agent: Agent, sessionId: SessionId | undefined): void {
 		const kind = cliKind(agent.profile.kind);
-		if (kind === undefined || session === undefined) return;
-		this.#write(agent, kind, session);
+		if (kind === undefined || sessionId === undefined) return;
+		this.#write(agent, kind, sessionId);
 	}
 
 	/** `/resume` in a GUI Agent went on with `session`. */
-	resumedIn(agent: Agent, session: SessionId): void {
+	resumedIn(agent: Agent, sessionId: SessionId): void {
 		const kind = cliKind(agent.profile.kind);
 		if (kind === undefined) return;
-		this.#runs(agent, session);
-		this.#givesBack(agent, kind, session);
+		this.#runs(agent, sessionId);
+		this.#givesBack(agent, kind, sessionId);
 	}
 
 	#changed(agent: Agent, now: string): boolean {
@@ -133,12 +140,19 @@ export class SessionMetaKeeper {
 	 * False: there is nothing for it. A name a person gave the Agent stays its
 	 * own, and is the session's from now on.
 	 */
-	#givesBack(agent: Agent, kind: SessionNameKind, session: SessionId): boolean {
-		const given = givenBack(this.index.of({ cli: kind, session }), agent);
+	#givesBack(
+		agent: Agent,
+		kind: SessionNameKind,
+		sessionId: SessionId,
+	): boolean {
+		const given = givenBack(
+			this.index.of({ cli: kind, session: sessionId }),
+			agent,
+		);
 		if (given === undefined) return false;
-		if (agent.named) this.#write(agent, kind, session, given);
+		if (agent.named) this.#write(agent, kind, sessionId, given);
 		// Seen as it will be: having it again is no change of the Agent's own.
-		const then = signature(agent, this.modelOf(agent), given);
+		const then = signature(agent, this.runsOver(agent), given);
 		if (this.#changed(agent, then)) this.ports.giveBack(agent.id, given);
 		return true;
 	}
@@ -161,16 +175,15 @@ export class SessionMetaKeeper {
 						: {}),
 					meta: record.meta,
 					...(record.managed === true ? { managed: true } : {}),
-					...(record.model === undefined ? {} : { model: record.model }),
+					...runsOnOf(record),
 				});
 		for (const agent of this.ports.agents()) {
 			if (agent.session === undefined || agent.profile.kind !== kind) continue;
-			const model = this.modelOf(agent);
 			known.set(agent.session, {
 				name: agent.name,
 				meta: agent.meta,
 				...(agent.managed ? { managed: true } : {}),
-				...(model === undefined ? {} : { model }),
+				...this.runsOver(agent),
 				liveAgentId: agent.id,
 			});
 		}
@@ -180,7 +193,7 @@ export class SessionMetaKeeper {
 	/** One pair of a session no Agent runs now, set or, with undefined, removed. */
 	async set(
 		kind: AgentProfileKind,
-		session: SessionId,
+		sessionId: SessionId,
 		key: string,
 		value: string | undefined,
 	): Promise<AgentMeta> {
@@ -204,37 +217,36 @@ export class SessionMetaKeeper {
 				}),
 		);
 		for (const agent of this.ports.agents()) {
-			if (agent.profile.kind === cli && agent.session === session)
+			if (agent.profile.kind === cli && agent.session === sessionId)
 				throw new Refusal(
-					`session ${session} is agent ${agent.id}'s, running now: use 'agent meta ${agent.id}'.`,
+					`session ${sessionId} is agent ${agent.id}'s, running now: use 'agent meta ${agent.id}'.`,
 					"このセッションは動いているエージェントのものです。エージェントのほうで変えてください。",
 				);
 		}
-		const record = this.index.of({ cli, session });
+		const record = this.index.of({ cli, session: sessionId });
 		const meta = withMeta(record?.meta ?? NO_META, key, value);
-		this.index.remember({ ...record, kind: cli, session, meta });
+		this.index.remember({ ...record, kind: cli, session: sessionId, meta });
 		return meta;
 	}
 
-	#runs(agent: Agent, session: SessionId): void {
+	#runs(agent: Agent, sessionId: SessionId): void {
 		this.#running.set(agent.id, agent);
-		this.ports.runs(agent.id, session);
+		this.ports.runs(agent.id, sessionId);
 	}
 
 	/** `carries`: what it is being given back. */
 	#write(
 		agent: Agent,
 		kind: SessionNameKind,
-		session: SessionId,
+		sessionId: SessionId,
 		carries: Pick<GivenBack, "meta" | "managed"> = agent,
 	): void {
-		const model = this.modelOf(agent);
 		this.index.remember({
 			kind,
-			session,
+			session: sessionId,
 			meta: carries.meta,
 			...(carries.managed ? { managed: true } : {}),
-			...(model === undefined ? {} : { model }),
+			...this.runsOver(agent),
 			name: agent.name,
 			...(agent.named ? { named: true } : {}),
 		});
@@ -251,7 +263,7 @@ function cliKind(kind: AgentProfileKind): SessionNameKind | undefined {
  */
 function signature(
 	agent: Agent,
-	model: string | undefined,
+	{ model, effort }: RunsOn,
 	given?: GivenBack,
 ): string {
 	const bare = hasNoneOfItsOwn(agent);
@@ -261,5 +273,6 @@ function signature(
 		given?.name !== undefined || agent.named,
 		agent.managed || given?.managed === true,
 		model ?? null,
+		effort ?? null,
 	]);
 }

@@ -68,7 +68,11 @@ export function useFind({
   useLayoutEffect(
     () =>
       shown
-        ? registerFind({ element: () => element.current, open: finding, act })
+        ? registerFind({
+            element: () => element.current,
+            here: { kind: finding ? "open" : "closed" },
+            act,
+          })
         : undefined,
     [shown, finding, act, element],
   );

@@ -267,7 +267,10 @@ function answerTheEditorPage() {
     entries: [],
   }));
   ipcMain.on(EDITOR_FILE_CALLS.watchEditorDirectories.channel, () => undefined);
-  ipcMain.handle(EDITOR_CALLS.askEditor.channel, () => 0);
+  ipcMain.handle(EDITOR_CALLS.askEditor.channel, () => ({
+    kind: "row",
+    index: 0,
+  }));
 }
 
 /**

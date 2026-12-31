@@ -9,6 +9,7 @@
  * separate, and nothing stops two ids being spelled the same.
  */
 
+import { type RunsOn, runsOnOf } from "./agentModel.js";
 import type { Agent } from "./agent.js";
 import type { CliSession } from "./draft.js";
 import { isRecord } from "./record.js";
@@ -35,6 +36,7 @@ import {
   type Mend,
   type Read,
   type ReadBy,
+  effortName,
   modelName,
 } from "./stateReading.js";
 import { DAY_MS } from "./clock.js";
@@ -56,17 +58,16 @@ export const SESSION_META_MAX_AGE_MS = SESSION_META_MAX_AGE_DAYS * DAY_MS;
  */
 export const SESSION_META_VERSION = 2;
 
-export interface SessionMetaRecord {
+/**
+ * With the model and effort over its profile's own (`agentModel.ts`): what a
+ * resume of the session is started on again.
+ */
+export interface SessionMetaRecord extends RunsOn {
   readonly kind: SessionNameKind;
   readonly session: SessionId;
   readonly meta: AgentMeta;
   /** `Agent.managed`. */
   readonly managed?: true;
-  /**
-   * Over its profile's own (`agentModel.ts`): what a resume of the session is
-   * started on again.
-   */
-  readonly model?: string;
   /** The last name a person gave an Agent on it (`named`), else the label its Agent had. */
   readonly name?: string;
   readonly named?: true;
@@ -83,7 +84,8 @@ const isOf = (
 const saysMore = (record: SessionMetaRecord): boolean =>
   Object.keys(record.meta).length > 0 ||
   record.managed === true ||
-  record.model !== undefined;
+  record.model !== undefined ||
+  record.effort !== undefined;
 
 /** The step DevHub calls one of its own sessions by is no name of a person's. */
 const isNamed = (record: SessionMetaRecord): boolean =>
@@ -152,6 +154,7 @@ export function rememberSessionMeta(
     sameMeta(earlier.meta, next.meta) &&
     earlier.managed === next.managed &&
     earlier.model === next.model &&
+    earlier.effort === next.effort &&
     earlier.name === next.name &&
     earlier.named === next.named
   )
@@ -215,7 +218,7 @@ export function encodeSessionMeta(
       session: record.session,
       meta: record.meta,
       ...(record.managed === true ? { managed: true } : {}),
-      ...(record.model === undefined ? {} : { model: record.model }),
+      ...runsOnOf(record),
       ...(record.name === undefined ? {} : { name: record.name }),
       ...(record.named === true ? { named: true } : {}),
       at: record.at,
@@ -293,13 +296,13 @@ export function withNamedSessions(
   const next = [...names]
     .sort((a, b) => a.at - b.at)
     .reduce<readonly SessionMetaRecord[]>(
-      (kept, { kind, session, name, at }) => {
-        const here = sessionMetaOf(kept, { cli: kind, session });
+      (kept, { kind, session: sessionId, name, at }) => {
+        const here = sessionMetaOf(kept, { cli: kind, session: sessionId });
         if (here?.named === true && (here.name === name || here.at >= at))
           return kept;
         return [
           {
-            ...(here ?? { kind, session, meta: NO_META }),
+            ...(here ?? { kind, session: sessionId, meta: NO_META }),
             name,
             named: true as const,
             at: Math.max(at, here?.at ?? at),
@@ -324,6 +327,9 @@ const sessionEntry = record({
     defaulted(yesOrNo, undefined, "止めたセッションの管理の印"),
   ),
   model: optional(defaulted(modelName, undefined, "止めたセッションのモデル")),
+  effort: optional(
+    defaulted(effortName, undefined, "止めたセッションの effort"),
+  ),
   name: optional(storedAgentName),
   named: optional(defaulted(yesOrNo, undefined, "止めたセッションの名前の印")),
   at: number,
@@ -345,19 +351,28 @@ export function decodeSessionMeta(
     throw new SessionMetaRefused("its sessions are not a list");
   const records = new Map<string, SessionMetaRecord>();
   for (const entry of sessionEntries("sessions", sessions, mends)) {
-    const { kind, session, meta, managed, model, name, named, at } = entry;
-    const key = `${kind}\u0000${session}`;
+    const {
+      kind,
+      session: sessionId,
+      meta,
+      managed,
+      model,
+      name,
+      named,
+      at,
+    } = entry;
+    const key = `${kind}\u0000${sessionId}`;
     if (records.has(key)) {
       mends.push({
         what: ENTRY,
-        reason: `two entries are of the ${kind} session ${session}`,
+        reason: `two entries are of the ${kind} session ${sessionId}`,
         how: "out",
       });
       continue;
     }
     records.set(key, {
       kind,
-      session,
+      session: sessionId,
       meta: meta ?? NO_META,
       ...(managed === true ? { managed: true } : {}),
       ...(model === undefined ? {} : { model }),

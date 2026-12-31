@@ -34,17 +34,17 @@ export function linkWorkspace(
 ): WorkspaceId {
 	const open = (id: WorkspaceId | undefined): WorkspaceId | undefined =>
 		id === undefined || model.workspace(id) === undefined ? undefined : id;
-	const agent = origin.agentId;
+	const agentId = origin.agentId;
 	const agentWorkspace = (id: AgentId | undefined) =>
 		id === undefined ? undefined : open(model.agent(id)?.workspaceId);
 	const orchestrator =
-		agent !== undefined && agent === model.orchestratorAgentId;
+		agentId !== undefined && agentId === model.orchestratorAgentId;
 	return (
 		open(origin.workspaceId) ??
 		open(origin.page) ??
-		(orchestrator ? undefined : agentWorkspace(agent)) ??
+		(orchestrator ? undefined : agentWorkspace(agentId)) ??
 		checkoutOf(url, repositories, open) ??
-		(orchestrator ? agentWorkspace(agent) : undefined) ??
+		(orchestrator ? agentWorkspace(agentId) : undefined) ??
 		model.scratchWorkspaceId
 	);
 }

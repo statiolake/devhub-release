@@ -401,7 +401,7 @@ describe("a goal", () => {
     type("/goal ship it");
     press("Enter", COMMAND_HELD);
     expect(actions.goal).toHaveBeenCalledWith(
-      { action: "set", objective: "ship it", tokenBudget: undefined },
+      { kind: "set", objective: "ship it", tokenBudget: undefined },
       "typed",
     );
     expect(composerField()).toHaveValue("");
@@ -445,7 +445,7 @@ describe("a goal over the composer", () => {
     expect(row).toHaveTextContent("no answer came");
     expect(row).toHaveAttribute("data-mark", "waiting");
     fireEvent.click(within(row).getByRole("button", { name: "再試行" }));
-    expect(actions.goal).toHaveBeenCalledWith({ action: "resume" }, "pressed");
+    expect(actions.goal).toHaveBeenCalledWith({ kind: "resume" }, "pressed");
   });
 
   it("says nothing of the checks that found it unmet once it is met", () => {
@@ -514,7 +514,7 @@ describe("a loop", () => {
     type("/loop 10m look at the build");
     press("Enter", COMMAND_HELD);
     expect(actions.loop).toHaveBeenCalledWith({
-      action: "set",
+      kind: "set",
       instruction: "look at the build",
       every: 600_000,
       times: undefined,
@@ -530,8 +530,8 @@ describe("a loop", () => {
     fireEvent.click(within(row).getByRole("button", { name: "一時停止" }));
     fireEvent.click(within(row).getByRole("button", { name: "止める" }));
     expect(vi.mocked(actions.loop).mock.calls).toEqual([
-      [{ action: "pause" }],
-      [{ action: "stop" }],
+      [{ kind: "pause" }],
+      [{ kind: "stop" }],
     ]);
   });
 

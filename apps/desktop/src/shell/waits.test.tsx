@@ -421,7 +421,7 @@ describe("a picker whose source is still answering", () => {
   }) {
     return (
       <Picker
-        preview="none"
+        preview={{ kind: "none" }}
         title="ファイルを開く"
         question={undefined}
         items={items}
@@ -468,7 +468,7 @@ describe("one wait drawn in another place", () => {
     function Sheet({ items }: { readonly items: readonly PickerItem[] }) {
       return (
         <Picker
-          preview="none"
+          preview={{ kind: "none" }}
           title="ファイルを開く"
           question={undefined}
           items={items}

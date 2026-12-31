@@ -395,13 +395,15 @@ export function installProbe(options: ProbeOptions): void {
      */
     split: (side: LayoutDirection) => c.apply(splitWindow(c.session, { side })),
     close: () => c.apply(closeWindow(c.session, {})),
-    tabNew: () => c.apply(tabWindow(c.session, { buffer: "new" })),
+    tabNew: () => c.apply(tabWindow(c.session, { on: { kind: "new" } })),
     open: (path: string) =>
       c.apply(openPath(c.session, { file: machineFile(path) })),
     reloadFromDisk: () => {
-      const win = c.session.windows.get(m().window);
+      const win = c.session.windows.get(m().windowId);
       if (win)
-        c.apply(ok(c.session, [{ type: "reloadBuffer", buffer: win.buffer }]));
+        c.apply(
+          ok(c.session, [{ type: "reloadBuffer", bufferId: win.bufferId }]),
+        );
     },
     /**
      * The first 50 rows by their item keys, in order; how many the query keeps
@@ -435,8 +437,8 @@ export function installProbe(options: ProbeOptions): void {
     },
     where: () => {
       const s = c.session;
-      const win = s.windows.get(m().window);
-      const entry = win && s.buffers.get(win.buffer);
+      const win = s.windows.get(m().windowId);
+      const entry = win && s.buffers.get(win.bufferId);
       return {
         path: entry?.file?.path,
         number: entry?.number,
@@ -454,8 +456,8 @@ export function installProbe(options: ProbeOptions): void {
       await paneSettled();
     },
     buffer: () => {
-      const win = c.session.windows.get(m().window);
-      const entry = win && c.session.buffers.get(win.buffer);
+      const win = c.session.windows.get(m().windowId);
+      const entry = win && c.session.buffers.get(win.bufferId);
       return {
         path: entry?.file?.path,
         modified: entry && isModified(entry),
@@ -465,9 +467,9 @@ export function installProbe(options: ProbeOptions): void {
     nextTab: () => c.apply(nextTab(c.session, c.places.tabs(), undefined)),
     windows: () =>
       c.chrome.now().windows.map((one) => {
-        const mounted = c.windows.mounted.get(one.window);
+        const mounted = c.windows.mounted.get(one.windowId);
         return {
-          window: one.window,
+          window: one.windowId,
           editor: mounted === undefined ? undefined : rectIn(mounted.host),
           current: one.current,
           status: one.status,
@@ -551,10 +553,10 @@ export function installProbe(options: ProbeOptions): void {
     /** Each window's place against what Monaco and the DOM drew. */
     geometry: () =>
       c.chrome.now().windows.map((one) => {
-        const mounted = c.windows.mounted.get(one.window);
+        const mounted = c.windows.mounted.get(one.windowId);
         const info = mounted?.editor.getLayoutInfo();
         return {
-          window: one.window,
+          window: one.windowId,
           frame: mounted === undefined ? null : rectIn(mounted.frame),
           host: mounted === undefined ? null : rectIn(mounted.host),
           path: rectIn(mounted?.frame.querySelector(".devhub-editor-path")),
@@ -602,7 +604,7 @@ export function installProbe(options: ProbeOptions): void {
       })),
     bufferPath: () => {
       const s = c.session;
-      return s.buffers.get(currentWindowIfAny(s)?.buffer ?? 0)?.file?.path;
+      return s.buffers.get(currentWindowIfAny(s)?.bufferId ?? 0)?.file?.path;
     },
   };
   Object.assign(window, { devhubEditorProbe: probe });

@@ -11,11 +11,11 @@ import { localWorkspace } from "./workspaces.testKit.js";
 /** Idle. */
 export function anAgentSnapshot(
   id: AgentId,
-  workspace: WorkspaceId,
+  workspaceId: WorkspaceId,
   over: Partial<AgentSnapshot> = {},
 ): AgentSnapshot {
-  const model = new AppModel(localWorkspace("/w", workspace));
-  addRunningAgent(model, workspace, id, claude);
+  const model = new AppModel(localWorkspace("/w", workspaceId));
+  addRunningAgent(model, workspaceId, id, claude);
   return { ...model.snapshot().workspaces[0]!.agents[0]!, ...over };
 }
 

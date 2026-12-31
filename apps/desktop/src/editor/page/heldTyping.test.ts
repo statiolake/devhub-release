@@ -19,7 +19,7 @@ describe("typing at a file being read", () => {
   it("holds the keys typed while it is read, and gives them in order once it is", async () => {
     const e = new TestEditor({ files: { [A]: ONE } });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     e.keys("jx");
     await settled();
     expect(e.text).toBe("");
@@ -31,7 +31,7 @@ describe("typing at a file being read", () => {
   it("opens the command line at once, and gives the keys before it once it is left", async () => {
     const e = new TestEditor({ files: { [A]: ONE } });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     e.keys("jx:");
     expect(e.controller.chrome.now().awaited).toBe(":");
     const line = e.drawLine();
@@ -47,7 +47,7 @@ describe("typing at a file being read", () => {
   it("runs a line on the text after the keys typed before it", async () => {
     const e = new TestEditor({ files: { [A]: ONE } });
     e.reads.hold();
-    e.openUnread({ file: { path: A } });
+    e.openUnread({ on: { kind: "file", path: A } });
     e.keys("jx:");
     const line = e.drawLine();
     e.reads.release();

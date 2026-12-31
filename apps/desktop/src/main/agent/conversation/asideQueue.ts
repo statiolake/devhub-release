@@ -105,7 +105,7 @@ export class AsideQueue {
 				return this.outcome(id);
 			}
 			return this.#ports.fork({
-				session: session.sessionId!,
+				sessionId: session.sessionId!,
 				model: session.model.current,
 				effort: session.effort.current,
 				message,

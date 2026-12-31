@@ -1,3 +1,4 @@
+import type { RunsOn } from "./agentModel.js";
 import { aPromptCache } from "./usage.testKit.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import type { AppModel } from "./appModel.js";
@@ -72,13 +73,13 @@ export interface AgentSaid
   /** `tui`: the person's own command, where no `kind` is said. */
   readonly presentation?: AgentPresentation;
   readonly args?: readonly string[];
-  readonly chosenModel?: string;
+  readonly chosen?: RunsOn;
   readonly profileId?: string;
   readonly managed?: boolean;
   readonly meta?: AgentMeta;
   readonly status?: AgentStatus;
   readonly close?: Close["kind"];
-  readonly session?: SessionId;
+  readonly sessionId?: SessionId;
   readonly unread?: AgentStatus;
   readonly failure?: AgentFailure;
   /** What it stands at (`standing`) where the test says no more than one of these. */
@@ -112,7 +113,7 @@ export function agentAs(said: AgentSaid): Agent {
     presentation = "gui",
     kind = presentation === "gui" ? "claude" : "custom",
     args = [],
-    chosenModel,
+    chosen,
     profileId = kind,
     managed = true,
     meta = NO_META,
@@ -129,7 +130,7 @@ export function agentAs(said: AgentSaid): Agent {
       kind,
       args,
       new Map(),
-      chosenModel,
+      chosen,
     ),
     ordinal: 1,
     ...(named ? { givenName: name } : {}),
@@ -182,14 +183,14 @@ function readAs(agent: Agent, said: AgentSaid): void {
     presentation: _presentation,
     kind: _kind,
     args: _args,
-    chosenModel: _chosenModel,
+    chosen: _chosen,
     profileId: _profileId,
     managed: _managed,
     meta: _meta,
     close: _close,
     unread: _unread,
     status = "idle",
-    session,
+    sessionId: session,
     failure,
     cacheWrittenAt,
     queued = 0,

@@ -24,7 +24,7 @@ export interface DecorationHovers {
 
 export function hostLanguageFeatures(
   hosts: PageHosts,
-  buffer: BufferId,
+  bufferId: BufferId,
   /** The servers' and the extensions' together. */
   diagnostics: () => readonly Diagnostic[],
   hovers?: DecorationHovers,
@@ -34,7 +34,7 @@ export function hostLanguageFeatures(
     at: RequestAt<F>,
   ): PendingAnswer<FeatureAnswer<F>> => {
     if (feature !== "hover" || hovers === undefined)
-      return hosts.request(buffer, feature, at);
+      return hosts.request(bufferId, feature, at);
     const pos = (at as RequestAt<"hover">).pos;
     const own = hovers.at(pos);
     const join = (served: FeatureAnswer<"hover">): FeatureAnswer<"hover"> =>
@@ -47,8 +47,12 @@ export function hostLanguageFeatures(
             ]),
             ...(served?.range === undefined ? {} : { range: served.range }),
           };
-    if (hosts.provides(buffer, "hover")) {
-      const pending = hosts.request(buffer, "hover", at as RequestAt<"hover">);
+    if (hosts.provides(bufferId, "hover")) {
+      const pending = hosts.request(
+        bufferId,
+        "hover",
+        at as RequestAt<"hover">,
+      );
       return {
         ...pending,
         settled: pending.settled.then(join),
@@ -63,12 +67,12 @@ export function hostLanguageFeatures(
   };
   return {
     provides: (feature) =>
-      hosts.provides(buffer, feature) ||
+      hosts.provides(bufferId, feature) ||
       (feature === "diagnostics" && diagnostics().length > 0) ||
       (feature === "hover" && hovers !== undefined && hovers.any()),
-    servers: () => hosts.standing.away(buffer),
+    servers: () => hosts.standing.away(bufferId),
     diagnostics,
     request,
-    triggerCharacters: (feature) => hosts.triggerCharacters(buffer, feature),
+    triggerCharacters: (feature) => hosts.triggerCharacters(bufferId, feature),
   };
 }

@@ -72,7 +72,11 @@ describe("a page's notices on DevHub's board", () => {
 		expect(labels()).toEqual([["待つ"]]);
 		board.act(board.toasts()[0]!.id, 0);
 		expect(pressed).toEqual([
-			{ page: billing.page, key: "api-billing", press: 0 },
+			{
+				page: billing.page,
+				key: "api-billing",
+				press: { kind: "action", index: 0 },
+			},
 		]);
 		inView.clear();
 		relay.moved();
@@ -103,14 +107,18 @@ describe("a page's notices on DevHub's board", () => {
 		board.act(toast!.id, 1);
 		expect(revealed).toEqual([billing.about]);
 		expect(pressed).toEqual([
-			{ page: "page:w:agent:a", key: "api-billing", press: 0 },
+			{
+				page: "page:w:agent:a",
+				key: "api-billing",
+				press: { kind: "action", index: 0 },
+			},
 		]);
 		// Put away by the person.
 		board.hide(toast!.id, "person");
 		expect(pressed.at(-1)).toEqual({
 			page: "page:w:agent:a",
 			key: "api-billing",
-			press: "close",
+			press: { kind: "close" },
 		});
 	});
 

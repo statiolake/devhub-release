@@ -97,7 +97,9 @@ export interface LaidPage {
 	 */
 	readonly overlay?: {
 		readonly state: "shown" | "kept";
-		readonly boxes: "whole" | readonly LayoutRect[];
+		readonly boxes:
+			| { readonly kind: "whole" }
+			| { readonly kind: "marks"; readonly rects: readonly LayoutRect[] };
 	};
 }
 
@@ -423,9 +425,9 @@ export class TabViews {
 				place.overlay.state === "shown" &&
 				place.visible &&
 				page.where === "shown";
-			const whole = place.overlay.boxes === "whole";
-			const rects =
-				place.overlay.boxes === "whole" ? [place.rect] : place.overlay.boxes;
+			const { boxes } = place.overlay;
+			const whole = boxes.kind === "whole";
+			const rects = boxes.kind === "whole" ? [place.rect] : boxes.rects;
 			let overlay = this.overlays.get(contents);
 			if (overlay === undefined) {
 				if (!shown || rects.length === 0) continue;

@@ -279,7 +279,7 @@ export class SessionSweeper {
 			// After the listing: a launch is accounted for before it makes its
 			// directory. Read first, one that began in between would be nobody's, and
 			// its directory taken from under the host starting in it.
-			const { agents, whole } = this.#world.accounted();
+			const { agentIds: agents, whole } = this.#world.accounted();
 			const others: AgentId[] = [];
 			for (const { agentId, owner } of listed) {
 				if (agents.has(agentId)) {

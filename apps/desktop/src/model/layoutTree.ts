@@ -127,10 +127,10 @@ const LOCKED: Readonly<Record<LayoutAct, string>> = {
 export function allowed(
   layout: WorkspaceLayout | undefined,
   act: LayoutAct,
-  panes: readonly PaneId[] = [],
+  paneIds: readonly PaneId[] = [],
 ): void {
   if (layout === undefined) return;
-  if (panes.some((id) => lockedAt(layout, id)))
+  if (paneIds.some((id) => lockedAt(layout, id)))
     throw new LockedRefusal(LOCKED[act]);
 }
 

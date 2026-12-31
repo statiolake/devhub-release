@@ -90,7 +90,7 @@ describe("the グラフ tab", () => {
     expect(node).toHaveAttribute("aria-haspopup", "dialog");
     fireEvent.click(node);
     expect(dispatch).toHaveBeenCalledWith({
-      type: "show_orchestrator_view",
+      kind: "show_orchestrator_view",
       view: { kind: "graph", popover: aNode("t2") },
       reason: "explicit",
     });
@@ -128,7 +128,7 @@ describe("the グラフ tab", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(dispatch).toHaveBeenCalledWith({
-      type: "leave_orchestrator_view",
+      kind: "leave_orchestrator_view",
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(node.tabIndex).toBe(0);
@@ -204,7 +204,7 @@ describe("the グラフ tab", () => {
     );
     fireEvent.click(asking);
     expect(dispatch).toHaveBeenCalledWith({
-      type: "show_orchestrator_view",
+      kind: "show_orchestrator_view",
       view: { kind: "graph", popover: aNode("t1") },
       reason: "explicit",
     });

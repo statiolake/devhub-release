@@ -140,14 +140,14 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 			cardsOf: blocked(),
 		});
-		expect(reading.agents.get(AGENT)).toEqual({ task: aTaskId(7) });
+		expect(reading.agents.get(AGENT)).toEqual({ taskId: aTaskId(7) });
 		expect(reading.agents.get(anAgentId("zz-9"))).toMatchObject({
 			needs: { type: "agent.untasked" },
 		});
 		expect(reading.leader.get(aTaskId(7))).toMatchObject({
 			reasons: ["wait_unrecorded"],
 		});
-		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([aTaskId(7)]);
+		expect(findItem(reading, "acme/app#123")?.taskIds).toEqual([aTaskId(7)]);
 		expect(inPopulation(findItem(reading, URL)!.item)).toBe(true);
 	});
 
@@ -222,7 +222,9 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 			starting: new Map([[anAgentId("zz-9"), aTaskId(7)]]),
 		});
-		expect(reading.agents.get(anAgentId("zz-9"))).toEqual({ task: aTaskId(7) });
+		expect(reading.agents.get(anAgentId("zz-9"))).toEqual({
+			taskId: aTaskId(7),
+		});
 	});
 
 	it("exempts agent.untasked while the agent is an open escalation's contact", () => {

@@ -235,7 +235,7 @@ export function oneTurn(): Harness {
 			if (event.kind === "request-opened") {
 				harness.command({
 					kind: "answer",
-					request: event.request.id,
+					requestId: event.request.id,
 					answer: { kind: "choice", choiceId: "accept", text: undefined },
 				});
 			}

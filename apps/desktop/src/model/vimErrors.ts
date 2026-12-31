@@ -16,10 +16,6 @@ export interface EditorError {
   readonly words: string;
 }
 
-export interface EditorFailure {
-  readonly error: EditorError;
-}
-
 export const coded = (code: ErrorCode, words: string): EditorError => ({
   code,
   words,

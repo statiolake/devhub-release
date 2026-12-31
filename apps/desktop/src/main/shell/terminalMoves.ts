@@ -265,12 +265,12 @@ export class TerminalMoves {
 			throw new Refusal(
 				`${profile.displayName} の CLI（${profile.kind}）には、ターミナルでしていた会話を引き継ぐ方法がありません。このエージェントを閉じると CLI は終わります。続きは新しいエージェントに頼んでください。`,
 			);
-		const session = await this.#sessionInTerminal(at.agentId);
+		const sessionId = await this.#sessionInTerminal(at.agentId);
 		// The Agent's own from here on: its adapter names the session to the CLI at a
 		// later start too. Its command is looked up first, so what the model has is
 		// what runs.
 		const resuming = profile.withArgs(
-			withSession(profile, resumeArgs(profile.kind, session)),
+			withSession(profile, resumeArgs(profile.kind, sessionId)),
 		);
 		const onSession =
 			(await this.#options.locateProfile?.(at.machine, resuming)) ?? resuming;
@@ -280,7 +280,7 @@ export class TerminalMoves {
 			onSession,
 		);
 		console.info(
-			`[devhub] agent ${at.agentId}: its ${profile.kind}, which an earlier DevHub ran in a terminal, was started again as a conversation on session ${session}`,
+			`[devhub] agent ${at.agentId}: its ${profile.kind}, which an earlier DevHub ran in a terminal, was started again as a conversation on session ${sessionId}`,
 		);
 	}
 

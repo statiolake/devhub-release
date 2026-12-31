@@ -57,9 +57,9 @@ export function isDeliverySession(meta: AgentMeta | undefined): boolean {
  */
 export function ownSessionMeta(
   role: OwnSessionRole,
-  parent: AgentId | undefined,
+  parentId: AgentId | undefined,
 ): AgentMeta {
-  return withMeta(withMeta({}, OWN_SESSION_KEY, role), PARENT_KEY, parent);
+  return withMeta(withMeta({}, OWN_SESSION_KEY, role), PARENT_KEY, parentId);
 }
 
 /**

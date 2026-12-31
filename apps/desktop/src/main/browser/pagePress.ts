@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * An Agent's press on a page, pressed inside the page: never the keyboard
  * taken from the person.
@@ -148,11 +149,6 @@ interface Hit {
 	readonly client: Point;
 }
 
-/** Why a press at a point reaches nothing. */
-interface NoHit {
-	readonly nothing: string;
-}
-
 /**
  * The presses of one page: the button each session holds, and the iframes
  * in another process a client attached to, to press through.
@@ -223,23 +219,25 @@ export class PagePress {
 		const detail = Number(
 			params["clickCount"] ?? (type === "mouseMoved" ? 0 : 1),
 		);
-		const hit = await this.hit({ x, y }, cdpSession).catch((error: unknown) => {
-			if (type === "mousePressed")
-				throw error instanceof Refusal
-					? error
-					: new Refusal(
-							`(${String(Math.round(x))}, ${String(Math.round(y))}) に何があるかを調べられなかったので、押していない: ${failureText(error)}。ページが移動しているか、閉じたのかもしれない。'devhub --tell browser snapshot' でいまのページを見てから押す。`,
-						);
-			// The page is going, and the release or the move with it.
-			console.warn(
-				`[devhub] browser: an Agent's ${String(type)} did not reach the page:`,
-				failureStack(error),
-			);
-			return undefined;
-		});
-		if (hit === undefined || "nothing" in hit) {
-			if (type === "mousePressed" && hit !== undefined)
-				throw new Refusal(hit.nothing);
+		const found = await this.hit({ x, y }, cdpSession).catch(
+			(error: unknown) => {
+				if (type === "mousePressed")
+					throw error instanceof Refusal
+						? error
+						: new Refusal(
+								`(${String(Math.round(x))}, ${String(Math.round(y))}) に何があるかを調べられなかったので、押していない: ${failureText(error)}。ページが移動しているか、閉じたのかもしれない。'devhub --tell browser snapshot' でいまのページを見てから押す。`,
+							);
+				// The page is going, and the release or the move with it.
+				console.warn(
+					`[devhub] browser: an Agent's ${String(type)} did not reach the page:`,
+					failureStack(error),
+				);
+				return undefined;
+			},
+		);
+		if (found === undefined || found.kind === "refused") {
+			if (type === "mousePressed" && found !== undefined)
+				throw new Refusal(found.refusal);
 			// A release still lets go, or every move after would be held.
 			if (type === "mouseReleased") {
 				this.held.delete(key);
@@ -247,6 +245,7 @@ export class PagePress {
 			}
 			return {};
 		}
+		const hit = found.value;
 		const kind =
 			type === "mousePressed"
 				? "down"
@@ -310,19 +309,19 @@ export class PagePress {
 	private async hit(
 		at: Point,
 		cdpSession: string | undefined,
-	): Promise<Hit | NoHit> {
+	): Promise<Result<Hit>> {
 		const found = await nodeAt(this.send, at, cdpSession);
 		const where = `(${String(Math.round(at.x))}, ${String(Math.round(at.y))})`;
 		if (found === undefined)
-			return {
-				nothing: `${where} はページの見える範囲の外で、押すものがない。押していない。点は見える範囲の左上からの CSS ピクセルで言う。押す要素をスクロールして見える範囲に入れ、位置を測り直してから押す。`,
-			};
+			return refused(
+				`${where} はページの見える範囲の外で、押すものがない。押していない。点は見える範囲の左上からの CSS ピクセルで言う。押す要素をスクロールして見える範囲に入れ、位置を測り直してから押す。`,
+			);
 		if (found.remoteFrameId !== undefined) {
 			const inner = this.frames.get(found.remoteFrameId);
 			if (inner === undefined)
-				return {
-					nothing: `${where} にあるのは${UNSEEN_FRAME}。ここから押しても中には届かない。押していない。中の要素は、Playwright を CDP でつないで押す ('devhub --tell browser cdp-endpoint' がつなぎ先を言う)。`,
-				};
+				return refused(
+					`${where} にあるのは${UNSEEN_FRAME}。ここから押しても中には届かない。押していない。中の要素は、Playwright を CDP でつないで押す ('devhub --tell browser cdp-endpoint' がつなぎ先を言う)。`,
+				);
 			return this.hit(
 				await intoFrame(this.send, found.backendNodeId, at, cdpSession),
 				inner,
@@ -333,11 +332,11 @@ export class PagePress {
 			{ backendNodeId: found.backendNodeId },
 			cdpSession,
 		)) as { object: { objectId: string } };
-		return {
+		return ok({
 			objectId: object.objectId,
 			cdpSession: cdpSession,
 			client: await clientPoint(this.send, found, at, cdpSession),
-		};
+		});
 	}
 
 	private release(held: Held): void {

@@ -157,7 +157,7 @@ export class ClaudeSentMessages {
 	private notOverdue({ message }: UnansweredMessage): void {
 		const said = overdueNotice(message.id);
 		if (this.writer.entry(said) !== undefined)
-			this.writer.emit({ kind: "retracted", entries: [said] });
+			this.writer.emit({ kind: "retracted", entryIds: [said] });
 	}
 
 	untaken(): string {
@@ -336,7 +336,7 @@ export class ClaudeSentMessages {
 					: {
 							kind: "command",
 							id: entryId(`command:${message.id}`),
-							parent: null,
+							parentId: null,
 							line: message.text.trim(),
 							output:
 								line.result === undefined || line.result === ""

@@ -123,7 +123,7 @@ describe("a conversation in the engine", () => {
 	it("follows main's host and tells main its facts, not its transcript", async () => {
 		const { client, open, engines } = wired();
 		const named: [AgentId, string][] = [];
-		client.onSession((agentId, session) => named.push([agentId, session]));
+		client.onSession((agentId, sessionId) => named.push([agentId, sessionId]));
 		const conversation = open();
 		expect(conversation.facts().observation.status).not.toBe("idle");
 		expect(conversation.facts().journalRead).toBe(false);
@@ -189,7 +189,7 @@ describe("a conversation in the engine", () => {
 		expect(conversation.facts().observation.status).toBe("waiting");
 		await conversation.command({
 			kind: "answer",
-			request: requestId("perm-1"),
+			requestId: requestId("perm-1"),
 			answer: { kind: "choice", choiceId: "allow", text: undefined },
 		});
 		expect(conversation.facts().observation.status).not.toBe("waiting");
@@ -396,7 +396,7 @@ describe("a conversation in the engine", () => {
 		const { transcript } = await conversation.snapshot();
 		expect(transcript.requests).toHaveLength(1);
 		const refused = await conversation
-			.startEditingPending(pendingId("nope"), "window")
+			.startEditingPending(pendingId("nope"), { kind: "window" })
 			.catch((error: unknown) => error);
 		expect(refused).toBeInstanceOf(ConversationRefused);
 	});
@@ -491,7 +491,7 @@ describe("an engine that ends", () => {
 			restarted += 1;
 		});
 		const named: string[] = [];
-		client.onSession((_agentId, session) => named.push(session));
+		client.onSession((_agentId, sessionId) => named.push(sessionId));
 		const conversation = open();
 		await settle();
 		const held = conversation.snapshot();

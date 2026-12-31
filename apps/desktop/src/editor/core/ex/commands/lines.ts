@@ -4,6 +4,7 @@
  * many cursors there are.
  */
 
+import { ok, refused, type Result } from "../../../../model/result";
 import { byCodeUnit } from "../../../../model/nameOrder";
 import { valueToPut } from "../../actions/put";
 import { lineWithin } from "../../buffer";
@@ -162,11 +163,11 @@ function destinations(
     return undefined;
   }
   const resolved = resolveCommand(ctx, { ...parsed, entry });
-  if ("error" in resolved) {
-    ctx.error(resolved.error);
+  if (resolved.kind === "refused") {
+    ctx.error(resolved.refusal);
     return undefined;
   }
-  return (resolved.spans ?? []).map((s) => s.end);
+  return (resolved.value.spans ?? []).map((s) => s.end);
 }
 
 function copyOrMove(ctx: ExContext, command: ExCommand, moves: boolean): void {
@@ -466,7 +467,7 @@ function floatOf(text: string): number {
   return text.startsWith("-") ? -digits : digits;
 }
 
-function parseSortArgs(args: string): SortOptions | EditorError {
+function parseSortArgs(args: string): Result<SortOptions, EditorError> {
   let ignoreCase = false;
   let unique = false;
   let useMatch = false;
@@ -481,18 +482,18 @@ function parseSortArgs(args: string): SortOptions | EditorError {
     else if (c === "r") useMatch = true;
     else if (c === "n" || c === "f" || c === "x" || c === "o" || c === "b") {
       if (number !== undefined && number !== c) {
-        return vimError.argument();
+        return refused(vimError.argument());
       }
       number = c;
     } else if (mayDelimit(c)) {
       const r = new LineReader(args, i + 1);
       const { text, typed, closed } = r.pattern(c);
-      if (!closed) return vimError.argument();
+      if (!closed) return refused(vimError.argument());
       pattern = { pattern: text, typed };
       i = r.i - 1;
-    } else return vimError.argument(args.slice(i));
+    } else return refused(vimError.argument(args.slice(i)));
   }
-  return { ignoreCase, unique, number, useMatch, pattern };
+  return ok({ ignoreCase, unique, number, useMatch, pattern });
 }
 
 interface SortLine {
@@ -513,19 +514,20 @@ export const sort = defineEx({
   bar: "afterPattern",
   args: "raw",
   run(ctx, command) {
-    const options = parseSortArgs(command.args);
-    if ("words" in options) {
-      ctx.error(options);
+    const parsed = parseSortArgs(command.args);
+    if (parsed.kind === "refused") {
+      ctx.error(parsed.refusal);
       return;
     }
+    const options = parsed.value;
     let regex: RegExp | undefined;
     if (options.pattern !== undefined) {
       const wanted = patternOf(ctx, options.pattern);
-      if ("error" in wanted) {
-        ctx.error(wanted.error);
+      if (wanted.kind === "refused") {
+        ctx.error(wanted.refusal);
         return;
       }
-      regex = compiled(casedFor(ctx, wanted), "first");
+      regex = compiled(casedFor(ctx, wanted.value), "first");
     }
     const spans = exSpans(ctx, command, "%");
     // One line is in order already: nothing is done, the cursor stays.
@@ -613,11 +615,14 @@ export const retab = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const number = numberArgument(ctx, command.args, vimError.argument);
-    if (number === "refused") return;
+    const typed = numberArgument(command.args, vimError.argument);
+    if (typed.kind === "refused") {
+      ctx.error(typed.refusal);
+      return;
+    }
     const size = ctx.option(tabstop);
     // As Neovim: 0 is no number.
-    const next = (number ?? 0) || size;
+    const next = (typed.value ?? 0) || size;
     if (next !== size) {
       // `:retab N` also sets `editor.tab_width` to N; a setting changes here only by `:set`.
       ctx.error(
@@ -680,8 +685,12 @@ function align(
   command: ExCommand,
   how: "left" | "right" | "center",
 ): void {
-  const number = numberArgument(ctx, command.args, vimError.argument);
-  if (number === "refused") return;
+  const typed = numberArgument(command.args, vimError.argument);
+  if (typed.kind === "refused") {
+    ctx.error(typed.refusal);
+    return;
+  }
+  const number = typed.value;
   // As Neovim: no width, or 0, is 'textwidth', and 80 where that is 0.
   const width = (number ?? 0) || ctx.option(textwidth) || 80;
   const tabs = ctx.option(tabstop);

@@ -26,7 +26,7 @@ function newTab(ctx: ExContext, command: ExCommand): void {
   const { state } = ctx.session;
   const arg = command.args;
   if (arg === "") {
-    ctx.session.apply(tabWindow(state, { buffer: "new" }));
+    ctx.session.apply(tabWindow(state, { on: { kind: "new" } }));
     return;
   }
   const file = fileArgument(ctx, arg);
@@ -77,16 +77,26 @@ export const tabnext = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const count = numberArgument(ctx, command.args);
-    if (count === "refused") return;
-    ctx.session.apply(nextTab(ctx.session.state, ctx.session.tabs(), count));
+    const typed = numberArgument(command.args);
+    if (typed.kind === "refused") {
+      ctx.error(typed.refusal);
+      return;
+    }
+    ctx.session.apply(
+      nextTab(ctx.session.state, ctx.session.tabs(), typed.value),
+    );
   },
 });
 
 function previous(ctx: ExContext, arg: string): void {
-  const count = numberArgument(ctx, arg);
-  if (count === "refused") return;
-  ctx.session.apply(previousTab(ctx.session.state, ctx.session.tabs(), count));
+  const typed = numberArgument(arg);
+  if (typed.kind === "refused") {
+    ctx.error(typed.refusal);
+    return;
+  }
+  ctx.session.apply(
+    previousTab(ctx.session.state, ctx.session.tabs(), typed.value),
+  );
 }
 
 export const tabprevious = defineEx({

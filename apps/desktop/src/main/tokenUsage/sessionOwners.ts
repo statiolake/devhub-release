@@ -18,7 +18,7 @@ export function openOwner(
 	model: Pick<AppModel, "workspaceLabel">,
 	workspace: Workspace,
 	agent: Agent,
-	orchestrator: AgentId | undefined,
+	orchestratorId: AgentId | undefined,
 ): SessionOwner {
 	return {
 		agentId: agent.id,
@@ -27,7 +27,7 @@ export function openOwner(
 		machine: workspace.machine,
 		workspaceId: workspace.id,
 		workspaceLabel: model.workspaceLabel(workspace.id),
-		role: ownerRole(agent, orchestrator),
+		role: ownerRole(agent, orchestratorId),
 	};
 }
 

@@ -73,10 +73,10 @@ export function trustSettings(
 			trust.trustParent(trustMachine(model(), machine), path),
 		untrusted: () => settings.untrusted(),
 		onUntrustedChanged: (listener) => settings.onDidChangeUntrusted(listener),
-		trustWaiting: (workspace, unit) => {
+		trustWaiting: (workspaceId, unit) => {
 			const found = settings
 				.untrusted()
-				.filter((one) => one.workspace === workspace)
+				.filter((one) => one.workspace === workspaceId)
 				.flatMap(({ trust: waits }) =>
 					waits.kind === "ok" ? [waits.value.unit] : [],
 				)

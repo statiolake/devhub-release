@@ -51,7 +51,7 @@ export function user(
     kind: "entry",
     entry: aUserEntry({
       id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
+      parentId: parent === null ? null : entryId(parent),
       text,
       origin: "person",
       rewindable: true,
@@ -70,7 +70,7 @@ export function assistant(
     entry: {
       kind: "assistant",
       id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
+      parentId: parent === null ? null : entryId(parent),
       blocks,
       streaming,
     },
@@ -79,14 +79,14 @@ export function assistant(
 
 export function tool(
   id: string,
-  fields: Partial<Omit<ToolEntry, "kind" | "id" | "parent">> = {},
+  fields: Partial<Omit<ToolEntry, "kind" | "id" | "parentId">> = {},
   parent: string | null = null,
 ): ConversationEvent {
   return {
     kind: "entry",
     entry: aToolEntry({
       id: entryId(id),
-      parent: parent === null ? null : entryId(parent),
+      parentId: parent === null ? null : entryId(parent),
       tool: "Bash",
       title: { verb: "Bash", target: "pwd" },
       input: { command: "pwd" },
@@ -101,7 +101,7 @@ export function delta(
   block: number,
   text: string,
 ): ConversationEvent {
-  return { kind: "text-delta", entry: entryId(id), block, text };
+  return { kind: "text-delta", entryId: entryId(id), block, text };
 }
 
 export function turnEnd(
@@ -126,7 +126,7 @@ export function permission(
 ): PendingRequest {
   return {
     id: requestId(id),
-    entry: about === undefined ? undefined : entryId(about),
+    entryId: about === undefined ? undefined : entryId(about),
     subject: {
       kind: "tool",
       tool: "Bash",
@@ -170,8 +170,7 @@ export function shell(id: string, call: string | undefined): RunningTask {
     id,
     kind: "shell",
     title: `run ${id}`,
-    call: call === undefined ? undefined : entryId(call),
-    stoppable: true,
+    callId: call === undefined ? undefined : entryId(call),
   });
 }
 
@@ -210,7 +209,7 @@ export const aNoticeEntry = (
   over: Pick<NoticeEntry, "id"> & Partial<NoticeEntry>,
 ): NoticeEntry => ({
   kind: "notice",
-  parent: null,
+  parentId: null,
   level: "info",
   text: "Session restarted",
   detail: undefined,
@@ -221,7 +220,7 @@ export const aToolEntry = (
   over: Pick<ToolEntry, "id"> & Partial<ToolEntry>,
 ): ToolEntry => ({
   kind: "tool",
-  parent: null,
+  parentId: null,
   tool: "Bash",
   title: { target: "npm test" },
   input: {},
@@ -241,7 +240,7 @@ export const aUserEntry = (
   over: Pick<UserEntry, "id"> & Partial<UserEntry>,
 ): UserEntry => ({
   kind: "user",
-  parent: null,
+  parentId: null,
   text: "go",
   images: [],
   origin: "person",
@@ -253,7 +252,7 @@ export const anAssistantEntry = (
   over: Pick<AssistantEntry, "id"> & Partial<AssistantEntry>,
 ): AssistantEntry => ({
   kind: "assistant",
-  parent: null,
+  parentId: null,
   blocks: [{ kind: "text", markdown: "ok" }],
   streaming: false,
   ...over,
@@ -282,7 +281,7 @@ export const turnOver = (
 export const aPendingRequest = (
   over: Pick<PendingRequest, "id" | "subject"> & Partial<PendingRequest>,
 ): PendingRequest => ({
-  entry: undefined,
+  entryId: undefined,
   choices: [],
   ...over,
 });
@@ -305,14 +304,14 @@ export const ALLOW_DENY: readonly RequestChoice[] = [
 export const aPermissionAsk = (
   over: Partial<PermissionAsk> = {},
 ): PermissionAsk => ({
-  request: requestId("r1"),
+  requestId: requestId("r1"),
   what: "rm -rf build",
   choices: ALLOW_DENY,
   ...over,
 });
 
 export const aQuestionAsk = (over: Partial<QuestionAsk> = {}): QuestionAsk => ({
-  request: requestId("q1"),
+  requestId: requestId("q1"),
   questions: [aQuestion()],
   ...over,
 });
@@ -321,9 +320,8 @@ export const aRunningTask = (over: Partial<RunningTask> = {}): RunningTask => ({
   id: "b1",
   kind: "shell",
   title: "reviewer",
-  call: undefined,
+  callId: undefined,
   startedAt: undefined,
-  stoppable: true,
   ...over,
 });
 
@@ -352,7 +350,7 @@ export const aCompactionEntry = (
   over: Pick<CompactionEntry, "id"> & Partial<CompactionEntry>,
 ): CompactionEntry => ({
   kind: "compaction",
-  parent: null,
+  parentId: null,
   trigger: "manual",
   preTokens: 1000,
   postTokens: undefined,
@@ -373,7 +371,7 @@ export const aCommandEntry = (
   over: Pick<CommandEntry, "id"> & Partial<CommandEntry>,
 ): CommandEntry => ({
   kind: "command",
-  parent: null,
+  parentId: null,
   line: "/compact",
   output: undefined,
   failed: false,

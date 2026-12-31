@@ -18,7 +18,6 @@ import {
   wordForward,
   wordForwardBig,
 } from "../motions/word";
-import { normaliseResult } from "../commandTargets";
 
 type Mover = (ctx: InsertContext, cursor: Cursor) => Pos | undefined;
 
@@ -71,13 +70,9 @@ function word(entry: typeof wordForward, forward: boolean): Mover {
       operator: undefined,
       forced: undefined,
     });
-    const found = entry.run(motionCtx as never, cursor, 1);
-    const result = found === undefined ? undefined : normaliseResult(found);
+    const result = entry.run(motionCtx as never, cursor, 1);
     // Past the last word of the buffer, forward is the line end.
-    if (
-      forward &&
-      (result === undefined || ("partial" in result && result.partial === true))
-    ) {
+    if (forward && (result === undefined || result.partial === true)) {
       const last = ctx.buffer.getLineCount();
       return lineEnd(ctx.buffer, last);
     }

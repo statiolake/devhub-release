@@ -43,8 +43,8 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 	const managed: string[] = [];
 	const renamed: [string, string][] = [];
 	const asked: string[] = [];
-	const runs = (agentId: AgentId, session: SessionId) => {
-		agents.find((one) => one.id === agentId)?.setSession(session);
+	const runs = (agentId: AgentId, sessionId: SessionId) => {
+		agents.find((one) => one.id === agentId)?.setSession(sessionId);
 	};
 	const made = new SessionMetaKeeper(SessionMetaFile.load(path).index, {
 		agents: () => agents,
@@ -73,10 +73,10 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 		set: (next: Agent[]) => {
 			agents = next;
 		},
-		named: (agentId: AgentId, session: SessionId) => {
+		named: (agentId: AgentId, sessionId: SessionId) => {
 			const one = agents.find((each) => each.id === agentId);
 			if (one === undefined) throw new Error(`no agent ${agentId}`);
-			return made.sessionNamed(one, session);
+			return made.sessionNamed(one, sessionId);
 		},
 	};
 }
@@ -85,8 +85,8 @@ describe("SessionMetaKeeper", () => {
 	it("writes down the model an agent was given over its profile's, and only that", async () => {
 		const made = new SessionMetaKeeper(SessionMetaFile.load(path).index, {
 			agents: () => agents,
-			runs: (id, session) => {
-				agents.find((one) => one.id === id)?.setSession(session);
+			runs: (id, sessionId) => {
+				agents.find((one) => one.id === id)?.setSession(sessionId);
 			},
 			sessionOf: () => {
 				throw new Error("a GUI agent's session is told, not asked");

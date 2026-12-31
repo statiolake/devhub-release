@@ -155,7 +155,11 @@ describe("who has the browser", () => {
 		const { questions } = questionsFor();
 		void controlOf(questions).ask("Enter the code", anAgentId("a1"));
 		expect(questions.standing()).toMatchObject([
-			{ who: "Agent a1", what: "Enter the code", pane: { kind: "ask" } },
+			{
+				who: { kind: "named", name: "Agent a1" },
+				what: "Enter the code",
+				pane: { kind: "ask" },
+			},
 		]);
 		expect(questions.standing()[0]!.cliRefusal).toContain("ブラウザのペーン");
 	});

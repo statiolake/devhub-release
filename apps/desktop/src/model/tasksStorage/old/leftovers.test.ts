@@ -185,7 +185,7 @@ describe("escalations stored under kinds no longer raised", () => {
     ]);
     expect(of(5).withdrawn).toEqual({ at: 99, note: RETIRED_STOP_NOTE });
     expect(said).toEqual([
-      expect.stringContaining("converted to version 12"),
+      expect.stringContaining("converted to version 13"),
       expect.stringMatching(
         /^!5「q on 5」 .*its condition, .*"kind":"sign_in"/u,
       ),

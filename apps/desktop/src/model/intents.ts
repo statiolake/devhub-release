@@ -6,6 +6,7 @@
  * accepted only against the operation that asked for it.
  */
 
+import type { OrchestratorPlace } from "./appModel.js";
 import type { AgentFailure } from "./agentFailure.js";
 import type { RootUnreadable, CloseFailure } from "./close.js";
 import { machineIdOf, namesOfMachine, type MachineId } from "./machineId.js";
@@ -441,16 +442,11 @@ export type UserIntent =
    * a page keeps its DOM focus while the window behind it is deactivated.
    */
   | { readonly kind: "window_focus_changed"; readonly focused: boolean }
-  /**
-   * No `agentId`: none is assigned. Raised by main only, which keeps the
-   * assignment (`main/orchestrator/`).
-   */
-  | { readonly kind: "orchestrator_assigned"; readonly agentId?: AgentId }
-  /**
-   * `root` is the orchestrator's folder, canonical, on this Mac
-   * (`AppModel.orchestratorWorkspaceId`). Raised by main only.
-   */
-  | { readonly kind: "orchestrator_root_resolved"; readonly root: string }
+  /** Raised by main only, which keeps the assignment (`main/orchestrator/`). */
+  | {
+      readonly kind: "orchestrator_placed";
+      readonly place: OrchestratorPlace;
+    }
   /** What Agents' conversations say of them now, as they say it (`AgentRounds.changed`). */
   | {
       readonly kind: "agents_observed";

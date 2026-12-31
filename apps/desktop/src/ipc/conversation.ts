@@ -264,18 +264,17 @@ const ASKED = {
 		"pending",
 		pending,
 	]),
-	instruct: about<(agentId: AgentId, subagent: EntryId, text: string) => void>(
-		["subagent", entry],
-		["text", text],
-	),
+	instruct: about<
+		(agentId: AgentId, subagentId: EntryId, text: string) => void
+	>(["subagent", entry], ["text", text]),
 	interrupt: about<(agentId: AgentId) => void>(),
 	stopTask: about<(agentId: AgentId, task: string) => void>(["task", text]),
 	/** Without `call`, all the turn waits on (`Transcript.foregroundTasks`). */
-	runInBackground: about<(agentId: AgentId, call: EntryId | undefined) => void>(
-		["call", optional(entry)],
-	),
+	runInBackground: about<
+		(agentId: AgentId, callId: EntryId | undefined) => void
+	>(["call", optional(entry)]),
 	answer: about<
-		(agentId: AgentId, request: RequestId, answer: RequestAnswer) => void
+		(agentId: AgentId, requestId: RequestId, answer: RequestAnswer) => void
 	>(["request", made(requestId, "a question's id")], ["answer", requestAnswer]),
 	/** `/btw` (`AgentConversation.aside`). */
 	askAside: about<(agentId: AgentId, question: string) => void>([
@@ -314,7 +313,7 @@ const ASKED = {
 	previewSession: about<
 		(
 			agentId: AgentId,
-			session: SessionId,
+			sessionId: SessionId,
 			cwd: string,
 		) => readonly PreviewLine[]
 	>(["session", session], ["cwd", text]),
@@ -325,7 +324,7 @@ const ASKED = {
 	 * in it when its Agent was closed, which is this Agent's draft now, ahead of
 	 * what is in its composer.
 	 */
-	resumeSession: about<(agentId: AgentId, session: SessionId) => Unsent>([
+	resumeSession: about<(agentId: AgentId, sessionId: SessionId) => Unsent>([
 		"session",
 		session,
 	]),

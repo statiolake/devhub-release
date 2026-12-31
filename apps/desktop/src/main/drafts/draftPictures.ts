@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * The bytes of the pictures attached to drafts (`docs/drafts.md`, "Pictures").
  *
@@ -74,30 +75,32 @@ export class DraftPictures {
 
 	/**
 	 * `others`: every picture kept now. Answers the picture as its draft is to
-	 * name it, on disk by then, or a sentence saying why it is not kept.
+	 * name it, on disk by then.
 	 */
 	keep(
 		id: string,
 		image: SentImage,
 		others: readonly KeptPicture[],
-	): KeptPicture | string {
+	): Result<KeptPicture> {
 		const bytes = imageBytes(image);
 		const file = sha256Hex(bytes);
 		const sizes = new Map(others.map((one) => [one.file, one.bytes]));
 		if (!sizes.has(file)) {
 			const total = [...sizes.values()].reduce((sum, one) => sum + one, 0);
 			if (total + bytes.length > PICTURES_KEPT)
-				return `送っていない画像を残せる上限（合わせて ${megabytes(PICTURES_KEPT)}）に達しています。ほかの下書きを送るか、その画像を外してから付け直すと残せます。`;
+				return refused(
+					`送っていない画像を残せる上限（合わせて ${megabytes(PICTURES_KEPT)}）に達しています。ほかの下書きを送るか、その画像を外してから付け直すと残せます。`,
+				);
 			writeFileAtomic(join(this.#folder, file), bytes);
 			this.#files?.add(file);
 		}
-		return {
+		return ok({
 			id,
 			file,
 			bytes: bytes.length,
 			mediaType: image.mediaType,
 			label: image.label,
-		};
+		});
 	}
 
 	/** Throws when its file cannot be read. */

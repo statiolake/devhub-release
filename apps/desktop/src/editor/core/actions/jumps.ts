@@ -18,7 +18,7 @@ import {
 import { clampPos, mapPos, rangesAfter, inOrder } from "../cursors";
 import { textwidth, widthOf } from "../options/textwidth";
 import { lastCharacter, ownStart } from "./marks";
-import { defineAction, defineHook, defineMotion } from "../registry";
+import { defineAction, defineHook, defineMotion, landsOn } from "../registry";
 import type { Pos, TextEdit } from "../types";
 import { rangeEnd } from "../types";
 
@@ -30,7 +30,7 @@ export const recordJumpList = defineHook({
   run(ctx, event) {
     ctx.set(
       jumpList,
-      pushJump(ctx.get(jumpList), { buffer: ctx.buffer.id, pos: event.from }),
+      pushJump(ctx.get(jumpList), { bufferId: ctx.buffer.id, pos: event.from }),
     );
   },
 });
@@ -81,7 +81,7 @@ export const followChanges = defineHook({
     ctx.set(jumpList, {
       ...jumps,
       entries: jumps.entries.map((e) =>
-        e.buffer === ctx.buffer.id ? { ...e, pos: follow(e.pos) } : e,
+        e.bufferId === ctx.buffer.id ? { ...e, pos: follow(e.pos) } : e,
       ),
     });
     const changes = ctx.get(changeList);
@@ -117,17 +117,17 @@ export const startInsertStep = defineHook({
 // ---- CTRL-O CTRL-I -----------------------------------------------------------------
 
 function goTo(ctx: ChangeContext, entry: BufferPlace): void {
-  if (entry.buffer === ctx.buffer.id) {
+  if (entry.bufferId === ctx.buffer.id) {
     const pos = clampPos(ctx.buffer, entry.pos, "normal");
     ctx.placeCursors([pos], 0);
     return;
   }
-  const { state, window } = ctx.session;
+  const { state, windowId: window } = ctx.session;
   ctx.session.apply(
     jumpToBuffer(state, {
-      window,
+      windowId: window,
       cursors: ctx.cursors,
-      buffer: entry.buffer,
+      bufferId: entry.bufferId,
       pos: entry.pos,
     }),
   );
@@ -136,7 +136,7 @@ function goTo(ctx: ChangeContext, entry: BufferPlace): void {
 function moveJumps(ctx: ChangeContext, count: number): void {
   const head = primaryOf(ctx.cursors).head;
   const moved = moveJump(ctx.get(jumpList), count, {
-    buffer: ctx.buffer.id,
+    bufferId: ctx.buffer.id,
     pos: head,
   });
   if (!moved) {
@@ -167,12 +167,12 @@ export const jumpNewer = defineAction({
 
 function moveChanges(ctx: MotionContext, by: number): Pos | undefined {
   const moved = moveChange(ctx.get(changeList), by);
-  if ("error" in moved) {
-    ctx.error(moved.error);
+  if (moved.kind === "refused") {
+    ctx.error(moved.refusal);
     return undefined;
   }
-  ctx.set(changeList, moved.list);
-  return clampPos(ctx.buffer, moved.pos, "normal");
+  ctx.set(changeList, moved.value.list);
+  return clampPos(ctx.buffer, moved.value.pos, "normal");
 }
 
 export const changeOlder = defineMotion({
@@ -180,7 +180,7 @@ export const changeOlder = defineMotion({
   keys: [],
   type: "exclusive",
   absolute: true,
-  run: (ctx, _cursor, count) => moveChanges(ctx, -count),
+  run: (ctx, _cursor, count) => landsOn(moveChanges(ctx, -count)),
 });
 
 export const changeNewer = defineMotion({
@@ -188,5 +188,5 @@ export const changeNewer = defineMotion({
   keys: ["g,"],
   type: "exclusive",
   absolute: true,
-  run: (ctx, _cursor, count) => moveChanges(ctx, count),
+  run: (ctx, _cursor, count) => landsOn(moveChanges(ctx, count)),
 });

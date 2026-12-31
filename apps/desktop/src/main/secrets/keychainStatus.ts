@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * What `/usr/bin/security` says, by how it ends and by what it prints of a
  * value (`docs/secrets.md`, "What the Keychain does not tell").
@@ -91,21 +92,18 @@ export function whyRefused(end: SecurityEnd): string {
  * `password: 0x<hex>`, what of it is ASCII after that. Which it is, the form
  * says, never the look of the value.
  */
-export function valueIn(
-	stderr: string,
-): { readonly value: string } | { readonly problem: string } {
+export function valueIn(stderr: string): Result<string> {
 	const line = /^password: (?:"(?<text>.*)"|0x(?<hex>[0-9A-F]+) .*|)$/mu.exec(
 		stderr,
 	);
 	if (line === null)
-		return {
-			problem:
-				"security が値を出した形が、DevHub の知っているものではありません",
-		};
+		return refused(
+			"security が値を出した形が、DevHub の知っているものではありません",
+		);
 	const { text, hex } = line.groups!;
-	if (hex === undefined) return { value: text ?? "" };
+	if (hex === undefined) return ok(text ?? "");
 	const value = utf8Of(Buffer.from(hex, "hex"));
 	return value === undefined
-		? { problem: "値が UTF-8 の文字列ではありません" }
-		: { value };
+		? refused("値が UTF-8 の文字列ではありません")
+		: ok(value);
 }

@@ -1,3 +1,4 @@
+import { ok, refused } from "../../model/result.js";
 import { describe, expect, it } from "vitest";
 import { TrustEpoch, whyNotRun } from "./trustGate.js";
 
@@ -18,19 +19,19 @@ describe("a question asked of the trust", () => {
 			return { answer, times, overtaken };
 		};
 		expect(await asked(0)).toEqual({
-			answer: { value: 1 },
+			answer: ok(1),
 			times: 1,
 			overtaken: 0,
 		});
 		expect(await asked(2)).toEqual({
-			answer: { value: 3 },
+			answer: ok(3),
 			times: 3,
 			overtaken: 2,
 		});
 		const { answer, times, overtaken } = await asked(3);
-		expect(answer).toEqual({
-			unsettled: "確かめるたびに、信頼するフォルダが変わりました（3 回）",
-		});
+		expect(answer).toEqual(
+			refused("確かめるたびに、信頼するフォルダが変わりました（3 回）"),
+		);
 		expect([times, overtaken]).toEqual([3, 3]);
 	});
 

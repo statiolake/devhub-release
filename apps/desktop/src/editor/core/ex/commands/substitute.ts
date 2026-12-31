@@ -677,8 +677,8 @@ function substitute(
     flags: typed.flags,
   };
   if (taken !== undefined) ctx.set(lastSubstitute, wanted);
-  if ("error" in checked) {
-    ctx.error(checked.error);
+  if (checked.kind === "refused") {
+    ctx.error(checked.refusal);
     return;
   }
   run(ctx, command, { ...wanted, count: parsed.count });
@@ -825,8 +825,9 @@ export function substituteLinePreview(
   if (parsed?.entry?.name !== "substitute" || parsed.error !== undefined) {
     return undefined;
   }
-  const command = resolveCommand(ctx, parsed);
-  if ("error" in command) return undefined;
+  const resolved = resolveCommand(ctx, parsed);
+  if (resolved.kind === "refused") return undefined;
+  const command = resolved.value;
   return { spans: exSpans(ctx, command, "."), args: command.args };
 }
 

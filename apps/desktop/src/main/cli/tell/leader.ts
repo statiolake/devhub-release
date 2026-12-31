@@ -31,7 +31,7 @@ function leaderTaskOf(
 	call: TellCall,
 	command: TellCommand,
 ): TaskId | undefined {
-	return call.sessionContext()?.task ?? subjectsOf(ports, command).tasks[0];
+	return call.sessionContext()?.taskId ?? subjectsOf(ports, command).tasks[0];
 }
 
 /** A member's act outside its own lane, run (`mayRun.ts`). */
@@ -41,7 +41,7 @@ export function toldLeader(
 	command: TellCommand,
 	answer: TellAnswer,
 ): TellAnswer {
-	const task = leaderTaskOf(ports, call, command);
+	const taskId = leaderTaskOf(ports, call, command);
 	const spelled = spelledVerb(command.verb);
 	const subjects = typedSubjects(command);
 	const about = [
@@ -49,9 +49,9 @@ export function toldLeader(
 		...subjects.escalations.map(escalationRef),
 		...subjects.gates.map(gateMark),
 	].join(", ");
-	if (task !== undefined)
+	if (taskId !== undefined)
 		ports.orchestrator.lines.tellLeader(
-			task,
+			taskId,
 			`${callerWords(call)} が ${spelled}${about === "" ? "" : ` (${about})`} を実行しました。ふだんリーダーが行う操作です。結果: ${firstSaid(answer.message)}\n計画に合わないなら直し、メンバーに伝えてください。`,
 		);
 	return {
@@ -69,13 +69,13 @@ export function askLeader(
 	call: TellCall,
 	command: TellCommand,
 ): TellAnswer {
-	const task = leaderTaskOf(ports, call, command);
+	const taskId = leaderTaskOf(ports, call, command);
 	const spelled = spelledVerb(command.verb);
 	const target = typedSubjects(command).tasks[0];
 	const typed = `devhub --tell ${spelled}${target === undefined ? "" : ` ${String(target)}`}${command.verb === "task-cleanup" && command.discard ? " --discard" : ""}`;
-	if (task !== undefined)
+	if (taskId !== undefined)
 		ports.orchestrator.lines.tellLeader(
-			task,
+			taskId,
 			`${callerWords(call)} が ${typed} を求めています (タスクのエージェントとワークツリーを片付ける操作なので、DevHub は実行していません)。よければ ${typed} を実行し、しないならメンバーにそう伝えてください。`,
 		);
 	return {

@@ -119,7 +119,7 @@ describe("what can come back", () => {
   it("is a Claude or Codex Agent with a session", () => {
     expect(closedSession(reviewer)).toEqual({
       kind: "ok",
-      value: { session: reviewer.session, kind: reviewer.profile_kind },
+      value: { sessionId: reviewer.session, kind: reviewer.profile_kind },
     });
   });
 

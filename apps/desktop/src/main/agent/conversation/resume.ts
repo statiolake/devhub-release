@@ -54,7 +54,7 @@ import { succeeded } from "../../../model/endedWords.js";
 /** What a listing knows beyond the CLI's own store. */
 export interface ListingContext {
 	readonly repository?: RepositoryWorktrees;
-	readonly known?: (session: SessionId) => KnownSession | undefined;
+	readonly known?: (sessionId: SessionId) => KnownSession | undefined;
 }
 
 /**
@@ -221,9 +221,11 @@ export async function previewPastSession(
 export async function sessionHistory(
 	at: ProfileOnMachine,
 	folder: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<readonly string[]> {
-	return at.profile.kind === "claude" ? claudeHistory(at, folder, session) : [];
+	return at.profile.kind === "claude"
+		? claudeHistory(at, folder, sessionId)
+		: [];
 }
 
 const PREVIEW_BYTES = 256 * 1024;
@@ -244,16 +246,16 @@ tail -c ${PREVIEW_BYTES} -- "$1"
 export async function sessionPresent(
 	at: ProfileOnMachine,
 	folder: string,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<boolean> {
 	const kind = resumableKind(at.profile.kind);
-	if (kind === "claude") return claudeSessionPresent(at, folder, session);
+	if (kind === "claude") return claudeSessionPresent(at, folder, sessionId);
 	if (kind === "opencode") {
 		if ((await at.runtime.stat(folder)) !== "directory") return true;
 		const cwd = await at.runtime.realpath(folder);
-		return (await listOpencode(at, cwd)).some((one) => one.id === session);
+		return (await listOpencode(at, cwd)).some((one) => one.id === sessionId);
 	}
-	return (await codexRollout(at, session)) !== undefined;
+	return (await codexRollout(at, sessionId)) !== undefined;
 }
 
 /** On the branch `of` is known to have, else the one the CLI last wrote. */

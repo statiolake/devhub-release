@@ -99,7 +99,7 @@ describe("the account of the messages DevHub wrote", () => {
     // A new session takes every answer with it.
     const switched = account([
       ...base,
-      { kind: "session-switched", session: sessionId("next") },
+      { kind: "session-switched", sessionId: sessionId("next") },
     ]);
     expect(switched.ends).toEqual([]);
     expect(switched.dropped).toEqual([
@@ -128,11 +128,11 @@ describe("the account of the messages DevHub wrote", () => {
           blocks: [{ kind: "text", markdown: "ok" }],
         }),
       },
-      { kind: "retracted", entries: [entryId("a5")] },
+      { kind: "retracted", entryIds: [entryId("a5")] },
       sending("s5"),
       { kind: "dropped", sends: ["s5"], reason: "cli_gone" },
       ...answered(6),
-      { kind: "session-switched", session: sessionId("next") },
+      { kind: "session-switched", sessionId: sessionId("next") },
       ...answered(7),
       // An entry that becomes the message written, then is answered.
       sending("s8"),

@@ -174,7 +174,7 @@ export function terminalGrantsItem(
  */
 export function useTerminalGrantsItems(
   workspaceId: WorkspaceId,
-  page: PageId,
+  pageId: PageId,
   name: string,
   toggle: (grant: TerminalGrant, on: boolean) => void,
   reset: () => void,
@@ -183,7 +183,7 @@ export function useTerminalGrantsItems(
   const held = useModel(
     ["snapshot"],
     ({ snapshot }) =>
-      workspaceById(snapshot, workspaceId)?.terminalAccess?.[page],
+      workspaceById(snapshot, workspaceId)?.terminalAccess?.[pageId],
   );
   if (held === undefined) return [];
   return [terminalGrantsItem(name, held, toggle, order, reset)];

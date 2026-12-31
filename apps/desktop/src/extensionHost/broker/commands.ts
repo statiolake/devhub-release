@@ -1,4 +1,4 @@
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import type { RegisteredCommand } from "../../model/registeredCommand.js";
 import { byCodeUnit } from "../../model/nameOrder.js";
 import type { WorkspaceId } from "../../model/ids.js";
@@ -31,8 +31,8 @@ export interface CommandsBroker
   extensions(): Iterable<BrokerExtension>;
   /** Refused when it is none of the enabled ones. */
   extension(repository: ExtensionKey): BrokerExtension;
-  start(part: PartAddress, workspace: WorkspaceId): Promise<void>;
-  workspace(workspace: WorkspaceId): Promise<OpenWorkspaceInfo>;
+  start(part: PartAddress, workspaceId: WorkspaceId): Promise<void>;
+  workspace(workspaceId: WorkspaceId): Promise<OpenWorkspaceInfo>;
   readonly files: PartFiles;
 }
 
@@ -60,7 +60,7 @@ export class BrokerCommands {
 
   /** The part that registers an extension's subcommands, started if need be. */
   async #commandPart(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
   ): Promise<{ extension: BrokerExtension; part: PartAddress }> {
     await this.#ports.ready;
@@ -70,23 +70,26 @@ export class BrokerCommands {
       throw refused(`${extension.manifest.name} has no command`);
     }
     const part = { repository, role: command.part };
-    await this.#ports.start(part, workspace);
+    await this.#ports.start(part, workspaceId);
     return { extension, part };
   }
 
-  #registered(part: PartAddress, workspace: WorkspaceId): Takes {
-    return (s) => partKey(s) === partKey(part) && hears(s, workspace);
+  #registered(part: PartAddress, workspaceId: WorkspaceId): Takes {
+    return (s) => partKey(s) === partKey(part) && hears(s, workspaceId);
   }
 
   async run(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
     words: readonly string[],
     context?: CommandContext,
   ): Promise<null> {
-    const { extension, part } = await this.#commandPart(workspace, repository);
+    const { extension, part } = await this.#commandPart(
+      workspaceId,
+      repository,
+    );
     const [id, ...args] = words;
-    const mine = this.#registered(part, workspace);
+    const mine = this.#registered(part, workspaceId);
     const known = this.#ids(mine);
     const name = extension.manifest.title;
     if (id === undefined) {
@@ -120,7 +123,7 @@ export class BrokerCommands {
         : {
             fileTree: await this.#treeFor(
               part.role,
-              workspace,
+              workspaceId,
               context.fileTree,
               `${name} ${id}`,
             ),
@@ -141,14 +144,14 @@ export class BrokerCommands {
    */
   async #treeFor(
     role: PartRole,
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     tree: FileTreeContext,
     what: string,
   ): Promise<FileTreeContext> {
-    const { folder } = await this.#ports.workspace(workspace);
+    const { folder } = await this.#ports.workspace(workspaceId);
     const [root, top, ...paths] = await this.#ports.files.outward(
       role,
-      workspace,
+      workspaceId,
       [tree.root, folder, ...tree.paths],
     );
     const reached = paths.filter((path) => path !== null);
@@ -165,14 +168,14 @@ export class BrokerCommands {
    * started to register or complete anything.
    */
   async #registering(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
   ): Promise<Takes | undefined> {
     const { manifest, approved } = this.#ports.extension(repository);
     const part = manifest.command?.part;
     if (part === undefined || approved[part] === undefined) return undefined;
-    const running = await this.#commandPart(workspace, repository);
-    return this.#registered(running.part, workspace);
+    const running = await this.#commandPart(workspaceId, repository);
+    return this.#registered(running.part, workspaceId);
   }
 
   #ids(mine: Takes): readonly string[] {
@@ -183,10 +186,10 @@ export class BrokerCommands {
   }
 
   async registered(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
   ): Promise<readonly RegisteredCommand[]> {
-    const mine = await this.#registering(workspace, repository);
+    const mine = await this.#registering(workspaceId, repository);
     if (mine === undefined) return [];
     return this.#ports
       .subscriptionsOf("commands.register", mine)
@@ -201,11 +204,11 @@ export class BrokerCommands {
   }
 
   async complete(
-    workspace: WorkspaceId,
+    workspaceId: WorkspaceId,
     repository: ExtensionKey,
     words: readonly string[],
   ): Promise<{ readonly candidates: readonly string[] }> {
-    const mine = await this.#registering(workspace, repository);
+    const mine = await this.#registering(workspaceId, repository);
     if (mine === undefined) return { candidates: [] };
     const [id, ...args] = words;
     if (words.length === 0) {

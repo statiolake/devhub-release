@@ -61,6 +61,7 @@ import {
 } from "../../../src/main/ptyHost/vt/libghosttyVt";
 import { vendoredEngine } from "../../../src/main/ptyHost/vt/libghosttyVt.testKit";
 import {
+  agentOfPty,
   isTerminal,
   type PtyEvent,
   type PtyServer,
@@ -304,6 +305,13 @@ const screenOf = async (server: PtyServer, id = AGENT) =>
 const pidOf = async (server: PtyServer, id = AGENT) =>
   (await server.list()).find((one) => one.id === id)?.pid;
 
+/** The Agents whose PTYs `server` lists. */
+const agentsOn = async (server: PtyServer) =>
+  (await server.list()).map(agentOfPty).sort();
+
+const ptyOf = async (server: PtyServer, agentId: string) =>
+  (await server.list()).find((one) => agentOfPty(one) === agentId)!.id;
+
 const RETURN = "<CR>";
 
 /** On the argv DevHub's own watch uses (`machineWatch.ts`). */
@@ -492,7 +500,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
       [
         {
           workspaceId: WORKSPACE,
-          id: aPtyNamed("rterm0001"),
+          ptyId: aPtyNamed("rterm0001"),
           running: true,
           program: "cat",
         },
@@ -807,7 +815,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 
     await expect(
       stream.input(aPtyNamed("rnosuch01"), { kind: "text", text: "lost" }),
-    ).rejects.toThrow(/no PTY rnosuch01 is running/u);
+    ).rejects.toThrow(`no PTY ${aPtyNamed("rnosuch01")} is running`);
     await expect(
       stream.input(AGENT, { kind: "paste", text: "a\0b" }),
     ).rejects.toThrow(/NUL/u);
@@ -1735,22 +1743,20 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       (screen) => screen.includes("heard: remember this"),
     );
 
-    const listed = await server.list();
-    expect(listed.map((one) => one.id).sort()).toEqual([AGENT, SECOND].sort());
-    expect((await server.text(AGENT, { kind: "screen" })).screen).toContain(
-      "heard: remember this",
-    );
-    expect(await pidOf(server)).toBe(pid);
+    expect(await agentsOn(server)).toEqual([AGENT, SECOND].sort());
+    const moved = await ptyOf(server, AGENT);
+    expect(await screenOf(server, moved)).toContain("heard: remember this");
+    expect(await pidOf(server, moved)).toBe(pid);
     const sessions = await tmux(where, [
       "list-sessions",
       "-F",
       "#{session_name}",
     ]);
     expect(sessions).not.toContain(`ag-${AGENT}`);
-    await server.input(AGENT, { kind: "text", text: "and this\r" });
+    await server.input(moved, { kind: "text", text: "and this\r" });
     await untilIs(
       "a turn after the move",
-      () => screenOf(server),
+      () => screenOf(server, moved),
       (screen) => screen.includes("heard: and this"),
     );
   });
@@ -1771,8 +1777,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         ...["-t", `=ag-${AGENT}:`, "-P", "-F", "#{pane_id}", "sleep 60"],
       ])
     ).trim();
-    const ids = async () => (await server.list()).map((one) => one.id).sort();
-    expect(await ids()).toEqual([SECOND]);
+    expect(await agentsOn(server)).toEqual([SECOND]);
     // Nothing moved, so the listing is not read a third time.
     const looks = () =>
       activityCounters
@@ -1780,7 +1785,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         .counters.find((one) => one.name === COUNTER.tmuxListSessions)?.total ??
       0;
     const before = looks();
-    expect(await ids()).toEqual([SECOND]);
+    expect(await agentsOn(server)).toEqual([SECOND]);
     expect(looks() - before).toBe(2);
     expect(said).toEqual([
       expect.objectContaining({
@@ -1790,7 +1795,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       }),
     ]);
     await tmux(where, ["kill-pane", "-t", extra]);
-    expect(await ids()).toEqual([AGENT, SECOND].sort());
+    expect(await agentsOn(server)).toEqual([AGENT, SECOND].sort());
     expect(said).toHaveLength(1);
   });
 
@@ -1926,8 +1931,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         remove: async () => undefined,
       }),
       accounted: () => ({
-        workspaces: new Set([WORKSPACE]),
-        agents: new Set([anAgentId(AGENT)]),
+        workspaceIds: new Set([WORKSPACE]),
+        agentIds: new Set([anAgentId(AGENT)]),
         whole: true,
       }),
       opensQuietly: async () => true,
@@ -1947,9 +1952,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     });
     await sweeper.sweep(THIS_MACHINE);
     const after = new TmuxPtyServer(upgraded);
-    expect((await after.list()).map((one) => one.id)).toEqual([AGENT]);
-    expect(await pidOf(after)).toBe(pid);
-    expect(await screenOf(after)).toContain("heard: remember this");
+    expect(await agentsOn(after)).toEqual([AGENT]);
+    const taken = await ptyOf(after, AGENT);
+    expect(await pidOf(after, taken)).toBe(pid);
+    expect(await screenOf(after, taken)).toContain("heard: remember this");
     // The Agent's own session became the PTY session; the Scratch waits for the
     // person.
     const sessions = (
@@ -1958,16 +1964,16 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       .trim()
       .split("\n");
     expect(sessions.sort()).toEqual([PTY_SESSION, SCRATCH_SESSION].sort());
-    await after.input(AGENT, { kind: "paste", text: "and this\n" });
+    await after.input(taken, { kind: "paste", text: "and this\n" });
     await untilIs(
       "a turn after the upgrade",
-      () => screenOf(after),
+      () => screenOf(after, taken),
       (screen) => screen.includes("heard: and this"),
     );
     // Its own sweep may end it once the Agent is gone from the model.
     expect(
       (await upgraded.owned.markedSessions()).find(
-        (one) => one.record.kind === "pty" && one.record.ptyId === AGENT,
+        (one) => one.record.kind === "pty" && one.record.ptyId === taken,
       )?.owner,
     ).toBe(OWNER);
   });

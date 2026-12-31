@@ -1,3 +1,4 @@
+import type { AwaitOptions } from "../../context";
 /**
  * `:lsp` (`docs/language-servers.md`, "What the client does"), after Neovim
  * 0.12's `:lsp`.
@@ -74,12 +75,14 @@ export const lsp = defineEx({
         (after, edits) => {
           applyFormatting(after, edits);
         },
-        { deadlineMs: DEADLINE_MS.long },
+        { deadline: { kind: "after", ms: DEADLINE_MS.long } },
       );
       return;
     }
     const host = ctx.lsp;
-    const wait = { deadlineMs: DEADLINE_MS.long };
+    const wait: AwaitOptions = {
+      deadline: { kind: "after", ms: DEADLINE_MS.long },
+    };
     switch (sub) {
       case "info":
         ctx.output(lspInfoText(host.info()), LSP_INFO);

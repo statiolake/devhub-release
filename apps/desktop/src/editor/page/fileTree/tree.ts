@@ -11,7 +11,7 @@
  *   buffer has takes nothing (`TreeEditor.unsavedAt`): a file has one buffer.
  */
 
-import type { ExtensionKey } from "../../../model/page";
+import type { ExtensionKey } from "../../../model/extensionKey";
 import { FILES_NAME } from "../../../model/editorSession";
 import { INDEXED_ROW, rowsInSight } from "../../../shell/scrollRoom";
 import type { EditorController, EditorPagePorts } from "../controller";
@@ -246,9 +246,9 @@ export class FileTree {
   /** Its window came, went, or became current or not. */
   private follow(): void {
     const s = this.editor.session;
-    const window = ownWindow(s, "files");
-    const open = window !== undefined;
-    const focused = open && s.current === window && this.editor.hasKeys();
+    const windowId = ownWindow(s, "files");
+    const open = windowId !== undefined;
+    const focused = open && s.current === windowId && this.editor.hasKeys();
     if (open === this.openNow && focused === this.focusedNow) return;
     const shown = open && !this.openNow;
     this.openNow = open;
@@ -317,17 +317,17 @@ export class FileTree {
   }
 
   close(): void {
-    const window = ownWindow(this.editor.session, "files");
-    if (window === undefined) return;
-    this.editor.apply(closeWindow(this.editor.session, { window }));
+    const windowId = ownWindow(this.editor.session, "files");
+    if (windowId === undefined) return;
+    this.editor.apply(closeWindow(this.editor.session, { windowId }));
   }
 
   focus(): void {
     const s = this.editor.session;
-    const window = ownWindow(s, "files");
+    const windowId = ownWindow(s, "files");
     // From a press on it or its own field: its place has the keyboard already.
-    if (window !== undefined && s.current !== window)
-      this.editor.apply(goToWindow(s, window, { place: false }));
+    if (windowId !== undefined && s.current !== windowId)
+      this.editor.apply(goToWindow(s, windowId, { place: false }));
     this.editor.focus();
   }
 
@@ -340,14 +340,14 @@ export class FileTree {
     if (this.files.asking) return;
     const typed = [...this.typed, key];
     const found = lookupPlace("files", typed);
-    if (found === "prefix") {
+    if (found?.kind === "prefix") {
       this.typed = typed;
       return;
     }
     this.typed = [];
     if (found !== undefined) {
       this.state = untyped(this.state);
-      const id = boundPageCommandId("files", found.command);
+      const id = boundPageCommandId("files", found.binding.command);
       if (id !== undefined) void this.command(id);
       return;
     }
@@ -505,7 +505,7 @@ export class FileTree {
       this.changed();
     }
     if (folder === undefined) return undefined;
-    return { effect: source === "os" || copy ? "copy" : "move" };
+    return { kind: "lands", effect: source === "os" || copy ? "copy" : "move" };
   }
 
   dragLeft(): void {
@@ -577,9 +577,9 @@ export class FileTree {
 
   private revealOpenFile(): void {
     const s = this.editor.session;
-    const window = editorWindowOf(s, this.editor.textWindow());
-    if (window === undefined) return;
-    const entry = bufferIn(s, window);
+    const windowId = editorWindowOf(s, this.editor.textWindow());
+    if (windowId === undefined) return;
+    const entry = bufferIn(s, windowId);
     const path = machinePath(entry);
     if (path === undefined) return;
     const step = reveal(this.state, path);

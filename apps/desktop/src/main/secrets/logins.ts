@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * DevHub's own login entries, and the one matcher of a login to a page or an
  * ssh host (`docs/secrets.md`, "Logins in the browser"). A record holds nothing
@@ -46,34 +47,32 @@ export function isLoginOf(login: Login, { user, origin }: LoginName): boolean {
 /** An entry as it is given to be kept, its reference still text (`checkRecord`). */
 export type LoginEntry = Login & { readonly ref: string };
 
-export function parseLoginOrigin(
-	text: string,
-): { readonly origin: string } | { readonly problem: string } {
+export function parseLoginOrigin(text: string): Result<string> {
 	if (meantForSsh(text)) {
 		const host = sshLoginHost(text);
 		return host === undefined
-			? {
-					problem: `${JSON.stringify(text)} は SSH のオリジンではありません。ssh://build.example.com のように、ssh:// とホスト名 (ssh がパスワードを聞くときに見せる名前) だけで書いてください (ユーザーは --user、ポートは書かない)。`,
-				}
-			: { origin: sshOrigin(host) };
+			? refused(
+					`${JSON.stringify(text)} は SSH のオリジンではありません。ssh://build.example.com のように、ssh:// とホスト名 (ssh がパスワードを聞くときに見せる名前) だけで書いてください (ユーザーは --user、ポートは書かない)。`,
+				)
+			: ok(sshOrigin(host));
 	}
 	let url: URL;
 	try {
 		url = new URL(text);
 	} catch {
-		return {
-			problem: `${JSON.stringify(text)} はオリジンではありません。https://console.example.test のように、スキームとホスト (と要るならポート) で書いてください。`,
-		};
+		return refused(
+			`${JSON.stringify(text)} はオリジンではありません。https://console.example.test のように、スキームとホスト (と要るならポート) で書いてください。`,
+		);
 	}
 	if (!isWebAddress(url))
-		return {
-			problem: `${JSON.stringify(text)} は http(s) のオリジンでも ${SSH_ORIGIN} でもありません。ログイン情報を使うのは http と https のページと、SSH のパスワードだけです。`,
-		};
+		return refused(
+			`${JSON.stringify(text)} は http(s) のオリジンでも ${SSH_ORIGIN} でもありません。ログイン情報を使うのは http と https のページと、SSH のパスワードだけです。`,
+		);
 	if (url.username !== "" || url.password !== "")
-		return {
-			problem: `${JSON.stringify(text)} にはユーザー名かパスワードが入っています。オリジンはスキームとホストとポートだけで書いてください。`,
-		};
-	return { origin: url.origin };
+		return refused(
+			`${JSON.stringify(text)} にはユーザー名かパスワードが入っています。オリジンはスキームとホストとポートだけで書いてください。`,
+		);
+	return ok(url.origin);
 }
 
 export type OriginMatch =
@@ -224,8 +223,8 @@ export function checkRecord(record: LoginEntry): LoginRecord {
 		);
 	const origins = record.origins.map((text) => {
 		const parsed = parseLoginOrigin(text);
-		if ("problem" in parsed) throw new Refusal(parsed.problem);
-		return parsed.origin;
+		if (parsed.kind === "refused") throw new Refusal(parsed.refusal);
+		return parsed.value;
 	});
 	if (record.user.trim() === "")
 		throw new Refusal(

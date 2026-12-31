@@ -3,7 +3,7 @@
  * The editors themselves are the controller's, outside React.
  */
 
-import type { ExtensionKey } from "../../model/page";
+import type { ExtensionKey } from "../../model/extensionKey";
 import { SERVERS_GIVE } from "../../model/languageServerStanding";
 import { grouped } from "../../model/amounts";
 import { SeverityMark } from "../../shell/components/SeverityMark";
@@ -59,8 +59,8 @@ export function Chrome({
         ? null
         : chrome.windows.map((one) => (
             <WindowStatus
-              key={one.window}
-              page={statusKey(one.window)}
+              key={one.windowId}
+              page={statusKey(one.windowId)}
               status={one.status}
               run={run}
               askTrust={(folder) => {

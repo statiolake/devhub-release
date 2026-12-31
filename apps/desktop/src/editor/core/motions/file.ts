@@ -7,7 +7,7 @@
 
 import { lineWithin } from "../buffer";
 import type { MotionContext, MotionResult } from "../context";
-import { defineMotion } from "../registry";
+import { defineMotion, landsOn } from "../registry";
 import type { Cursor, Pos } from "../types";
 import { toLine } from "../options/startofline";
 import { firstNonBlankOf } from "../targets";
@@ -51,14 +51,14 @@ export const lineDownFirst = defineMotion({
   id: "lineDownFirst",
   keys: ["+", "<CR>"],
   type: "linewise",
-  run: (ctx, cursor, count) => relative(ctx, cursor, count),
+  run: (ctx, cursor, count) => landsOn(relative(ctx, cursor, count)),
 });
 
 export const lineUpFirst = defineMotion({
   id: "lineUpFirst",
   keys: ["-"],
   type: "linewise",
-  run: (ctx, cursor, count) => relative(ctx, cursor, -count),
+  run: (ctx, cursor, count) => landsOn(relative(ctx, cursor, -count)),
 });
 
 export const lineFirst = defineMotion({
@@ -69,8 +69,10 @@ export const lineFirst = defineMotion({
     const pos = relative(ctx, cursor, count - 1);
     // `y_` leaves the cursor where it is, as `yy` does; the others put it at
     // the first non-blank.
-    return pos && ctx.operator === "yank"
-      ? { ...pos, column: cursor.head.column }
-      : pos;
+    return landsOn(
+      pos && ctx.operator === "yank"
+        ? { ...pos, column: cursor.head.column }
+        : pos,
+    );
   },
 });

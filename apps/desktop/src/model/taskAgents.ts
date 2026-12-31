@@ -5,6 +5,7 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { type RunsOn, runsOnOf } from "./agentModel.js";
 import { sameJson } from "./jsonValue.js";
 import { refuse } from "./escalationChecks.js";
 import { taskMark } from "./orchestrationNumbers.js";
@@ -27,7 +28,7 @@ import { HOUR_MS } from "./clock.js";
  * An agent bound to the task, and what it takes to bring it back: kept after it
  * stops and across restarts.
  */
-export interface TaskAgent {
+export interface TaskAgent extends RunsOn {
   readonly agentId: AgentId;
   readonly name: string;
   /** The name was given by a person or the orchestrator (`--name`). */
@@ -35,8 +36,6 @@ export interface TaskAgent {
   readonly profileId?: AgentProfileId;
   /** Its CLI (`AgentProfile.kind`). */
   readonly kind?: string;
-  /** The model it ran on over its profile's own (`agentModel.ts`). */
-  readonly model?: string;
   /**
    * The model and effort its session last said it runs on, kept once it has
    * stopped.
@@ -121,11 +120,11 @@ function ranAs(
 export function earlierRuns(
   records: readonly TaskAgent[],
   agentId: AgentId,
-  session: SessionId,
+  sessionId: SessionId,
 ): readonly AgentId[] {
   const ids = records
     .filter(
-      (entry) => entry.agentId === agentId || lastSession(entry) === session,
+      (entry) => entry.agentId === agentId || lastSession(entry) === sessionId,
     )
     .flatMap((entry) => [...(entry.ranAs ?? []), entry.agentId]);
   return [...new Set(ids)].filter((id) => id !== agentId);
@@ -447,7 +446,7 @@ export function withAgentsOn(
  * Where an open Agent runs, and on which model: what its record keeps of it
  * that the Agent itself does not hold.
  */
-export type TaskAgentPlace = Pick<TaskAgent, "model" | "branch"> &
+export type TaskAgentPlace = Pick<TaskAgent, "model" | "effort" | "branch"> &
   Required<Pick<TaskAgent, "machine" | "folder">>;
 
 /**
@@ -458,18 +457,18 @@ export type TaskAgentPlace = Pick<TaskAgent, "model" | "branch"> &
 export function withSessionGone(
   task: Task,
   agentId: AgentId,
-  session: SessionId,
+  sessionId: SessionId,
 ): Task {
   let moved = false;
   const agents = task.agents.map((entry) => {
     if (
       entry.agentId !== agentId ||
-      lastSession(entry) !== session ||
-      entry.sessionGone === session
+      lastSession(entry) !== sessionId ||
+      entry.sessionGone === sessionId
     )
       return entry;
     moved = true;
-    return { ...entry, sessionGone: session };
+    return { ...entry, sessionGone: sessionId };
   });
   return moved ? { ...task, agents } : task;
 }
@@ -514,14 +513,14 @@ export function observedAgent(
 ): TaskAgent {
   if (live === undefined)
     return entry.stoppedAt !== undefined ? entry : { ...entry, stoppedAt: now };
-  const sessions =
+  const sessionIds =
     live.session === undefined
       ? entry.sessions
       : [
           ...entry.sessions.filter((one) => one !== live.session),
           live.session,
         ].slice(-TASK_SESSIONS_MAX);
-  const { model, machine, folder, branch } = place(live);
+  const { machine, folder, branch, ...runsOn } = place(live);
   const runs = live.reading.runs ?? entry.runs;
   const next: TaskAgent = {
     agentId: live.id,
@@ -529,14 +528,14 @@ export function observedAgent(
     ...(live.named ? { named: true } : {}),
     profileId: live.profile.id,
     kind: live.profile.kind,
-    ...(model === undefined ? {} : { model }),
+    ...runsOnOf(runsOn),
     // A session that has not said yet (just resumed) keeps what it last said.
     ...(runs === undefined ? {} : { runs }),
     presentation: live.presentation,
     machine,
     folder,
     ...(branch === undefined ? {} : { branch }),
-    sessions,
+    sessions: sessionIds,
     ...ranAs(entry, live.id),
     boundAt: entry.boundAt,
     seenAt: entry.seenAt ?? now,

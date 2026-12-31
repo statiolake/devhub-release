@@ -56,19 +56,19 @@ exit 1
 
 export async function codexRollout(
 	at: ProfileOnMachine,
-	session: SessionId,
+	sessionId: SessionId,
 ): Promise<string | undefined> {
 	const { runtime } = at;
 	const home = await codexHome(runtime, at.profile);
-	const what = `DevHub は ${home} で Codex のスレッド ${session} を探せませんでした`;
+	const what = `DevHub は ${home} で Codex のスレッド ${sessionId} を探せませんでした`;
 	const answer = await askMachine(
 		runtime,
 		what,
 	)({
 		argv: machineScript(CODEX_ROLLOUT_SCRIPT, [
 			home,
-			session,
-			...codexThreadFolders(session),
+			sessionId,
+			...codexThreadFolders(sessionId),
 		]),
 		...briefly(15_000),
 	});

@@ -37,31 +37,37 @@ export interface MemberRunPorts extends HandoverPorts {
 	 * Whether a task waits on someone, as the agents are when a count begins
 	 * (`Members.waitsOnPerson`).
 	 */
-	readonly waits: () => (task: TaskId) => boolean;
+	readonly waits: () => (taskId: TaskId) => boolean;
 	readonly pinned: TaskPlan["pinned"];
 	/** The task's place in the plan order (lower: first). */
-	readonly order: (task: TaskId) => number;
+	readonly order: (taskId: TaskId) => number;
 	/** Something started or finished: the loop looks again. */
 	readonly changed: () => void;
 }
 
 export interface Run {
 	readonly seq: number;
-	readonly task: TaskId;
+	readonly taskId: TaskId;
 	readonly label: string;
 	readonly kind: MemberRunKind;
 	/** The words it carries; absent: none of the task's fields (a start). */
 	readonly field?: MemberRunField;
 	readonly pastLimit: boolean;
 	/** The Workspace prepared for it, by id (a start). */
-	readonly workspace?: WorkspaceId;
+	readonly workspaceId?: WorkspaceId;
 	/**
-	 * Resolves once the agent took the words — where they were written, or true (a
-	 * start came up) — or false: nothing went. Rejects when it failed.
+	 * Resolves once the agent took the words, or as nothing went. Rejects when it
+	 * failed.
 	 */
-	readonly start: () => Promise<boolean | WriteAt>;
+	readonly start: () => Promise<Handed>;
 	started: boolean;
 }
+
+/** What went of a run. */
+export type Handed =
+	| { readonly kind: "nothing" }
+	| { readonly kind: "started" }
+	| { readonly kind: "written"; readonly at: WriteAt };
 
 export class MemberRuns {
 	readonly #runs: Run[] = [];
@@ -78,17 +84,17 @@ export class MemberRuns {
 	 * the task is in flight.
 	 */
 	accept(
-		task: TaskId,
+		taskId: TaskId,
 		label: string,
 		start: Run["start"],
 		kind: MemberRunKind = "send",
-		carries: Partial<Pick<Run, "field" | "pastLimit" | "workspace">> = {},
+		carries: Partial<Pick<Run, "field" | "pastLimit" | "workspaceId">> = {},
 	): boolean {
 		if (kind === "start") {
-			const other = this.inFlightStart(task);
+			const other = this.inFlightStart(taskId);
 			if (other !== undefined) {
 				this.ports.log(
-					`[run.start] ${this.ports.markOf(task)}: ${label} refused: ${other} is in flight`,
+					`[run.start] ${this.ports.markOf(taskId)}: ${label} refused: ${other} is in flight`,
 				);
 				return false;
 			}
@@ -96,14 +102,14 @@ export class MemberRuns {
 		this.#seq += 1;
 		this.#runs.push({
 			seq: this.#seq,
-			task,
+			taskId,
 			label,
 			kind,
 			...(carries.field === undefined ? {} : { field: carries.field }),
 			pastLimit: carries.pastLimit === true,
-			...(carries.workspace === undefined
+			...(carries.workspaceId === undefined
 				? {}
-				: { workspace: carries.workspace }),
+				: { workspaceId: carries.workspaceId }),
 			start,
 			started: false,
 		});
@@ -112,20 +118,21 @@ export class MemberRuns {
 	}
 
 	/** The task's words on their way to its member now: accepted, or running. */
-	fields(task: TaskId): ReadonlySet<MemberRunField> {
+	fields(taskId: TaskId): ReadonlySet<MemberRunField> {
 		const fields = new Set<MemberRunField>();
 		for (const one of this.#runs)
-			if (one.task === task && one.field !== undefined) fields.add(one.field);
+			if (one.taskId === taskId && one.field !== undefined)
+				fields.add(one.field);
 		return fields;
 	}
 
 	/** Whether words of `task` were taken and its agent's facts do not read them yet. */
-	handedOver(task: TaskId): boolean {
-		return this.#handed.tasks().includes(task);
+	handedOver(taskId: TaskId): boolean {
+		return this.#handed.tasks().includes(taskId);
 	}
 
-	inFlightStart(task: TaskId): string | undefined {
-		return startOf(this.#runs, task) ?? this.#handed.startOf(task);
+	inFlightStart(taskId: TaskId): string | undefined {
+		return startOf(this.#runs, taskId) ?? this.#handed.startOf(taskId);
 	}
 
 	/**
@@ -135,8 +142,8 @@ export class MemberRuns {
 	startsIn(): ReadonlyMap<WorkspaceId, TaskId> {
 		return new Map(
 			this.#runs.flatMap((one) =>
-				one.workspace !== undefined && this.ports.open(one.task)
-					? [[one.workspace, one.task] as const]
+				one.workspaceId !== undefined && this.ports.open(one.taskId)
+					? [[one.workspaceId, one.taskId] as const]
 					: [],
 			),
 		);
@@ -148,35 +155,38 @@ export class MemberRuns {
 	 * started, which is dropped when its turn comes if the task is no longer
 	 * quiescent then (its member reported meanwhile, a draft written).
 	 */
-	coming(task: TaskId): boolean {
+	coming(taskId: TaskId): boolean {
 		return (
 			this.#runs.some(
-				(one) => one.task === task && (one.field !== "event" || one.started),
-			) || this.handedOver(task)
+				(one) =>
+					one.taskId === taskId && (one.field !== "event" || one.started),
+			) || this.handedOver(taskId)
 		);
 	}
 
 	/** Whether a run of `task` is accepted, running, or handed over and not seen yet. */
-	working(task: TaskId): boolean {
-		return this.#runs.some((one) => one.task === task) || this.handedOver(task);
+	working(taskId: TaskId): boolean {
+		return (
+			this.#runs.some((one) => one.taskId === taskId) || this.handedOver(taskId)
+		);
 	}
 
 	/** Whether `task` is held for a slot now (`TaskWire.queued`). */
-	queued(task: TaskId): boolean {
-		if (!this.#runs.some((one) => one.task === task && !one.started))
+	queued(taskId: TaskId): boolean {
+		if (!this.#runs.some((one) => one.taskId === taskId && !one.started))
 			return false;
-		if (this.#runs.some((one) => one.task === task && one.started))
+		if (this.#runs.some((one) => one.taskId === taskId && one.started))
 			return false;
-		return !this.handedOver(task) && !this.ports.busy().has(task);
+		return !this.handedOver(taskId) && !this.ports.busy().has(taskId);
 	}
 
 	#counted(): Set<TaskId> {
 		const counted = new Set(this.ports.busy());
 		for (const one of this.#runs)
-			if (one.started && !one.pastLimit) counted.add(one.task);
-		for (const task of this.#handed.tasks()) counted.add(task);
+			if (one.started && !one.pastLimit) counted.add(one.taskId);
+		for (const taskId of this.#handed.tasks()) counted.add(taskId);
 		const waits = this.ports.waits();
-		for (const task of counted) if (waits(task)) counted.delete(task);
+		for (const taskId of counted) if (waits(taskId)) counted.delete(taskId);
 		return counted;
 	}
 
@@ -193,14 +203,14 @@ export class MemberRuns {
 			running: this.#counted().size,
 			limit: this.ports.limit(),
 			accepted: new Set([
-				...this.#runs.filter((one) => !one.pastLimit).map((one) => one.task),
+				...this.#runs.filter((one) => !one.pastLimit).map((one) => one.taskId),
 				...this.#handed.tasks(),
 			]).size,
 		};
 	}
 
 	/** The runs waiting for a slot, in the order they start: for the logs. */
-	waiting(): readonly Pick<Run, "task" | "label">[] {
+	waiting(): readonly Pick<Run, "taskId" | "label">[] {
 		return this.#waiting();
 	}
 
@@ -209,7 +219,8 @@ export class MemberRuns {
 			.filter((one) => !one.started)
 			.sort(
 				(a, b) =>
-					this.ports.order(a.task) - this.ports.order(b.task) || a.seq - b.seq,
+					this.ports.order(a.taskId) - this.ports.order(b.taskId) ||
+					a.seq - b.seq,
 			);
 	}
 
@@ -221,18 +232,18 @@ export class MemberRuns {
 	pump(): void {
 		if (this.settle()) this.ports.changed();
 		for (const run of this.#waiting()) {
-			if (!this.ports.open(run.task)) {
+			if (!this.ports.open(run.taskId)) {
 				this.#runs.splice(this.#runs.indexOf(run), 1);
 				this.ports.log(
-					`[run.start] ${this.ports.markOf(run.task)}: ${run.label} dropped: the task is done or being closed`,
+					`[run.start] ${this.ports.markOf(run.taskId)}: ${run.label} dropped: the task is done or being closed`,
 				);
 				continue;
 			}
 			const counted = this.#counted();
 			if (
 				!run.pastLimit &&
-				!counted.has(run.task) &&
-				!this.ports.pinned(run.task) &&
+				!counted.has(run.taskId) &&
+				!this.ports.pinned(run.taskId) &&
 				counted.size >= this.ports.limit()
 			)
 				continue;
@@ -242,16 +253,21 @@ export class MemberRuns {
 
 	#start(run: Run): void {
 		run.started = true;
-		this.ports.log(`[run.start] ${this.ports.markOf(run.task)}: ${run.label}`);
-		const finish = (handed: boolean | WriteAt): void => {
+		this.ports.log(
+			`[run.start] ${this.ports.markOf(run.taskId)}: ${run.label}`,
+		);
+		const finish = (handed: Handed): void => {
 			const at = this.#runs.indexOf(run);
 			if (at >= 0) this.#runs.splice(at, 1);
-			if (handed !== false)
-				this.#handed.hold(run, handed === true ? undefined : handed);
+			if (handed.kind !== "nothing")
+				this.#handed.hold(
+					run,
+					handed.kind === "written" ? handed.at : undefined,
+				);
 			this.pump();
 			this.ports.changed();
 		};
-		let begun: Promise<boolean | WriteAt>;
+		let begun: Promise<Handed>;
 		try {
 			begun = run.start();
 		} catch (error: unknown) {
@@ -262,7 +278,7 @@ export class MemberRuns {
 				finish(handed);
 			},
 			() => {
-				finish(false);
+				finish({ kind: "nothing" });
 			},
 		);
 	}

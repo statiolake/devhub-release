@@ -41,7 +41,7 @@ type ChordHost = Parameters<typeof handleInput>[0];
 
 const PREFIX = keyDown("q", "KeyQ", { meta: true });
 /** A browser tab's page. */
-const PAGE: KeySurface = { url: "https://example.com/" };
+const PAGE: KeySurface = { kind: "page", url: "https://example.com/" };
 
 /**
  * On Scratch, a workspace with nothing in it, with one more workspace of one
@@ -335,7 +335,7 @@ describe("a chord, as Electron delivers it", () => {
 		handleInput(
 			chordHost,
 			keyDown("a", "KeyA", { meta: true }),
-			{ url: `${SHELL_ORIGIN}/settings.html` },
+			{ kind: "page", url: `${SHELL_ORIGIN}/settings.html` },
 			() => undefined,
 			(role) => roles.push(role),
 		);
@@ -345,7 +345,7 @@ describe("a chord, as Electron delivers it", () => {
 		handleInput(
 			chordHost,
 			keyDown("a", "KeyA", { meta: true }),
-			{ url: `${SHELL_ORIGIN}/settings.html`, recordsKeys: true },
+			{ kind: "page", url: `${SHELL_ORIGIN}/settings.html`, recordsKeys: true },
 			() => undefined,
 			(role) => roles.push(role),
 		);
@@ -364,7 +364,10 @@ describe("a chord, as Electron delivers it", () => {
 
 	it("leaves a chord to a page that records keys, and arms nothing", () => {
 		const { calls, chordHost } = host();
-		const settings: KeySurface = { url: `${SHELL_ORIGIN}/settings.html` };
+		const settings: KeySurface = {
+			kind: "page",
+			url: `${SHELL_ORIGIN}/settings.html`,
+		};
 		const z = keyDown("z", "KeyZ");
 		expect(
 			type(chordHost, [PREFIX, z], { ...settings, recordsKeys: true }),
@@ -526,6 +529,7 @@ describe("a chord, as Electron delivers it", () => {
 				? keyDown("[", "BracketLeft", { meta: true })
 				: keyDown("ArrowLeft", "ArrowLeft", { alt: true });
 		const taken = type(chordHost, [back, keyDown("Escape", "Escape")], {
+			kind: "page",
 			url: "https://example.com/",
 			browserTab: true,
 		});
@@ -648,7 +652,7 @@ describe("a binding to pane or term", () => {
 					keys: parseKeys("<D-q>|"),
 					command: "pane",
 					args: ["split", "right", "--focus"],
-					source: ["keybindings", 0],
+					source: { kind: "person", row: 0 },
 				}),
 			),
 		).toBe("done");

@@ -139,7 +139,7 @@ function world(
 			refreshProfileUsability: () => Promise.resolve(),
 			pickPurpose: () => options.pick ?? { kind: "unset" },
 		},
-		modelOf: () => undefined,
+		runsOver: () => ({}),
 		hold: (id) => held.push(id),
 		close: (id) => closed.push(id),
 	});
@@ -216,11 +216,11 @@ describe("a delivery's fork", () => {
 	it("has its turn read only while it runs in a session of its own", async () => {
 		sessionKept();
 		const entries = [
-			{ kind: "user", id: "asked", parent: null, text: "%12", images: [] },
+			{ kind: "user", id: "asked", parentId: null, text: "%12", images: [] },
 			{
 				kind: "assistant",
 				id: "said",
-				parent: null,
+				parentId: null,
 				blocks: [{ kind: "text", markdown: "見ている" }],
 				streaming: false,
 			},

@@ -18,18 +18,18 @@ export type HostArguments =
 export function parseHostArguments(argv: readonly string[]): HostArguments {
   if (argv.length === 1 && argv[0] === "--part") return { kind: "part" };
   const roles = new Set<PartRole>();
-  let workspace: WorkspaceId | undefined;
+  let workspaceId: WorkspaceId | undefined;
   for (const word of argv) {
     const role = PART_ROLES.find((one) => roleFlag(one) === word);
     if (role !== undefined) roles.add(role);
     else if (word.startsWith("--workspace=")) {
-      workspace = readId<WorkspaceId>(word.slice("--workspace=".length));
+      workspaceId = readId<WorkspaceId>(word.slice("--workspace=".length));
     } else {
       return { kind: "refused", reason: `unknown argument ${word}` };
     }
   }
   if (roles.has("ui")) {
-    return roles.size === 1 && workspace === undefined
+    return roles.size === 1 && workspaceId === undefined
       ? { kind: "ui" }
       : {
           kind: "refused",
@@ -42,7 +42,7 @@ export function parseHostArguments(argv: readonly string[]): HostArguments {
       reason: "no role: --ui, --machine or --toolchain",
     };
   }
-  if (workspace === undefined || workspace.length === 0) {
+  if (workspaceId === undefined || workspaceId.length === 0) {
     return {
       kind: "refused",
       reason: "a machine or toolchain host needs --workspace=<id>",
@@ -51,6 +51,6 @@ export function parseHostArguments(argv: readonly string[]): HostArguments {
   return {
     kind: "link",
     roles: WORKSPACE_SIDES.filter((role) => roles.has(role)),
-    workspace,
+    workspaceId,
   };
 }

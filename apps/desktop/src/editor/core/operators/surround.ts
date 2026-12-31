@@ -531,20 +531,24 @@ function targetOf(chars: readonly string[]): Target {
   return { char: s, count, blank, length };
 }
 
+type Surrounded =
+  | { readonly kind: "pair"; readonly found: Found }
+  | { readonly kind: "object"; readonly object: TypedRange };
+
 /** The `n`-th pair out; for `w W s p` the text object itself. */
 function findPair(
   ctx: ChangeContext,
   cursor: Cursor,
   target: Target,
   n: number,
-): Found | { readonly object: TypedRange } | undefined {
+): Surrounded | undefined {
   const t = target.char;
   const pair = pairOf(t);
   const cur = cursor.head;
   const buffer = ctx.buffer;
   if (OBJECTS[t]) {
     const at = object(ctx, OBJECTS[t], cursor, n, "inner");
-    return at && { object: at };
+    return at && { kind: "object", object: at };
   }
   let outer: Range | undefined;
   let inner: Range | undefined;
@@ -612,7 +616,7 @@ function findPair(
       ? "/**/"
       : buffer.getValueInRange(range(rangeStart(outer), rangeStart(inner))) +
         buffer.getValueInRange(range(rangeEnd(inner), rangeEnd(outer)));
-  return { range: outer, keeper, removed };
+  return { kind: "pair", found: { range: outer, keeper, removed } };
 }
 
 /** `cursor`: the index of the one it was found at. */
@@ -640,14 +644,15 @@ function pairsAt(
   const pairs: PairAt[] = [];
   const objects: ObjectAt[] = [];
   ctx.cursors.cursors.forEach((cursor, i) => {
-    const f = findPair(ctx, cursor, target, n);
-    if (!f) return;
-    if ("object" in f) {
-      objects.push({ object: f.object, cursor: i });
+    const at = findPair(ctx, cursor, target, n);
+    if (at === undefined) return;
+    if (at.kind === "object") {
+      objects.push({ object: at.object, cursor: i });
       return;
     }
-    const clash = pairs.some((p) => rangesOverlap(f.range, p.found.range));
-    if (!clash) pairs.push({ found: f, cursor: i });
+    const { found } = at;
+    const clash = pairs.some((p) => rangesOverlap(found.range, p.found.range));
+    if (!clash) pairs.push({ found, cursor: i });
   });
   if (pairs.length === 0 && objects.length === 0) ctx.fail();
   return { pairs, objects };

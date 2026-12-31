@@ -165,8 +165,8 @@ export function sameStanding(
     a?.kind === b?.kind &&
     a?.rereading === b?.rereading &&
     turnForOf(a) === turnForOf(b) &&
-    permissionOf(a)?.request === permissionOf(b)?.request &&
-    questionOf(a)?.request === questionOf(b)?.request &&
+    permissionOf(a)?.requestId === permissionOf(b)?.requestId &&
+    questionOf(a)?.requestId === questionOf(b)?.requestId &&
     sameStop(stopOf(a), stopOf(b))
   );
 }

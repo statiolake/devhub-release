@@ -74,7 +74,7 @@ function agentOf(
   agentId: AgentId,
 ): { agent: AgentWire; workspace: WorkspaceWire } | undefined {
   const agent = agentById(snapshot, agentId);
-  if (agent?.parent !== undefined) return agentOf(snapshot, agent.parent);
+  if (agent?.parentId !== undefined) return agentOf(snapshot, agent.parentId);
   const workspace = workspaceOfAgent(snapshot, agentId);
   return agent && workspace && { agent, workspace };
 }

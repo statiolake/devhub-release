@@ -108,7 +108,7 @@ export class PageNoticeRelay {
 			...(notice.closable
 				? {
 						putAway: () => {
-							this.#press(document, notice, "close");
+							this.#press(document, notice, { kind: "close" });
 						},
 					}
 				: {}),
@@ -132,7 +132,7 @@ export class PageNoticeRelay {
 			...notice.actions.map((button, index) => ({
 				...button,
 				run: () => {
-					this.#press(document, notice, index);
+					this.#press(document, notice, { kind: "action", index });
 				},
 			})),
 		];

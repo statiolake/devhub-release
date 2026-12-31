@@ -62,6 +62,11 @@ export function useRoom(
   }, [own, room]);
 }
 
+/** `waiting`: what it stands on is not there, or has no box. */
+export type SmartButtonsLook =
+  | { readonly kind: "waiting" }
+  | { readonly kind: "measured"; readonly measured: SmartButtonsMeasured };
+
 /**
  * Measured, because the anchor's place is the layout's (a composer grows with
  * what is typed in it) and a CSS rule cannot say "on top of that element" from
@@ -71,8 +76,8 @@ export function useMetrics(
   own: React.RefObject<HTMLDivElement | null>,
   agent: AgentWire,
   count: number,
-): SmartButtonsMeasured | "waiting" | undefined {
-  const [metrics, setMetrics] = useState<SmartButtonsMeasured | "waiting">();
+): SmartButtonsLook | undefined {
+  const [metrics, setMetrics] = useState<SmartButtonsLook>();
   // Bumped when a composer that was missing appears, to measure again.
   const [arrived, setArrived] = useState(0);
   useLayoutEffect(() => {
@@ -84,7 +89,7 @@ export function useMetrics(
     }
     const anchor = anchorOf(pane, agent);
     if (anchor === undefined) {
-      setMetrics("waiting");
+      setMetrics({ kind: "waiting" });
       const watcher = new MutationObserver(() => {
         if (anchorOf(pane, agent) !== undefined) setArrived((n) => n + 1);
       });
@@ -95,7 +100,7 @@ export function useMetrics(
       // Set aside with its composer (the side questions have the page): no box
       // to stand on until it is resized into one.
       if (hasNoArea(anchor.getBoundingClientRect()))
-        return setMetrics("waiting");
+        return setMetrics({ kind: "waiting" });
       const at = anchorBox(anchor);
       const paneRect = ownBox(pane);
       const boxRect = ownBox(box);
@@ -108,9 +113,9 @@ export function useMetrics(
       // in the observer's own pass: an unchanged measure would still render,
       // and a render that resizes the box is the "ResizeObserver loop" notice.
       setMetrics((was) =>
-        was !== undefined && was !== "waiting" && sameJson(was, next)
+        was?.kind === "measured" && sameJson(was.measured, next)
           ? was
-          : next,
+          : { kind: "measured", measured: next },
       );
     };
     measure();

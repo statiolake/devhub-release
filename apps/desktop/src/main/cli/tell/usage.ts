@@ -104,9 +104,9 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 		claudeApiKey:
 			report.claudeApiKey === undefined
 				? null
-				: typeof report.claudeApiKey === "object"
-					? { unread: report.claudeApiKey.unread }
-					: { registered: report.claudeApiKey === "registered" },
+				: report.claudeApiKey.kind === "unread"
+					? { unread: report.claudeApiKey.why }
+					: { registered: report.claudeApiKey.kind === "registered" },
 		clis: report.clis.map((one) => {
 			const reading = planReading(one);
 			const windows = windowsOf(reading);
@@ -205,9 +205,9 @@ export function usageText(report: UsageReport, now: number): string {
 	if (key !== undefined)
 		lines.push(
 			`claude API key: ${
-				key === "registered"
-					? key
-					: `${key === "missing" ? "not registered" : `cannot be read: ${key.unread}`} (the API switch stays on the subscription)`
+				key.kind === "registered"
+					? "registered"
+					: `${key.kind === "missing" ? "not registered" : `cannot be read: ${key.why}`} (the API switch stays on the subscription)`
 			}`,
 		);
 	return lines.join("\n");

@@ -101,19 +101,19 @@ export function Address({
   const noteId = useId();
   const listId = useId();
   // By the tab: the toolbar is its pane's and stays across a switch.
-  const tab = shown.pageId;
+  const tabId = shown.pageId;
   const [kept, setKept] = useState<ReadonlyMap<PageId, Typed>>(new Map());
-  const typed = kept.get(tab);
+  const typed = kept.get(tabId);
   const setTyped = useCallback(
     (next: Omit<Typed, "over"> | undefined) => {
       setKept((now) => {
         const then = new Map(now);
-        if (next === undefined) then.delete(tab);
-        else then.set(tab, { ...next, over: shown.url });
+        if (next === undefined) then.delete(tabId);
+        else then.set(tabId, { ...next, over: shown.url });
         return then;
       });
     },
-    [shown.url, tab],
+    [shown.url, tabId],
   );
   const address = useRef<HTMLInputElement>(null);
   const over = typed?.over;
@@ -143,9 +143,9 @@ export function Address({
   // A blank tab's keys are its address's, until an address is given: the
   // page is on its way, and the keys are its.
   const [askedFor, setAskedFor] = useState<
-    { readonly tab: PageId | undefined; readonly url: string } | undefined
+    { readonly tabId: PageId | undefined; readonly url: string } | undefined
   >(undefined);
-  const asked = askedFor !== undefined && askedFor.tab === tab;
+  const asked = askedFor !== undefined && askedFor.tabId === tabId;
   useEffect(() => {
     setAskedFor(undefined);
   }, [shown.url]);
@@ -162,33 +162,33 @@ export function Address({
       }
       act({ kind: "navigate", url: text });
       setTyped(undefined);
-      setAskedFor({ tab, url: text });
+      setAskedFor({ tabId, url: text });
       toPage();
     },
-    [act, setTyped, tab, toPage],
+    [act, setTyped, tabId, toPage],
   );
   // Asked for as typing starts: what is known then is what is offered.
   const [known, setKnown] = useState<{
-    readonly tab: PageId | undefined;
+    readonly tabId: PageId | undefined;
     readonly pages: readonly KnownAddressWire[];
   }>();
   const typing = typed !== undefined && typed.dismissed !== true;
   useEffect(() => {
     if (!typing) return;
-    return whileAsked(bridge.getKnownAddresses(tab), (pages) => {
-      setKnown({ tab, pages });
+    return whileAsked(bridge.getKnownAddresses(tabId), (pages) => {
+      setKnown({ tabId, pages });
     });
-  }, [bridge, tab, typing]);
+  }, [bridge, tabId, typing]);
   const refused = typed?.refused;
   const text = typed?.text;
   const offers =
     typed !== undefined && refused === undefined && typed.dismissed !== true;
   const offered = useMemo(
     () =>
-      offers && known?.tab === tab
+      offers && known?.tabId === tabId
         ? matching(known?.pages ?? [], text ?? "")
         : [],
-    [known, offers, tab, text],
+    [known, offers, tabId, text],
   );
   const highlighted = offered.findIndex((page) => page.url === typed?.chosen);
   const floats = useFloatSlot(
@@ -231,10 +231,10 @@ export function Address({
           // Only what is under it goes: read as it is now, since going to an
           // address and Escape let go of it before the keyboard leaves.
           setKept((now) => {
-            const mine = now.get(tab);
+            const mine = now.get(tabId);
             return mine === undefined
               ? now
-              : new Map(now).set(tab, {
+              : new Map(now).set(tabId, {
                   text: mine.text,
                   over: shown.url,
                   dismissed: true,

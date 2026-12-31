@@ -149,7 +149,7 @@ describe("the sessions of a Workspace", () => {
 		);
 		const { sessions, unread } = await past.ofWorkspace(workspace.id);
 		expect(
-			sessions.map(({ title, detail, row }) => [title, detail, row.session]),
+			sessions.map(({ title, detail, row }) => [title, detail, row.sessionId]),
 		).toEqual([
 			["Reviewer", "about new · Codex", "new"],
 			["about old", "Claude · fix", "old"],
@@ -160,16 +160,20 @@ describe("the sessions of a Workspace", () => {
 
 	it("are one row for an open Agent whose records two profiles share: its own profile's", async () => {
 		const { past, workspace, model } = world();
-		const agent = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
-		model.addAgent(workspace.id, agent, codex);
+		const agentId = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
+		model.addAgent(workspace.id, agentId, codex);
 		list.mockResolvedValue([
-			session(sessionId("open"), { updatedAt: 2, liveAgentId: agent }),
-			session(sessionId("cleared"), { updatedAt: 1, liveAgentId: agent }),
+			session(sessionId("open"), { updatedAt: 2, liveAgentId: agentId }),
+			session(sessionId("cleared"), { updatedAt: 1, liveAgentId: agentId }),
 			session(sessionId("closed")),
 		]);
 		const { sessions } = await past.ofWorkspace(workspace.id);
 		expect(
-			sessions.map(({ profile, open, row }) => [profile, open, row.session]),
+			sessions.map(({ profileId: profile, open, row }) => [
+				profile,
+				open,
+				row.sessionId,
+			]),
 		).toEqual([
 			["codex", true, "open"],
 			["claude", false, "closed"],
@@ -187,18 +191,18 @@ describe("the sessions of a Workspace", () => {
 		// Each listing is a reading of its own.
 		list.mockImplementation(async () => [session(sessionId("closed"))]);
 		const { sessions } = await past.ofWorkspace(workspace.id);
-		expect(sessions.map(({ profile, row }) => [profile, row.session])).toEqual([
-			["claude", "closed"],
-		]);
+		expect(
+			sessions.map(({ profileId: profile, row }) => [profile, row.sessionId]),
+		).toEqual([["claude", "closed"]]);
 	});
 
 	it("are one row for a session every Claude account's listing has: the account's that holds it", async () => {
 		const { past, workspace } = world();
 		list.mockResolvedValue([session(sessionId("moved"), { account: "codex" })]);
 		const { sessions } = await past.ofWorkspace(workspace.id);
-		expect(sessions.map(({ profile, row }) => [profile, row.session])).toEqual([
-			["codex", "moved"],
-		]);
+		expect(
+			sessions.map(({ profileId: profile, row }) => [profile, row.sessionId]),
+		).toEqual([["codex", "moved"]]);
 	});
 
 	it("say of a CLI that could not be asked why, beside the others'", async () => {

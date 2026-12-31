@@ -122,9 +122,10 @@ describe("SemanticTokenStore", () => {
     const fake = server([{ data: before }, { data: after }]);
     const whole = wholeOf(store, fake);
     const first = await whole(FULL);
-    expect("data" in first && first.data.length).toBe(45_000);
+    expect(first.kind === "whole" && first.data.length).toBe(45_000);
     const second = await whole(FULL, first.resultId);
     expect(second).toEqual({
+      kind: "delta",
       resultId: expect.any(String) as string,
       edits: [{ start: 1500 * 15 + 13, deleteCount: 1, data: [12] }],
     });
@@ -141,7 +142,7 @@ describe("SemanticTokenStore", () => {
     const whole = wholeOf(store, fake);
     await whole(FULL);
     const again = await whole(FULL, "elsewhere");
-    expect("data" in again).toBe(true);
+    expect(again.kind === "whole").toBe(true);
     store.forget("file:///a.ts");
     expect(store.size).toBe(0);
   });
@@ -187,7 +188,7 @@ describe("SemanticTokenStore", () => {
     expect(said).toEqual([
       expect.stringMatching(/delta from s1 was refused .*unknown resultId/u),
     ]);
-    expect("edits" in second).toBe(true);
+    expect(second.kind === "delta").toBe(true);
   });
 
   it("does not ask again when the page has cancelled", async () => {

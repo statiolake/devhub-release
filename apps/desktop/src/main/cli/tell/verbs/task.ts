@@ -353,7 +353,7 @@ export function taskVerbs(
 					? {}
 					: { contact: boundAgentId(ports, call, ending, command.agent) }),
 			});
-			if ("already" in done)
+			if (done.kind === "already")
 				return {
 					message:
 						done.already === "done"
@@ -361,7 +361,7 @@ export function taskVerbs(
 							: `${taskMark(command.id)} はいま後片付けの途中です。終われば閉じます。何もしなくてかまいません。`,
 					data: null,
 				};
-			if (done.closed !== undefined) {
+			if (done.kind === "closed") {
 				const { closed } = done;
 				return {
 					message:

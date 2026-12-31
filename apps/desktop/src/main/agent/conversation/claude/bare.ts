@@ -61,5 +61,8 @@ function reply(read: OneShotRead): OneShotReply {
 		return read.fail(
 			`answered with an error (${[result.subtype, ...(result.words.length === 0 ? [] : [result.words.join("; ")])].join(": ")})`,
 		);
-	return { text: result.text, session: asSessionId(result.raw["session_id"]) };
+	return {
+		text: result.text,
+		sessionId: asSessionId(result.raw["session_id"]),
+	};
 }

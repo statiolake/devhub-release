@@ -574,10 +574,10 @@ export class Drafts {
 		const fields = this.#fieldsOf(its);
 		if (fields.pictures.some((one) => one.id === id)) return undefined;
 		const kept = this.#pictures.keep(id, image, this.#all());
-		if (typeof kept === "string") return kept;
+		if (kept.kind === "refused") return kept.refusal;
 		this.#setFields(its, {
 			...fields,
-			pictures: [...fields.pictures, kept],
+			pictures: [...fields.pictures, kept.value],
 		});
 		this.#changed(its);
 		return undefined;

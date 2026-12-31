@@ -35,13 +35,13 @@ const caller = (role: PartRole, name?: string) =>
 const aSubscriber = (
   role: PartRole,
   id: string,
-  workspace = W1,
+  workspaceId = W1,
 ): SubscriptionView => ({
   repository: anExtension("me/sample"),
   role,
   id,
-  args: [workspace],
-  workspace: aWorkspaceId(workspace),
+  args: [workspaceId],
+  workspaceId: aWorkspaceId(workspaceId),
 });
 
 function world() {
@@ -59,7 +59,7 @@ function world() {
         if (filter(s)) published.push([member, [...args], s.id]);
     },
     subscriptionsOf: (_member, filter) => subscriptions.filter(filter),
-    page: (workspace) => pages.get(workspace),
+    page: (workspaceId) => pages.get(workspaceId),
     files: new PartFiles({
       now: () => clock.now,
       ask: (_workspace, role, files, to) => {
@@ -70,8 +70,8 @@ function world() {
         return Promise.resolve(
           files.map((file) =>
             file.startsWith(`${from}/`)
-              ? { file: into + file.slice(from.length) }
-              : { beyond: `${file} is beyond this part` },
+              ? { kind: "within", file: into + file.slice(from.length) }
+              : { kind: "beyond", why: `${file} is beyond this part` },
           ),
         );
       },
@@ -81,12 +81,12 @@ function world() {
       return Promise.resolve({ text: "on disk" });
     },
   });
-  const page = (workspace: WorkspaceId) => {
+  const page = (workspaceId: WorkspaceId) => {
     const [pageEnd, brokerEnd] = channelPair();
     const rpc = new RpcPeer(pageEnd, { name: "broker", anomaly });
     const brokerSide = new RpcPeer(brokerEnd, { name: "page", anomaly });
-    pages.set(workspace, brokerSide);
-    editor.pageAttached(workspace, brokerSide);
+    pages.set(workspaceId, brokerSide);
+    editor.pageAttached(workspaceId, brokerSide);
     const got: unknown[] = [];
     rpc.handle("editor/documents", () => ({
       documents: [

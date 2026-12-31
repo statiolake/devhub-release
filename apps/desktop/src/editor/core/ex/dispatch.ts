@@ -20,6 +20,7 @@
  *   range's last line already: `:9pu x` with nothing in `x`).
  */
 
+import { ok, refused, type Result } from "../../../model/result";
 import { lineEnd, lineWithin } from "../buffer";
 import { primaryOf } from "../types";
 import {
@@ -33,7 +34,7 @@ import {
   allLines,
 } from "../lineSpans";
 import {
-  type EditorFailure,
+  type EditorError,
   vimError,
   uncoded,
   coded,
@@ -66,7 +67,8 @@ interface Slot {
   readonly visual?: LineSpan;
 }
 
-type Resolved = { readonly line: number } | EditorFailure;
+/** A line. */
+type Resolved = Result<number, EditorError>;
 
 function patternLine(
   ctx: CommandContext,
@@ -78,14 +80,14 @@ function patternLine(
   // `\&`: the last substitute pattern
   const substituted = substitute ? ctx.get(lastSubstitute) : undefined;
   if (substitute && substituted === undefined) {
-    return { error: vimError.noPreviousSubstitute };
+    return refused(vimError.noPreviousSubstitute);
   }
   const wanted = substitute
     ? checkedPattern(substituted)
     : typed === undefined || typed === ""
       ? patternOf(ctx)
       : takePattern(ctx, typed, { backwards, offset: undefined });
-  if ("error" in wanted) return wanted;
+  if (wanted.kind === "refused") return wanted;
   // `:0;/pat/` finds one in the first line too.
   const at = lineWithin(ctx.buffer, line);
   const from = backwards
@@ -95,15 +97,15 @@ function patternLine(
       : lineEnd(ctx.buffer, at);
   const found = findMatch(
     ctx.buffer,
-    casedFor(ctx, wanted),
+    casedFor(ctx, wanted.value),
     from,
     backwards,
     ctx.option(wrapscan),
   );
   if (found === undefined) {
-    return { error: missedError(ctx, wanted, backwards) };
+    return refused(missedError(ctx, wanted.value, backwards));
   }
-  return { line: found.match.startLineNumber };
+  return ok(found.match.startLineNumber);
 }
 
 export const MACHINE_SHELL_ONLY = uncoded(
@@ -114,13 +116,13 @@ const isVisualMark = (char: string) => char === "<" || char === ">";
 
 function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
   if (isVisualMark(char) && slot.visual) {
-    return { line: char === "<" ? slot.visual.start : slot.visual.end };
+    return ok(char === "<" ? slot.visual.start : slot.visual.end);
   }
   const name = markName(char);
-  if (name === undefined) return { error: vimError.notAMark };
+  if (name === undefined) return refused(vimError.notAMark);
   const mark = markAt(ctx, name);
-  if (mark?.buffer !== ctx.buffer.id) return { error: vimError.markNotSet };
-  return { line: lineWithin(ctx.buffer, mark.pos.lineNumber) };
+  if (mark?.bufferId !== ctx.buffer.id) return refused(vimError.markNotSet);
+  return ok(lineWithin(ctx.buffer, mark.pos.lineNumber));
 }
 
 const offsetOf = ({ offsets }: LineAddress): number =>
@@ -135,19 +137,19 @@ function addressLine(
   const { base, from } = address;
   if (from !== undefined) {
     const first = addressLine(ctx, from, current, slot);
-    if ("error" in first) return first;
-    current = first.line;
+    if (first.kind === "refused") return first;
+    current = first.value;
   }
   let at: Resolved;
   switch (base.kind) {
     case "current":
-      at = { line: current };
+      at = ok(current);
       break;
     case "line":
-      at = { line: base.line };
+      at = ok(base.line);
       break;
     case "last":
-      at = { line: ctx.buffer.getLineCount() };
+      at = ok(ctx.buffer.getLineCount());
       break;
     case "mark":
       at = markLine(ctx, base.name, slot);
@@ -165,8 +167,8 @@ function addressLine(
       );
       break;
   }
-  if ("error" in at) return at;
-  return { line: at.line + offsetOf(address) };
+  if (at.kind === "refused") return at;
+  return ok(at.value + offsetOf(address));
 }
 
 const relative = (a: LineAddress) => a.base.kind === "current" || a.semicolon;
@@ -207,43 +209,43 @@ function slotSpan(
   ctx: CommandContext,
   range: ParsedRange,
   slot: Slot,
-): LineSpan | EditorFailure {
+): Result<LineSpan, EditorError> {
   let current = slot.line;
   const got: number[] = [];
   for (const address of range.addresses) {
     const at = addressLine(ctx, address, current, slot);
-    if ("error" in at) return at;
-    got.push(at.line);
+    if (at.kind === "refused") return at;
+    got.push(at.value);
     // `;`: what follows counts from this one
     const next = range.addresses[got.length];
-    if (next?.semicolon) current = at.line;
+    if (next?.semicolon) current = at.value;
   }
-  return lastTwo(got);
+  return ok(lastTwo(got));
 }
 
 /**
  * A range of numbers that are not lines (`ExSpec.range` `"number"`), in order;
  * `$` is `Infinity`. Any other address is E14.
  */
-function numberRange(range: ParsedRange): LineSpan | EditorFailure {
+function numberRange(range: ParsedRange): Result<LineSpan, EditorError> {
   const got: number[] = [];
   for (const address of range.addresses) {
     const base = address.base;
     if (base.kind !== "line" && base.kind !== "last") {
-      return { error: vimError.lineRange };
+      return refused(vimError.lineRange);
     }
     const at = base.kind === "line" ? base.line : Infinity;
     got.push(at + offsetOf(address));
   }
   const { start, end } = lastTwo(got);
-  return spanBetween(start, end);
+  return ok(spanBetween(start, end));
 }
 
 /** As the buffer and cursors are now; or the error that stops it. */
 export function resolveCommand(
   ctx: CommandContext,
   parsed: ParsedCommand,
-): ExCommand | EditorFailure {
+): Result<ExCommand, EditorError> {
   const entry = parsed.entry;
   if (!entry) throw new Error("ex: resolving a command with no entry");
   const last = ctx.buffer.getLineCount();
@@ -251,18 +253,18 @@ export function resolveCommand(
   let spans: LineSpan[] | undefined;
   if (parsed.range && entry.range === "number") {
     const numbers = numberRange(parsed.range);
-    if ("error" in numbers) return numbers;
-    spans = [numbers];
+    if (numbers.kind === "refused") return numbers;
+    spans = [numbers.value];
   } else if (parsed.range) {
     spans = [];
     for (const slot of slotsOf(ctx, parsed.range)) {
       const span = slotSpan(ctx, parsed.range, slot);
-      if ("error" in span) return span;
-      let { start, end } = spanBetween(span.start, span.end);
+      if (span.kind === "refused") return span;
+      let { start, end } = spanBetween(span.value.start, span.value.end);
       // The line to go to is the last one typed (`:9,3`: line 3).
-      if (onlyRange) start = end = Math.min(span.end, last);
+      if (onlyRange) start = end = Math.min(span.value.end, last);
       if (start < 0 || end > last) {
-        return { error: coded("E16", "範囲が正しくありません") };
+        return refused(coded("E16", "範囲が正しくありません"));
       }
       if (entry.zero !== true) {
         start = Math.max(start, 1);
@@ -275,9 +277,9 @@ export function resolveCommand(
     spans = fromEnds(spans ?? cursorLines(ctx.cursors), parsed.count, last);
   }
   if (parsed.machine && entry.machine !== true) {
-    return { error: MACHINE_SHELL_ONLY };
+    return refused(MACHINE_SHELL_ONLY);
   }
-  return {
+  return ok({
     name: entry.name,
     bang: parsed.bang,
     ...(parsed.machine ? { machine: true } : {}),
@@ -290,7 +292,7 @@ export function resolveCommand(
       : {}),
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),
     ...(parsed.count !== undefined ? { count: parsed.count } : {}),
-  };
+  });
 }
 
 /** The number before a command's name, of one whose range is a number (`:3b`, `:20sp`): the last one of two, as Vim's count is. */
@@ -298,17 +300,15 @@ export const numberBefore = (
   command: Pick<ExCommand, "spans">,
 ): number | undefined => command.spans?.[0].end;
 
-/** `"refused"` (said, as `refusal` has it) for anything but digits. */
+/** Refused, as `refusal` words it, for anything but digits. */
 export function numberArgument(
-  ctx: ExContext,
   arg: string,
   refusal = vimError.trailing,
-): number | undefined | "refused" {
+): Result<number | undefined, EditorError> {
   const digits = arg.trimEnd(); // a wide blank after a number is nothing
-  if (digits === "") return undefined;
-  if (/^\d+$/u.test(digits)) return Number(digits);
-  ctx.error(refusal(arg));
-  return "refused";
+  if (digits === "") return ok(undefined);
+  if (/^\d+$/u.test(digits)) return ok(Number(digits));
+  return refused(refusal(arg));
 }
 
 /** Its spans, or its default when no range was typed. */

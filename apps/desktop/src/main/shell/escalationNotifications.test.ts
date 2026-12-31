@@ -100,7 +100,7 @@ beforeEach(() => {
 	tracking = new Map();
 	model = scratchModel();
 	model.addWorkspace(localWorkspace("/src/orchestrator"));
-	model.setOrchestratorRoot("/src/orchestrator");
+	model.setOrchestrator({ root: "/src/orchestrator" });
 	model.setWindowFocused(false);
 	sent.length = 0;
 });

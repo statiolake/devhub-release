@@ -82,14 +82,14 @@ export function createSurfaceResolver(
 	model: () => AppModel,
 ): (surfaceKey: string) => TerminalTarget | undefined {
 	return (surfaceKey) => {
-		const agent = agentOfSurface(surfaceKey);
-		if (agent !== undefined) {
-			const workspace = model().workspaceForAgent(agent);
+		const agentId = agentOfSurface(surfaceKey);
+		if (agentId !== undefined) {
+			const workspace = model().workspaceForAgent(agentId);
 			if (!workspace) return undefined;
 			refuseIfClosing(workspace);
 			return agentTarget(
 				workspace.machine,
-				agent,
+				agentId,
 				workspace.id,
 				workspace.root,
 			);

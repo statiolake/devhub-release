@@ -71,7 +71,7 @@ describe("escalations", () => {
 		);
 		expect(made.data).toMatchObject({
 			kind: "suppress_event",
-			suppress: { event: "ci_failing", subject: linkId(PR) },
+			suppress: { event: "ci_failing", cardId: linkId(PR) },
 		});
 	});
 

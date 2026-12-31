@@ -75,8 +75,8 @@ export const TaskView = memo(function TaskView({
   const { subject, settled } = useAnswerSubject(task);
   const questions = subject === undefined ? [] : [subject.question];
   // First of the task's agents, and where the page's links open.
-  const contact = questions.find((one) => one.agentId !== undefined)?.agentId;
-  const jumps = useTaskWorkspaces(task, contact);
+  const contactId = questions.find((one) => one.agentId !== undefined)?.agentId;
+  const jumps = useTaskWorkspaces(task, contactId);
   const items = taskItems(task);
   const count = task.escalations.length;
   const under = whyUnderState(task);
@@ -161,13 +161,13 @@ export const TaskView = memo(function TaskView({
             <TaskPlaceChips
               task={task}
               workspaces={jumps}
-              contact={contact}
+              contactId={contactId}
               onFocusAgent={onFocusAgent}
               onFocusWorkspace={onFocusWorkspace}
             />
           </div>
         ) : null}
-        <ItemRows task={task} agentId={contact} />
+        <ItemRows task={task} agentId={contactId} />
       </div>
       <div
         className="orchestrator-thread conversation-selectable conversation-typeset"
@@ -199,7 +199,7 @@ export const TaskView = memo(function TaskView({
                 {one.by === undefined ? "" : `（${one.by}）`}
                 <TargetChips
                   urls={one.urls}
-                  target={links(contact)}
+                  target={links(contactId)}
                   except={items.keys}
                 />
               </span>
@@ -220,7 +220,7 @@ export const TaskView = memo(function TaskView({
                 source={task.request.text}
                 cwd={places.bases[0]}
                 places={places}
-                linkTarget={links(contact)}
+                linkTarget={links(contactId)}
               />
             </div>
           </article>

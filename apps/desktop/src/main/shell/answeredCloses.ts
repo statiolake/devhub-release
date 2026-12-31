@@ -66,8 +66,9 @@ export type CloseEnds = (typeof ENDS)[number];
 /** Who closes it, which decides what is checked before anything does. */
 export type Closer =
 	/** DevHub itself, by its own rule or for the person's own act on a task. */
-	| "devhub"
+	| { readonly kind: "devhub" }
 	| {
+			readonly kind: "asker";
 			/** Where the asker runs; undefined: outside any pane. */
 			readonly caller: TellCaller | undefined;
 			/** Asked once every question is answered, before anything closes: throws where the close is not the asker's to make. */
@@ -75,7 +76,7 @@ export type Closer =
 	  };
 
 export async function leaveToClose(by: Closer): Promise<void> {
-	if (by !== "devhub") await by.permitted();
+	if (by.kind === "asker") await by.permitted();
 }
 
 export interface CloseAnswers {
@@ -249,7 +250,7 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 			const refused = model().closeRefusal(workspace.id);
 			if (refused !== undefined) throw domainRefusal(refused);
 			const label = model().workspaceLabel(workspace.id);
-			if (answers.by !== "devhub")
+			if (answers.by.kind === "asker")
 				refuseOwn(workspace, label, answers.by.caller);
 			if (tree?.dirty === undefined)
 				await ports.repositoryStatus().checkoutLooked(workspace.id);

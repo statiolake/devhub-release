@@ -270,12 +270,20 @@ describe("a page's notices", () => {
       actions: [{ label: "続ける" }],
       closable: true,
     });
-    said.press({ page: "page:w:agent:a", key: "k", press: 0 });
+    said.press({
+      page: "page:w:agent:a",
+      key: "k",
+      press: { kind: "action", index: 0 },
+    });
     expect(first).not.toHaveBeenCalled();
     expect(latest).toHaveBeenCalledTimes(1);
-    said.press({ page: "page:w:agent:a", key: "k", press: "close" });
+    said.press({ page: "page:w:agent:a", key: "k", press: { kind: "close" } });
     expect(close).toHaveBeenCalledTimes(1);
-    said.press({ page: "page:w:agent:a", key: "gone", press: 0 });
+    said.press({
+      page: "page:w:agent:a",
+      key: "gone",
+      press: { kind: "action", index: 0 },
+    });
     expect(latest).toHaveBeenCalledTimes(1);
   });
 

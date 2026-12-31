@@ -11,7 +11,7 @@
 
 import { sameJson } from "../../model/jsonValue.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import type { QuestionWindow } from "../questions/questions.js";
+import type { QuestionWindow, WindowAnswer } from "../questions/questions.js";
 import { closeHeading } from "../../model/closing.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -21,6 +21,7 @@ import {
 } from "../../ipc/modals.js";
 import { confirmationHeading } from "../../model/closeInspection.js";
 import {
+	type PickAnswer,
 	type QuickPickRequestWire,
 	quickPickAsks,
 } from "../../ipc/quickPick.js";
@@ -54,8 +55,8 @@ type SheetKind = SheetRequest["kind"];
 
 /** What a sheet is about: gone, the sheet goes too. */
 type SheetSubject =
-	| { readonly agent: AgentId }
-	| { readonly workspace: WorkspaceId };
+	| { readonly kind: "agent"; readonly agentId: AgentId }
+	| { readonly kind: "workspace"; readonly workspaceId: WorkspaceId };
 
 interface SheetRule<Request> {
 	/**
@@ -83,7 +84,7 @@ const SHEETS = {
 	},
 	"agent-picker": {
 		comesUp: "opens",
-		about: ({ workspaceId }) => ({ workspace: workspaceId }),
+		about: ({ workspaceId }) => ({ kind: "workspace", workspaceId }),
 		answers: "calls",
 	},
 	"issue-assignment": {
@@ -93,12 +94,12 @@ const SHEETS = {
 	},
 	"agent-rename": {
 		comesUp: "opens",
-		about: ({ agentId }) => ({ agent: agentId }),
+		about: ({ agentId }) => ({ kind: "agent", agentId }),
 		answers: "calls",
 	},
 	"agent-actions": {
 		comesUp: "opens",
-		about: ({ agentId }) => ({ agent: agentId }),
+		about: ({ agentId }) => ({ kind: "agent", agentId }),
 		answers: "calls",
 	},
 	"tab-picker": {
@@ -128,15 +129,18 @@ const SHEETS = {
 	},
 	"worktree-close": {
 		comesUp: ({ label }) => closeHeading(label),
-		about: ({ workspaceId }) => ({ workspace: workspaceId }),
+		about: ({ workspaceId }) => ({ kind: "workspace", workspaceId }),
 		answers: "calls",
 	},
 	"close-confirmation": {
 		comesUp: ({ purpose }) => confirmationHeading(purpose),
 		about: ({ purpose }) =>
 			purpose.kind === "workspace_close"
-				? { workspace: purpose.inspection.workspaceId }
-				: { agent: purpose.agentId },
+				? {
+						kind: "workspace",
+						workspaceId: purpose.inspection.workspaceId,
+					}
+				: { kind: "agent", agentId: purpose.agentId },
 		answers: "calls",
 	},
 	"voice-consent": {
@@ -152,7 +156,7 @@ const SHEETS = {
 	"injection-review": {
 		// An automatic action's message too, which no press asked for.
 		comesUp: "itself",
-		about: ({ agentId }) => ({ agent: agentId }),
+		about: ({ agentId }) => ({ kind: "agent", agentId }),
 		answers: "calls",
 	},
 	"trust-review": {
@@ -194,7 +198,7 @@ function asks(request: ModalRequest): string | undefined {
  * `undefined`: it went without the person (`withdraw`), which is no answer of
  * theirs.
  */
-type Settle = (response: number | string | undefined) => void;
+type Settle = (answer: WindowAnswer) => void;
 
 function subjectOf(request: ModalRequest): SheetSubject | undefined {
 	if (request.kind === "quick-pick") return undefined;
@@ -367,35 +371,33 @@ export class Modals {
 			const subject = subjectOf(request);
 			if (subject === undefined) continue;
 			if (
-				!("agent" in subject
-					? there.agent(subject.agent)
-					: there.workspace(subject.workspace))
+				!(subject.kind === "agent"
+					? there.agent(subject.agentId)
+					: there.workspace(subject.workspaceId))
 			)
 				this.withdraw(id);
 		}
 	}
 
 	/**
-	 * The person took one modal off screen. `response`: the choice a sheet that
-	 * waits for one was answered with; closed without one, whoever waits is told
-	 * -1, "nothing was chosen".
+	 * The person took one modal off screen. `answer`: what a sheet that waits for
+	 * one was answered with.
 	 */
-	closeModal(id: string, response?: number | string): void {
+	closeModal(id: string, answer: PickAnswer): void {
 		this.modal(id)?.act?.answered();
-		this.take(id, response ?? -1);
+		this.take(id, answer);
 	}
 
 	/**
 	 * Main takes one modal off screen: its subject is gone, its question was
 	 * answered somewhere else, or the same sheet is opened again. The person chose
-	 * nothing and refused nothing, and whoever waits is told so (`undefined`),
-	 * never -1.
+	 * nothing and refused nothing, and whoever waits is told so.
 	 */
 	withdraw(id: string): void {
-		this.take(id, undefined);
+		this.take(id, { kind: "withdrawn" });
 	}
 
-	private take(id: string, response: number | string | undefined): void {
+	private take(id: string, answer: WindowAnswer): void {
 		const index = this.open.findIndex((modal) => modal.id === id);
 		if (index === -1) return;
 		const [modal] = this.open.splice(index, 1);
@@ -403,25 +405,31 @@ export class Modals {
 		const settle = this.pending.get(id);
 		if (settle && modal) {
 			this.pending.delete(id);
-			settle(response);
+			settle(answer);
 		}
 		this.changed(undefined, modal !== undefined && hasKeys(modal));
 	}
 
 	/**
-	 * Put up a sheet that answers with a choice, and wait for the index of it.
-	 * Closed any other way, by Escape or by the same sheet opened again, it
-	 * answers -1: these sheets ask nothing whose refusal is told to anyone.
+	 * Put up a sheet that answers with a choice, and wait for the index of it:
+	 * none closed any other way, by Escape or by the same sheet opened again:
+	 * these sheets ask nothing whose refusal is told to anyone.
 	 */
-	choose(request: Chosen & Opened): Promise<number>;
-	choose(request: Exclude<Chosen, Opened>, act: PersonsAct): Promise<number>;
-	async choose(request: ModalRequest, act?: PersonsAct): Promise<number> {
+	choose(request: Chosen & Opened): Promise<number | undefined>;
+	choose(
+		request: Exclude<Chosen, Opened>,
+		act: PersonsAct,
+	): Promise<number | undefined>;
+	async choose(
+		request: ModalRequest,
+		act?: PersonsAct,
+	): Promise<number | undefined> {
 		const id = act
 			? this.openModal(request, act)
 			: this.openModal(request as Opened);
-		return new Promise<number>((resolve) => {
-			this.pending.set(id, (response) => {
-				resolve(typeof response === "number" ? response : -1);
+		return new Promise((resolve) => {
+			this.pending.set(id, (answer) => {
+				resolve(answer.kind === "row" ? answer.index : undefined);
 			});
 		});
 	}
@@ -432,7 +440,7 @@ export class Modals {
 		act: PersonsAct | undefined,
 	): ReturnType<QuestionWindow["ask"]> {
 		const id = this.put({ kind: "quick-pick", ...request }, act);
-		const answer = new Promise<number | string | undefined>((resolve) => {
+		const answer = new Promise<WindowAnswer>((resolve) => {
 			this.pending.set(id, resolve);
 		});
 		return { id, answer };

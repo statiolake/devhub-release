@@ -1,3 +1,4 @@
+import { declaredOf } from "./orchestratorWorld.testKit.js";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
 import type { TaskId } from "../../model/ids.js";
 import { itemAt } from "../../model/github.testKit.js";
@@ -54,7 +55,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await loopTurn();
 		expect(state(task.id)).toBe("answer");
 		const moved = run.service.troubles.separateTrouble(slot.id, {
-			by: "person",
+			by: { kind: "person" },
 		});
 		expect(moved.taskId).not.toBe(task.id);
 		expect(state(moved.taskId)).toBe("answer");
@@ -133,10 +134,12 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		}
 		expect(open().map((one) => one.condition?.kind)).toEqual(["no_progress"]);
 		// Done said by a member at rest: what moved is the cause gone.
-		const { escalation } = await run.service.endings.finishTask(task.id, {
-			markdown: REVIEW_BODY,
-			agentId: WORKER,
-		});
+		const escalation = declaredOf(
+			await run.service.endings.finishTask(task.id, {
+				markdown: REVIEW_BODY,
+				agentId: WORKER,
+			}),
+		);
 		run.service.observe();
 		expect(open()).toEqual([]);
 		expect(escalationState(run.service.escalations.byId(escalation!.id)!)).toBe(
@@ -180,9 +183,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			}),
 		);
 		expect(
-			escalationState(run.service.escalations.byId(done.escalation!.id)!),
+			escalationState(run.service.escalations.byId(declaredOf(done).id)!),
 		).toBe("open");
-		await run.service.answers.give(done.escalation!.id, "完了", "完了");
+		await run.service.answers.give(declaredOf(done).id, "完了", "完了");
 		await loopTurn();
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.service.troubles.trouble(beside.id)?.handled).toBeUndefined();
@@ -216,18 +219,18 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 			`trouble screen ${String(report.number)} answer --text`,
 		);
 		run.service.troubles.releaseTrouble(report.id, {
-			by: "leader",
+			by: { kind: "leader" },
 			reason: "CI が本当に 1 時間かかる",
 		});
 		expect(
 			run.service.troubles.trouble(report.id)?.screening?.released,
 		).toMatchObject({
-			by: "leader",
+			by: { kind: "leader" },
 			reason: "CI が本当に 1 時間かかる",
 		});
 		expect(() =>
 			run.service.troubles.releaseTrouble(report.id, {
-				by: "leader",
+				by: { kind: "leader" },
 				reason: "x",
 			}),
 		).toThrow(/確認待ちではありません/u);
@@ -237,7 +240,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 		const run = world();
 		const { task, report } = raised(run);
 		run.service.troubles.answerTrouble(report.id, {
-			by: "leader",
+			by: { kind: "leader" },
 			text: "CI の待ちは escalation new で上げればよい",
 			reason: "待ち方の誤解",
 		});
@@ -272,7 +275,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 		);
 		const resolve = () =>
 			run.service.troubles.answerTrouble(report.id, {
-				by: "leader",
+				by: { kind: "leader" },
 				text: "進めてよい",
 				reason: "もう済んだ",
 			});
@@ -309,7 +312,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 		expect(
 			run.service.troubles.trouble(report.id)?.screening?.released,
 		).toMatchObject({
-			by: "devhub",
+			by: { kind: "devhub" },
 		});
 	});
 });
@@ -503,7 +506,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const raised = report()!;
 		const resolve = () =>
 			run.service.troubles.answerTrouble(raised.id, {
-				by: "leader",
+				by: { kind: "leader" },
 				text: "進めてよい",
 				reason: "読めている",
 			});

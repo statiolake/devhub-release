@@ -24,13 +24,14 @@
  * how many there are, and refusing goes back to the dialog.
  */
 
+import { rowOf } from "../../ipc/quickPick.js";
 import { bytesOf } from "../../model/bytes.js";
 import { onOneLine } from "../../model/cutText.js";
 import { underPolicy } from "../../model/htmlPolicy.js";
 import { writeFile } from "node:fs/promises";
 import { basename, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
+import type { PickAnswer, QuickPickRequestWire } from "../../ipc/quickPick.js";
 import {
 	UNNAMED_DECK,
 	type SlideImages,
@@ -83,7 +84,7 @@ export interface SlideExportHost {
 	readonly writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
 	readonly exists: (path: string) => Promise<boolean>;
 	/** The person's answer: the row's index, or -1 (`askForPage`). */
-	readonly ask: (request: QuickPickRequestWire) => Promise<number | string>;
+	readonly ask: (request: QuickPickRequestWire) => Promise<PickAnswer>;
 }
 
 /**
@@ -109,19 +110,21 @@ async function chosenPaths(
 		const [first] = there;
 		if (first === undefined) return paths;
 		const named = `「${basename(first)}」`;
-		const answer = await host.ask({
-			title: options.title ?? "",
-			question:
-				there.length === 1
-					? `${named}はすでにあります。置き換えますか？`
-					: `${named}など ${String(there.length)} 個のファイルがすでにあります。置き換えますか？`,
-			rows: [
-				{ label: "置き換える", destroys: true },
-				{ label: "別の名前にする", refuses: true },
-			],
-		});
-		if (answer === 0) return paths;
-		if (answer !== 1) return undefined;
+		const row = rowOf(
+			await host.ask({
+				title: options.title ?? "",
+				question:
+					there.length === 1
+						? `${named}はすでにあります。置き換えますか？`
+						: `${named}など ${String(there.length)} 個のファイルがすでにあります。置き換えますか？`,
+				rows: [
+					{ label: "置き換える", destroys: true },
+					{ label: "別の名前にする", refuses: true },
+				],
+			}),
+		);
+		if (row === 0) return paths;
+		if (row !== 1) return undefined;
 	}
 }
 

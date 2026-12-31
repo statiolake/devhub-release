@@ -4,6 +4,7 @@
  * `workspaceOpening.ts`'s.
  */
 
+import { type PickAnswer, pickAnswer } from "./quickPick.js";
 import type { PendingId } from "../model/conversation.js";
 import type { PastSession, PreviewLine } from "../model/pastSession.js";
 import { session, agentProfile, pending } from "./takes.js";
@@ -21,11 +22,9 @@ import {
 	agent,
 	listOf,
 	oneOf,
-	optional,
 	place,
 	record,
 	recordOf,
-	type Take,
 	type Taken,
 	takes,
 	text,
@@ -37,11 +36,6 @@ import type { OpenModal } from "./modals.js";
 import { sessionElsewhere } from "./sessions.js";
 import type { CheckedTrust } from "../model/trust.js";
 import { checkedTrust } from "./trust.js";
-
-/** The button pressed, the row chosen, or the text typed. */
-const response: Take<number | string> = (given, what) =>
-	typeof given === "string" ? given : whole(given, what);
-export type ModalResponse = Taken<typeof response>;
 
 const resumeElsewhere = record({
 	/** The folder the list was read for, on its machine: the repository, and the machine. */
@@ -57,8 +51,8 @@ export const PICKER_CALLS = family("picker", {
 	/** The modals to draw, newest last (`main/shell/modals.ts`). */
 	onModals: state<readonly OpenModal[]>(),
 	/** `response`: the answer of a kind that closes with one (`ModalRequest`). */
-	closeModal: call<(id: string, response?: ModalResponse) => void>({
-		heard: takes(["id", text], ["response", optional(response)]),
+	closeModal: call<(id: string, answer: PickAnswer) => void>({
+		heard: takes(["id", text], ["answer", pickAnswer]),
 	}),
 	/**
 	 * The wording as the person settled on it. This sends nothing: it lets the
@@ -185,7 +179,7 @@ export const PICKER_CALLS = family("picker", {
 		(
 			place: RequestedLocation,
 			profileId: AgentProfileId,
-			session: SessionId,
+			sessionId: SessionId,
 			cwd: string,
 		) => readonly PreviewLine[]
 	>({

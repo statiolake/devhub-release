@@ -1,3 +1,4 @@
+import { type Result, ok, refused } from "../../model/result.js";
 /**
  * The pty host's work, apart from the process it runs in (`entry.ts`), so that
  * tests drive it with fake streams and fake ports: every view of a PTY
@@ -241,8 +242,8 @@ export class PtyHost {
 			pool,
 		});
 		this.#opening.delete(spec.id);
-		if (typeof started === "string") return fail(started);
-		const { control, fresh } = started;
+		if (started.kind === "refused") return fail(started.refusal);
+		const { control, fresh } = started.value;
 		if (page.closed || opening.stopped) {
 			if (pool === undefined) control.client.stop();
 			if (page.closed) return fail(PAGE_GONE);
@@ -259,25 +260,25 @@ export class PtyHost {
 	}
 
 	/**
-	 * A string says why there is none. `fresh`: this call started it, and not
+	 * `fresh`: this call started it, and not
 	 * another open that waited on the engine too, whose page it may have by now.
 	 */
 	async #start(
 		spec: Pick<ViewOpenSpec, "surfaceKey" | "size" | "launch" | "pty"> & {
 			readonly pool: string | undefined;
 		},
-	): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
+	): Promise<Result<{ readonly control: Control; readonly fresh: boolean }>> {
 		let vt: LibGhosttyVt;
 		try {
 			this.#vt ??= this.#options.loadVt();
 			vt = await this.#vt;
 		} catch (failure: unknown) {
 			this.#vt = undefined;
-			return failureText(failure);
+			return refused(failureText(failure));
 		}
 		if (spec.pool !== undefined) {
 			const already = this.#pool.get(spec.pool);
-			if (already !== undefined) return { control: already, fresh: false };
+			if (already !== undefined) return ok({ control: already, fresh: false });
 		}
 		// Filled in once the view exists; its callbacks run after that.
 		const made: { control?: Control } = {};
@@ -298,8 +299,8 @@ export class PtyHost {
 				this.#pool.delete(control.pool);
 		};
 		const place = this.#streamOf(spec.pty.stream, spec.launch);
-		if (typeof place === "string") return place;
-		const { stream, views } = place;
+		if (place.kind === "refused") return place;
+		const { stream, views } = place.value;
 		const view: PtyView = new PtyView({
 			stream,
 			id: spec.pty.id,
@@ -322,16 +323,15 @@ export class PtyHost {
 		};
 		made.control = control;
 		if (spec.pool !== undefined) this.#pool.set(spec.pool, control);
-		return { control, fresh: true };
+		return ok({ control, fresh: true });
 	}
 
 	/**
-	 * A machine's stream, opened with `launch` if it is not open. A string says
-	 * why it could not open.
+	 * A machine's stream, opened with `launch` if it is not open.
 	 */
-	#streamOf(key: string, launch: PtyLaunch): MachineStream | string {
+	#streamOf(key: string, launch: PtyLaunch): Result<MachineStream> {
 		const open = this.#streams.get(key);
-		if (open !== undefined) return open;
+		if (open !== undefined) return ok(open);
 		const views = new Set<PtyView>();
 		let stream: HostStream;
 		try {
@@ -352,11 +352,11 @@ export class PtyHost {
 				},
 			);
 		} catch (failure: unknown) {
-			return failureText(failure);
+			return refused(failureText(failure));
 		}
 		const place = { stream, views };
 		this.#streams.set(key, place);
-		return place;
+		return ok(place);
 	}
 
 	/**
@@ -375,17 +375,21 @@ export class PtyHost {
 	#watchMachine(key: string, launch: PtyLaunch): void {
 		if (this.#watched.has(key)) return;
 		const place = this.#streamOf(key, launch);
-		if (typeof place === "string") {
-			this.#options.post({ type: "machine-ended", stream: key, reason: place });
+		if (place.kind === "refused") {
+			this.#options.post({
+				type: "machine-ended",
+				stream: key,
+				reason: place.refusal,
+			});
 			return;
 		}
-		const watch = place.stream.subscribe((event) => {
+		const watch = place.value.stream.subscribe((event) => {
 			if (isToldEvent(event))
 				this.#options.post({ type: "pty-event", stream: key, event });
 		});
 		this.#watched.set(key, watch);
 		// Up, and heard from: said after whatever it said while starting.
-		void place.stream.started.then(() => {
+		void place.value.stream.started.then(() => {
 			if (this.#watched.get(key) === watch)
 				this.#options.post({
 					type: "pty-event",

@@ -17,7 +17,7 @@ import {
 	memberProfileProblem,
 	startProfileProblem,
 } from "../../../model/startRules.js";
-import { modelKindProblem } from "../../../model/agentModel.js";
+import { type RunsOn, runsOnProblems } from "../../../model/agentModel.js";
 import { turnReadable, terminalAgentRefusal } from "../../../model/turns.js";
 import { UNMANAGED_IS_THE_PERSONS, unfollowedTold } from "./words/agent.js";
 import { profileNames } from "../../../model/configuredProfiles.js";
@@ -25,14 +25,14 @@ import { PROFILE_CHOSEN_BY } from "../../../model/agentProfile.js";
 
 type Ports = Pick<TellPorts, "profiles">;
 
-export function modelFits(
+export function runsOnFits(
+	ports: Ports,
 	profile: TellProfile | undefined,
-	model: string | undefined,
+	asked: RunsOn,
 	missing: string[],
 ): void {
-	if (model === undefined || profile === undefined) return;
-	const problem = modelKindProblem(profile.kind, profile.id);
-	if (problem !== undefined) missing.push(problem);
+	if (profile !== undefined)
+		missing.push(...runsOnProblems(profile, asked, ports.profiles()));
 }
 
 /**

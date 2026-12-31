@@ -31,7 +31,7 @@ const bind = (keys: string, command: string): EditorBinding =>
     place: "normal",
     keys: parseKeys(keys),
     command,
-    source: ["keybindings", 0],
+    source: { kind: "person", row: 0 },
   });
 
 describe("the right-click menu", () => {

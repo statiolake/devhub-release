@@ -490,7 +490,7 @@ describe("restarting an Agent that runs the person's own command", () => {
             profile: {
               id: agentProfileId("custom"),
               kind: "custom" as const,
-              chosenModel: undefined,
+              chosen: {},
             },
           })),
         })),

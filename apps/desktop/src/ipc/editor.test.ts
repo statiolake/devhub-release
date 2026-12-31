@@ -133,7 +133,7 @@ describe("what a page asks in the quick pick", () => {
 describe("an Editor's windows", () => {
 	it("are windows, each with a buffer and where its file is", () => {
 		const { tellEditorWindows } = EDITOR_CALLS;
-		const one = { id: WINDOW, number: 1, label: "a.ts", buffer: 1 };
+		const one = { id: WINDOW, number: 1, label: "a.ts", bufferId: 1 };
 		const all = [
 			one,
 			{ ...one, modified: true, file: { on: "toolchain", path: "/w/a.ts" } },

@@ -77,7 +77,7 @@ export function putMark(
   const name = markName(char);
   if (name === undefined) return false;
   if (isFileMark(name)) {
-    const mark = { buffer: ctx.buffer.id, pos };
+    const mark = { bufferId: ctx.buffer.id, pos };
     ctx.set(fileMarks, new Map(ctx.get(fileMarks)).set(name, mark));
     return true;
   }
@@ -97,7 +97,7 @@ export function markAt(
       ? ctx.get(changeList).entries.at(-1)
       : ctx.get(marks).get(name)) ??
     (name === "'" ? { lineNumber: 1, column: 1 } : undefined);
-  return pos && { buffer: ctx.buffer.id, pos };
+  return pos && { bufferId: ctx.buffer.id, pos };
 }
 
 function withMark(
@@ -192,12 +192,12 @@ export const followEdits = defineHook({
 
     const files = new Map<string, BufferPlace>();
     for (const [name, mark] of ctx.get(fileMarks)) {
-      if (mark.buffer !== ctx.buffer.id) {
+      if (mark.bufferId !== ctx.buffer.id) {
         files.set(name, mark);
         continue;
       }
       const mapped = mapMark(mark.pos, edits, true);
-      if (mapped) files.set(name, { buffer: mark.buffer, pos: mapped });
+      if (mapped) files.set(name, { bufferId: mark.bufferId, pos: mapped });
     }
     ctx.set(fileMarks, files);
   },
@@ -254,9 +254,9 @@ export function carryMarks(
   }
   ctx.set(marks, own);
   const files = new Map(ctx.get(fileMarks));
-  for (const [name, { buffer, pos }] of before.files) {
+  for (const [name, { bufferId: buffer, pos }] of before.files) {
     const at = buffer === ctx.buffer.id ? carried(pos) : undefined;
-    if (at) files.set(name, { buffer, pos: at });
+    if (at) files.set(name, { bufferId: buffer, pos: at });
   }
   ctx.set(fileMarks, files);
   if (before.visual) {

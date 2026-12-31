@@ -8,7 +8,8 @@
  * holds that port itself, on the phone's behalf.
  */
 
-import type { WebSessionId, WebSessions } from "./webSessions.js";
+import type { WebSessionId } from "../../model/ids.js";
+import type { WebSessions } from "./webSessions.js";
 import {
 	eventPlace,
 	type ConversationSnapshot,
@@ -52,7 +53,7 @@ export interface WebConversationSource {
 
 /** One page on a phone. */
 export interface WebConversationClient {
-	readonly session: WebSessionId;
+	readonly sessionId: WebSessionId;
 	readonly attached: Set<AgentId>;
 	/** A push that must be delivered, its payload already JSON. */
 	send(channel: string, payloadJson: string): void;
@@ -152,8 +153,10 @@ class Followed {
 	}
 }
 
-export const heldEditor = (session: WebSessionId): HeldEditor =>
-	`phone:${session}`;
+export const heldEditor = (sessionId: WebSessionId): HeldEditor => ({
+	kind: "phone",
+	sessionId,
+});
 
 type EngineAnswer = Exclude<EngineToPage, { readonly type: "events" }>;
 
@@ -279,43 +282,43 @@ export class WebConversations {
 		else
 			this.#stopEditing(
 				agentId,
-				(session) =>
-					session === client.session && !this.#shown(agentId, session),
+				(sessionId) =>
+					sessionId === client.sessionId && !this.#shown(agentId, sessionId),
 			);
 	}
 
 	/** Known from here on (`#editing`), to be given up. */
-	editor(session: WebSessionId, agentId: AgentId): HeldEditor {
+	editor(sessionId: WebSessionId, agentId: AgentId): HeldEditor {
 		const editing = this.#editing.get(agentId) ?? new Set();
-		this.#editing.set(agentId, editing.add(session));
-		return heldEditor(session);
+		this.#editing.set(agentId, editing.add(sessionId));
+		return heldEditor(sessionId);
 	}
 
 	/** A sign-in ended: one that no longer `stands` changes nothing any more. */
 	signedOut(stands: WebSessions["stands"]): void {
 		for (const agentId of this.#editing.keys())
-			this.#stopEditing(agentId, (session) => !stands(session));
+			this.#stopEditing(agentId, (sessionId) => !stands(sessionId));
 	}
 
 	#stopEditing(
 		agentId: AgentId,
-		gone: (session: WebSessionId) => boolean,
+		gone: (sessionId: WebSessionId) => boolean,
 	): void {
 		const editing = this.#editing.get(agentId);
 		if (editing === undefined) return;
-		for (const session of [...editing].filter(gone)) {
-			editing.delete(session);
-			this.#source.stopEditing(agentId, heldEditor(session));
+		for (const sessionId of [...editing].filter(gone)) {
+			editing.delete(sessionId);
+			this.#source.stopEditing(agentId, heldEditor(sessionId));
 		}
 		if (editing.size === 0) this.#editing.delete(agentId);
 	}
 
 	/** Whether a page that is here follows it: one of `session`, if it is given. */
-	#shown(agentId: AgentId, session?: WebSessionId): boolean {
+	#shown(agentId: AgentId, sessionId?: WebSessionId): boolean {
 		for (const client of this.#clients)
 			if (
 				client.attached.has(agentId) &&
-				(session === undefined || client.session === session)
+				(sessionId === undefined || client.sessionId === sessionId)
 			)
 				return true;
 		return false;

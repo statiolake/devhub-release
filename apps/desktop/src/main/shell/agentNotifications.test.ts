@@ -348,7 +348,7 @@ describe("agent notifications", () => {
 
 	it("says nothing of the orchestrator, its forks and leader turns", () => {
 		const n = make();
-		model.setOrchestratorRoot(FOLDER);
+		model.setOrchestrator({ root: FOLDER });
 		go(n, "working");
 		go(n, "idle");
 		go(n, "working");
@@ -366,7 +366,7 @@ describe("agent notifications", () => {
 
 	it("still notifies for the person's own agent, and one in direct talk", () => {
 		const n = make();
-		model.setOrchestratorRoot("/src/orchestrator");
+		model.setOrchestrator({ root: "/src/orchestrator" });
 		go(n, "working");
 		go(n, "idle");
 		manage();

@@ -168,13 +168,13 @@ function notTheirs(
 	call: TellCall,
 ): string | undefined {
 	if (card.by.includes(who)) return undefined;
-	const task = call.sessionContext()?.task;
+	const taskId = call.sessionContext()?.taskId;
 	const instead =
 		card.instead ??
 		(card.by.includes("leader") && !card.by.includes("agent")
 			? "要るならリーダーに頼んでください。"
 			: who === "member"
-				? `必要なら escalation new --task ${taskTyped(task && ports.orchestrator.marks.taskNumber(task))} … でマスターに頼んでください。`
+				? `必要なら escalation new --task ${taskTyped(taskId && ports.orchestrator.marks.taskNumber(taskId))} … でマスターに頼んでください。`
 				: `要るなら、マスターに「devhub --tell ${card.spelled} … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。`);
 	return [
 		`${card.spelled} を実行できるのは${namesOf(card.by)}だけです。何もしていません。`,
@@ -260,7 +260,7 @@ export function actStanding(
 		onlyReads(command.verb)
 	)
 		return { told: false, also: false };
-	const otherTask = tasks.some((one) => one !== context.task);
+	const otherTask = tasks.some((one) => one !== context.taskId);
 	const card = cardOf(command.verb);
 	return {
 		told:
@@ -268,9 +268,10 @@ export function actStanding(
 			((card !== undefined && isUpkeep(card)) || otherTask),
 		also:
 			otherTask ||
-			escalations.some((one) => one !== context.escalation) ||
+			escalations.some((one) => one !== context.escalationId) ||
 			gates.some(
-				(one) => one !== context.gate && context.gates?.includes(one) !== true,
+				(one) =>
+					one !== context.gateId && context.gateIds?.includes(one) !== true,
 			),
 	};
 }

@@ -1,5 +1,5 @@
 import { anExtension } from "../../model/ids.testKit.js";
-import type { ExtensionKey } from "../../model/page.js";
+import type { ExtensionKey } from "../../model/extensionKey.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import type { HostedServer } from "../../model/hostedServer.js";

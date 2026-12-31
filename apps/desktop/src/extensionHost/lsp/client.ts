@@ -83,7 +83,7 @@ export interface LspClientOptions {
    * The UI host's: a Workspace's folder, asked of main. Given, the servers are
    * DevHub's.
    */
-  readonly folderOf?: (workspace: WorkspaceId) => Promise<string | null>;
+  readonly folderOf?: (workspaceId: WorkspaceId) => Promise<string | null>;
   readonly checkProgram: (
     asked: ProgramAsked,
   ) => Promise<ProgramRefused | undefined>;
@@ -196,7 +196,7 @@ export class LspClient {
   }
 
   /** `workspace` is the page's, which the UI host's `folderOf` is asked of. */
-  attachPage(rpc: RpcPeer, workspace?: WorkspaceId): void {
+  attachPage(rpc: RpcPeer, workspaceId?: WorkspaceId): void {
     const folderOf = this.#options.folderOf;
     const page: Page = {
       rpc,
@@ -206,14 +206,14 @@ export class LspClient {
       tokens: new Map(),
       folder: null,
       ready:
-        folderOf === undefined || workspace === undefined
+        folderOf === undefined || workspaceId === undefined
           ? this.#ready
           : Promise.all([
               this.#ready,
-              folderOf(workspace).catch((failure: unknown) => {
+              folderOf(workspaceId).catch((failure: unknown) => {
                 this.#options.log(
                   "warn",
-                  `the folder of ${workspace} could not be had, so its servers are told none: ${failureText(failure)}`,
+                  `the folder of ${workspaceId} could not be had, so its servers are told none: ${failureText(failure)}`,
                 );
                 return null;
               }),

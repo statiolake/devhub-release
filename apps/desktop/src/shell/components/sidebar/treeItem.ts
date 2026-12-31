@@ -19,13 +19,13 @@ export function treeItemId(kind: TreeItemKind, id: string): string {
 export function readTreeItem(item: string): SidebarRow | undefined {
   const [, kind, id] = /^(workspace|own|agent):(.*)$/su.exec(item) ?? [];
   if (kind === "agent") {
-    const agent = readId<AgentId>(id);
-    return agent === undefined ? undefined : { kind, agentId: agent };
+    const agentId = readId<AgentId>(id);
+    return agentId === undefined ? undefined : { kind, agentId };
   }
-  const workspace = readId<WorkspaceId>(id);
-  return workspace === undefined
+  const workspaceId = readId<WorkspaceId>(id);
+  return workspaceId === undefined
     ? undefined
-    : { kind: "workspace", workspaceId: workspace };
+    : { kind: "workspace", workspaceId };
 }
 
 export const treeItemUnder = (

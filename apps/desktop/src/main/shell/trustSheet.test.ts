@@ -168,12 +168,15 @@ describe("the question of trust", () => {
 		const second = ask(asks("Writer", [folder("/a")]));
 		expect(questions.standing()).toMatchObject([
 			{
-				who: "Reviewer",
-				about: "id-Reviewer",
+				who: { kind: "named", name: "Reviewer" },
+				about: { kind: "agent", agentId: "id-Reviewer" },
 				what: "フォルダ /a、MCP サーバー docs を信頼するか",
 				cliRefusal: expect.stringContaining("質問「信頼を確認」") as string,
 			},
-			{ who: "Writer", about: "id-Writer" },
+			{
+				who: { kind: "named", name: "Writer" },
+				about: { kind: "agent", agentId: "id-Writer" },
+			},
 		]);
 		expect(trustAwaited(questions, anAgentId("id-Writer"))).toBeDefined();
 		expect(trustAwaited(questions, anAgentId("id-Another"))).toBeUndefined();

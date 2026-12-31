@@ -15,7 +15,7 @@ import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
 import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
 
 /** A file within a part's reach: its name in the place asked for, and where it really is on the machine. */
-type Reached = Extract<PartFile, { readonly file: string }> & {
+type Reached = Extract<PartFile, { kind: "within" }> & {
 	readonly real: string;
 };
 
@@ -26,7 +26,7 @@ export async function partFiles(
 	(
 		file: string,
 		to: FilesSide,
-	) => Promise<Reached | Extract<PartFile, { beyond: string }>>
+	) => Promise<Reached | Extract<PartFile, { kind: "beyond" }>>
 > {
 	const paths = role === "toolchain" ? toolchain.paths : IDENTITY_PATH_MAP;
 	const mounted = paths.binds;
@@ -42,7 +42,8 @@ export async function partFiles(
 				),
 	);
 	const beyond = (file: string) => ({
-		beyond:
+		kind: "beyond" as const,
+		why:
 			mounted === undefined
 				? `${file} is not in the Workspace's folder ${info.folder}, or is a link that leads out of it: in the Editor an extension reaches only the files of its Workspace's folder. For it to reach this one, the person opens the folder the file is in as a Workspace`
 				: `${file} is not under a mount of the toolchain, or is a link that leads out of its mounts: in the Editor a toolchain part reaches only the files its container mounts. For it to reach this one, the person mounts the folder the file is in in the container`,
@@ -62,11 +63,12 @@ export async function partFiles(
 			real = (await canonicalise(machine, named)).path;
 		} catch (failure: unknown) {
 			return {
-				beyond: `whether ${file} is a file an extension reaches could not be told: ${failureText(failure)}`,
+				kind: "beyond",
+				why: `whether ${file} is a file an extension reaches could not be told: ${failureText(failure)}`,
 			};
 		}
 		return folders.some((folder) => isWithin(real, folder))
-			? { file: there, real }
+			? { kind: "within", file: there, real }
 			: beyond(file);
 	};
 }

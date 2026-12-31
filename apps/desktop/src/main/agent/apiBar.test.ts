@@ -8,7 +8,7 @@ import type { ApiAllowance } from "./apiSpend.js";
 const OPEN: ApiFacts = {
 	enabled: true,
 	source: apiKeySource([DEFAULT_API_KEY]),
-	key: "registered",
+	key: { kind: "registered" },
 	allowance: { allowed: true },
 };
 type Why = Exclude<ApiAllowance, { readonly allowed: true }>["why"];
@@ -28,8 +28,13 @@ describe("why the API cannot be used now", () => {
 		["turned off", { enabled: false }, "off", true],
 		["no key left", { source: undefined, key: undefined }, "no-key", true],
 		["not known yet", { key: undefined }, "key-unknown", false],
-		["registered nowhere", { key: "missing" }, "key-missing", true],
-		["not readable", { key: { unread: "錠" } }, "key-unread", false],
+		["registered nowhere", { key: { kind: "missing" } }, "key-missing", true],
+		[
+			"not readable",
+			{ key: { kind: "unread", why: "錠" } },
+			"key-unread",
+			false,
+		],
 		["a limit of 0", { allowance: limited("limit-zero") }, "limit", true],
 		["the limit reached", { allowance: limited("reached") }, "limit", true],
 		["no credit", { allowance: limited("credit") }, "limit", true],
@@ -50,7 +55,7 @@ describe("why the API cannot be used now", () => {
 	it("takes an Agent off at the limit though its key cannot be read just now", () => {
 		const both = {
 			...OPEN,
-			key: { unread: "錠" },
+			key: { kind: "unread", why: "錠" },
 			allowance: limited("reached"),
 		} as const;
 		expect(apiBar(both)?.kind).toBe("key-unread");
@@ -58,7 +63,10 @@ describe("why the API cannot be used now", () => {
 	});
 
 	it("says the key before the limit, and the switch before both", () => {
-		const both = { key: "missing", allowance: limited("reached") } as const;
+		const both = {
+			key: { kind: "missing" },
+			allowance: limited("reached"),
+		} as const;
 		expect(apiBar({ ...OPEN, ...both })?.kind).toBe("key-missing");
 		expect(apiBar({ ...OPEN, ...both, enabled: false })?.kind).toBe("off");
 	});

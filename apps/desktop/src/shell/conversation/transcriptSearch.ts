@@ -121,11 +121,15 @@ function lowerBound(
 }
 
 /** What `at` says of one of a run of things: where it is drawn, or past which index it draws nothing. */
-type Placed = { readonly box: Box } | { readonly skipTo: number };
+type Placed =
+  | { readonly kind: "drawn"; readonly box: Box }
+  | { readonly kind: "undrawn"; readonly skipTo: number };
 
 /** The thing at `index`, drawn as `box`; none, and the next one is asked. */
 const drawnAt = (index: number, box: Box | undefined): Placed =>
-  box === undefined ? { skipTo: index + 1 } : { box };
+  box === undefined
+    ? { kind: "undrawn", skipTo: index + 1 }
+    : { kind: "drawn", box };
 
 /**
  * The first index in `[low, high)` whose box reaches down to `top`, things
@@ -143,7 +147,7 @@ function firstReaching(
     let box: Box | undefined;
     while (probeAt < high) {
       const placed = at(probeAt);
-      if ("box" in placed) {
+      if (placed.kind === "drawn") {
         box = placed.box;
         break;
       }
@@ -291,7 +295,7 @@ export class TranscriptSearch {
       const section = sections[index]!;
       if (section.count === 0 || !section.text.read) continue;
       const placed = sectionAt(index);
-      if (!("box" in placed)) continue;
+      if (placed.kind === "undrawn") continue;
       if (placed.box.top > bottom) break;
       this.#rangesIn(section, top, bottom, layout, ranges);
     }
@@ -325,6 +329,7 @@ export class TranscriptSearch {
         return drawnAt(index, box);
       }
       return {
+        kind: "undrawn",
         skipTo: firstHolding(
           index + 1,
           nodes.length,
@@ -343,7 +348,7 @@ export class TranscriptSearch {
     while (match < section.count) {
       const node = section.text.nodeAt(section.matches[match]!);
       const placed = nodeAt(node);
-      if (!("box" in placed)) {
+      if (placed.kind === "undrawn") {
         match = lowerBound(
           section.matches,
           match,

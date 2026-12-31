@@ -142,18 +142,18 @@ export class Gates {
 	/** `whole`: out of the plan. */
 	#takeGateOff(
 		gate: Gate,
-		tasks: readonly TaskId[],
+		taskIds: readonly TaskId[],
 		why: string,
 		whole: boolean,
 	): void {
-		const words = `${gateMark(gate.number)} (${termsWords(gate.conditions)}) を ${tasks.map((id) => this.ports.store.taskMark(id)).join(", ") || "計画"} から外しました (${why})`;
+		const words = `${gateMark(gate.number)} (${termsWords(gate.conditions)}) を ${taskIds.map((id) => this.ports.store.taskMark(id)).join(", ") || "計画"} から外しました (${why})`;
 		this.ports.host.log(`[devhub] orchestrator: ${words}`);
 		// The notice is kept before the gate goes: a crash cannot lose it.
 		this.ports.ledger.addOneOff("gate_removed", [words]);
 		if (whole) this.ports.store.removeGate(gate.id, this.ports.now());
 		else
 			this.ports.store.removeEdges(
-				tasks.map((one) => ({ from: gateRef(gate.id), to: taskRef(one) })),
+				taskIds.map((one) => ({ from: gateRef(gate.id), to: taskRef(one) })),
 				this.ports.now(),
 			);
 	}

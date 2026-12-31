@@ -16,7 +16,7 @@ import { RETRY_LABEL } from "../../../model/noticeWords";
 import type { EditorFileReadWire } from "../../../ipc/editorFiles";
 import { baseName } from "../../../model/pathNames";
 import { monaco } from "../../monaco/load";
-import { unopenedOf, type UnopenedFile } from "../files";
+import { unopenedOf, type Shown, type UnopenedFile } from "../files";
 import { layoutOnResize } from "../layoutOnResize";
 import { readingOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
@@ -32,9 +32,7 @@ export interface ItemPreviewPorts {
    * What the buffer that has the file loaded shows, once it is read. Nothing
    * when no buffer has it.
    */
-  loaded(
-    path: string,
-  ): Promise<monaco.editor.ITextModel | UnopenedFile | undefined>;
+  loaded(path: string): Promise<Shown | undefined>;
   /** A file of more than `atMost` bytes is not read: it says it is large. */
   readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
   readonly font: MonospaceFont;
@@ -50,9 +48,7 @@ export type PreviewSaid =
   | { readonly kind: "note"; readonly text: string }
   | { readonly kind: "unopened"; readonly file: UnopenedFile };
 
-type Read =
-  | { readonly kind: "model"; readonly model: monaco.editor.ITextModel }
-  | Exclude<PreviewSaid, { readonly kind: "reading" }>;
+type Read = Shown | Extract<PreviewSaid, { readonly kind: "note" }>;
 
 const TOO_LARGE: Read = {
   kind: "note",
@@ -173,9 +169,9 @@ export class ItemPreview {
   private async read(path: string): Promise<Read> {
     const loaded = await this.ports.loaded(path);
     if (loaded !== undefined)
-      return "summary" in loaded
-        ? { kind: "unopened", file: this.retried(loaded) }
-        : { kind: "model", model: loaded };
+      return loaded.kind === "unopened"
+        ? { kind: "unopened", file: this.retried(loaded.file) }
+        : loaded;
     if (this.disposed) return { kind: "note", text: "" };
     let read = this.own.get(path);
     if (!read) {

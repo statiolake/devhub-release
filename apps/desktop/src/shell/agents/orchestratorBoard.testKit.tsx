@@ -339,11 +339,11 @@ export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
     dispatch,
     said: () =>
       dispatch.mock.calls
-        .map(([intent]) => intent as { type: string })
+        .map(([intent]) => intent as { kind: string })
         .filter(
           (intent) =>
-            intent.type === "show_orchestrator_view" ||
-            intent.type === "leave_orchestrator_view",
+            intent.kind === "show_orchestrator_view" ||
+            intent.kind === "leave_orchestrator_view",
         ),
     /** By Back, Forward or a link. */
     move: (

@@ -298,7 +298,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		]);
 		expect(open).not.toHaveProperty("nag");
 		const said = loaded.migrated?.join(" ") ?? "";
-		expect(said).toContain("converted to version 12");
+		expect(said).toContain("converted to version 13");
 		expect(said).toContain(
 			`a ci_failing row (task 1) said 1 time(s): its member's rung is told.`,
 		);

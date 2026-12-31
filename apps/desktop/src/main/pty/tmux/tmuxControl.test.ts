@@ -45,14 +45,14 @@ describe("tmux control mode", () => {
 	it("reads a pane id and its bytes, and holds a line until its newline", () => {
 		const events = parse("%output %12 he", "llo\\015\\012\n%output %1 x\n");
 		expect(events).toEqual([
-			{ type: "output", pane: 12, data: enc("hello\r\n") },
-			{ type: "output", pane: 1, data: enc("x") },
+			{ type: "output", paneId: 12, data: enc("hello\r\n") },
+			{ type: "output", paneId: 1, data: enc("x") },
 		]);
 	});
 
 	it("reads %extended-output's bytes after its ' : '", () => {
 		expect(parse("%extended-output %2 1500 : a\\033b\n")).toEqual([
-			{ type: "output", pane: 2, data: enc("a\x1bb") },
+			{ type: "output", paneId: 2, data: enc("a\x1bb") },
 		]);
 	});
 
@@ -67,22 +67,22 @@ describe("tmux control mode", () => {
 			{
 				type: "subscription-changed",
 				name: "t",
-				window: 4,
-				pane: undefined,
+				windowId: 4,
+				paneId: undefined,
 				value: "1|0| 1 zsh:api ",
 			},
 			{
 				type: "subscription-changed",
 				name: "p",
-				window: 4,
-				pane: 7,
+				windowId: 4,
+				paneId: 7,
 				value: "x : y",
 			},
 			{
 				type: "subscription-changed",
 				name: "s",
-				window: undefined,
-				pane: undefined,
+				windowId: undefined,
+				paneId: undefined,
 				value: " * ",
 			},
 		]);
@@ -141,9 +141,9 @@ describe("tmux control mode", () => {
 				"%message devhub-pty-bell a b\n%exit detached\n%window-renamed @0 my zsh\n",
 			),
 		).toEqual([
-			{ type: "window-add", window: 3 },
-			{ type: "unlinked-window-close", window: 4 },
-			{ type: "pause", pane: 4 },
+			{ type: "window-add", windowId: 3 },
+			{ type: "unlinked-window-close", windowId: 4 },
+			{ type: "pause", paneId: 4 },
 			{ type: "message", text: "devhub-pty-bell a b" },
 			{ type: "exit", reason: "detached" },
 			{ type: "other", line: "%window-renamed @0 my zsh" },

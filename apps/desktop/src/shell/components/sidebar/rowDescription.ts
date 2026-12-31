@@ -1,3 +1,4 @@
+import type { RunsOn } from "../../../model/agentModel.js";
 import { IN_NO_TASK } from "../../../model/row";
 import { BILLED_BECAUSE } from "../../../model/apiKey";
 import { isClosing } from "../../../model/close";
@@ -570,8 +571,8 @@ export function agentTooltipFacts(
   agent: AgentWire,
   orchestration?: Pick<AgentOrchestrationWire, "needsAction" | "notManaged">,
   task?: TaskWire,
-  /** Given over its profile's own (`chosenModel`). */
-  model?: string,
+  /** Given over its profile's own (`AgentProfile.chosen`). */
+  chosen: RunsOn = {},
 ): RowFact[] {
   // A close that failed is said below, with what the row's × does about it.
   const note = agent.close.kind === "failed" ? undefined : agentNote(agent);
@@ -585,9 +586,12 @@ export function agentTooltipFacts(
     agent.activity !== undefined
       ? { text: agent.activity, style: "muted" }
       : undefined,
-    model === undefined
+    chosen.model === undefined
       ? undefined
-      : { text: `モデル: ${model}`, style: "muted" },
+      : { text: `モデル: ${chosen.model}`, style: "muted" },
+    chosen.effort === undefined
+      ? undefined
+      : { text: `Effort: ${chosen.effort}`, style: "muted" },
     ...payingFacts(agent),
     agent.managed === true
       ? {

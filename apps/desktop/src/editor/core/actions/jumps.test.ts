@@ -200,7 +200,7 @@ describe("a jump into another buffer", () => {
     // the list holds a position of buffer 2 (as after a jump there)
     v.keys("G");
     v.services?.state.set(jumpList, 1, {
-      entries: [{ buffer: 2, pos: { lineNumber: 4, column: 2 } }],
+      entries: [{ bufferId: 2, pos: { lineNumber: 4, column: 2 } }],
       idx: 1,
     });
     v.keys("<C-o>");
@@ -215,7 +215,7 @@ describe("a jump into another buffer", () => {
     const s = store();
     const v = vim("|a\nb", { session: s });
     v.services?.state.set(jumpList, 1, {
-      entries: [{ buffer: 2, pos: { lineNumber: 4, column: 2 } }],
+      entries: [{ bufferId: 2, pos: { lineNumber: 4, column: 2 } }],
       idx: 1,
     });
     v.keys(":jumps<CR>");

@@ -220,9 +220,9 @@ async function sessions(
 			workspaceId: where.kind === "workspace" ? where.workspace.id : null,
 			folder: listedRoot ?? null,
 			machine,
-			sessions: rows.map(({ profile, session, folder, open }) => ({
+			sessions: rows.map(({ profile: profileId, session, folder, open }) => ({
 				id: session.id,
-				profile,
+				profile: profileId,
 				title: session.title,
 				agentName: session.agentName ?? null,
 				meta: session.meta ?? {},

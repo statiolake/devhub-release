@@ -59,7 +59,7 @@ export interface LinkNavigationPorts {
 		path: string,
 		range: FilePlace | undefined,
 	) => Promise<void>;
-	readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
+	readonly sessionAgent: (sessionId: SessionId) => Promise<AgentId | null>;
 }
 
 export async function navigateLink(

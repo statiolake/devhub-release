@@ -133,10 +133,10 @@ describe("what follows a window command waits for the tree", () => {
     const { v } = vim("a‖bc", t.store);
     v.keys(":tabnew<CR>:e b<CR>");
     expect(t.sent).toHaveLength(1);
-    expect(currentWindow(t.store.state).buffer).toBe(1);
+    expect(currentWindow(t.store.state).bufferId).toBe(1);
     await t.made();
     expect(
-      bufferOf(t.store.state, currentWindow(t.store.state).buffer).file?.path,
+      bufferOf(t.store.state, currentWindow(t.store.state).bufferId).file?.path,
     ).toBe("/work/b");
   });
 

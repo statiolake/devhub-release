@@ -1,3 +1,4 @@
+import { type PickAnswer, CANCELLED, rowPicked } from "../../ipc/quickPick.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { AgentId, PaneId } from "../../model/ids.js";
 import {
@@ -78,7 +79,9 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("asks before Return, and does it when the person allows it once", async () => {
-		const { panes, service, questions } = setup(() => Promise.resolve(0));
+		const { panes, service, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(questions).toHaveLength(1);
 		expect(questions[0]!.question).toContain("<CR>");
@@ -100,7 +103,7 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("names the pane by what its tab calls it, in Japanese, and never by its id", async () => {
-		const { service, questions } = setup(() => Promise.resolve(0));
+		const { service, questions } = setup(() => Promise.resolve(rowPicked(0)));
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		const lines = questions[0]!.question.split("\n");
 		expect(lines.join("\n")).toContain("「zsh · w」");
@@ -109,7 +112,7 @@ describe("an Agent in the person's pane", () => {
 			new RegExp(`${LEFT}|the person`, "u"),
 		);
 		// What goes in a new pane is asked of the pane by the same name.
-		const asked = setup(() => Promise.resolve(0));
+		const asked = setup(() => Promise.resolve(rowPicked(0)));
 		await asked.service.runWords("pane", ["split", "down", "--choose"], person);
 		const [heading] = asked.questions[0]!.question.split("\n");
 		expect(heading).toContain("「zsh · w」の下");
@@ -117,7 +120,7 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("names the Agent as the Sidebar does, not by its id", async () => {
-		const { service, questions } = setup(() => Promise.resolve(0));
+		const { service, questions } = setup(() => Promise.resolve(rowPicked(0)));
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(questions[0]!.title).toContain("エージェント fix-login");
 		expect(questions[0]!.question).toContain("エージェント fix-login");
@@ -125,7 +128,9 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("keeps an Agent DevHub does not have guarded, and says so once", async () => {
-		const { service, questions, anomalies } = setup(() => Promise.resolve(2));
+		const { service, questions, anomalies } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		const stray: PaneCaller = {
 			...agent,
 			actor: { kind: "agent", agentId: anAgentId("a-gone") },
@@ -147,7 +152,7 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("refuses Return when the person denies it, and nothing is pressed", async () => {
-		const { panes, service } = setup(() => Promise.resolve(2));
+		const { panes, service } = setup(() => Promise.resolve(rowPicked(2)));
 		await expect(
 			service.runWords("term", ["keys", "left", "<CR>"], agent),
 		).rejects.toThrow(/マスターは許しませんでした/);
@@ -169,7 +174,7 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("refuses when the question is closed without an answer", async () => {
-		const { service } = setup(() => Promise.resolve(-1));
+		const { service } = setup(() => Promise.resolve(CANCELLED));
 		await expect(
 			service.runWords("term", ["type", "left", "-"], {
 				...agent,
@@ -192,7 +197,13 @@ describe("an Agent in the person's pane", () => {
 		expect(questions).toHaveLength(1);
 		const asks = await service.runWords("pane", ["asks"], person);
 		expect(asks.data).toMatchObject({
-			asks: [{ id: "q1", who: "エージェント fix-login", pane: LEFT }],
+			asks: [
+				{
+					id: "q1",
+					who: "エージェント fix-login",
+					pane: LEFT,
+				},
+			],
 		});
 		// Not by the Agent itself, nor by a program DevHub did not start.
 		await expect(
@@ -221,7 +232,7 @@ describe("an Agent in the person's pane", () => {
 			setTimeout(() => {
 				panes.panes = before;
 			}, 100);
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(panes.panes![0]!.program!.command).toBe("zsh");
@@ -237,7 +248,7 @@ describe("an Agent in the person's pane", () => {
 					...one,
 					program: { ...one.program!, command: "psql", running: "psql" },
 				}));
-				return Promise.resolve(0);
+				return Promise.resolve(rowPicked(0));
 			});
 			await expect(service.runWords("term", words, agent)).rejects.toThrow(
 				/zsh から psql に変わったため、何もしていません/u,
@@ -268,7 +279,7 @@ describe("an Agent in the person's pane", () => {
 				...one,
 				program: { ...one.program!, command: "psql", running: "psql" },
 			}));
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		await expect(
 			service.runWords("pane", ["close", "left", "--force"], agent),
@@ -280,9 +291,9 @@ describe("an Agent in the person's pane", () => {
 		const { service, questions, register } = setup();
 		register.put({
 			act: undefined,
-			who: "エージェント fix-login",
+			who: { kind: "named", name: "エージェント fix-login" },
 			workspaceId: aWorkspaceId("w1"),
-			about: "ブラウザ",
+			about: { kind: "part", part: "ブラウザ" },
 			what: "fill a login",
 			title: "ログイン情報の入力",
 			question: "入力しますか",
@@ -304,12 +315,12 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("puts every question up as it is asked: whose turn it is on screen is the window's queue to say", async () => {
-		let answerFirst!: (row: number) => void;
+		let answerFirst!: (answer: PickAnswer) => void;
 		const answers = [
-			new Promise<number>((resolve) => {
+			new Promise<PickAnswer>((resolve) => {
 				answerFirst = resolve;
 			}),
-			Promise.resolve(2),
+			Promise.resolve(rowPicked(2)),
 		];
 		const { service, questions } = setup(() => answers.shift()!);
 		const first = service.runWords("term", ["keys", "left", "<CR>"], agent);
@@ -323,7 +334,7 @@ describe("an Agent in the person's pane", () => {
 		// The second is up beside the first, and its answer is its own.
 		expect(questions).toHaveLength(2);
 		await refused;
-		answerFirst(0);
+		answerFirst(rowPicked(0));
 		await first;
 	});
 
@@ -368,7 +379,9 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("asks before a signal, a close, a move, a resize and a zoom", async () => {
-		const { service, questions, panes } = setup(() => Promise.resolve(2));
+		const { service, questions, panes } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		for (const words of [
 			["signal", "left", "INT"],
 			["close", "left"],
@@ -393,7 +406,7 @@ describe("an Agent in the person's pane", () => {
 	it("ends an Agent by one rule, from its pane and by `agent stop`: its own at once, another's when the person says so", async () => {
 		const asked = async (agentId: AgentId, answer: number, placed = true) => {
 			const { service, questions, panes } = setup(() =>
-				Promise.resolve(answer),
+				Promise.resolve(rowPicked(answer)),
 			);
 			panes.panes = placed ? [agentPane(agentId)] : [];
 			const said = await service
@@ -438,7 +451,9 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("asks once about several Agents, naming only those not the caller's; a pane let to it lets it end, never take over", async () => {
-		const { service, questions, panes } = setup(() => Promise.resolve(0));
+		const { service, questions, panes } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.panes = [agentPane(anAgentId("a3"))];
 		const over = (ids: readonly AgentId[], how: "ends" | "over") =>
 			service.permitOverAgents(
@@ -478,7 +493,7 @@ describe("an Agent in the person's pane", () => {
 	});
 
 	it("guards a program DevHub did not start the same way", async () => {
-		const { service, questions } = setup(() => Promise.resolve(2));
+		const { service, questions } = setup(() => Promise.resolve(rowPicked(2)));
 		await expect(
 			service.runWords(
 				"term",
@@ -493,7 +508,7 @@ describe("an Agent in the person's pane", () => {
 describe("an Agent's own panes", () => {
 	it("are its to arrange and close, and the person's still the person's", async () => {
 		const { service, panes, questions, saved } = setup(() =>
-			Promise.resolve(2),
+			Promise.resolve(rowPicked(2)),
 		);
 		const made = await service.runWords("pane", ["split", "down"], agent);
 		const id = (made.data as { pane: PaneId }).pane;
@@ -524,7 +539,7 @@ describe("an Agent's own panes", () => {
 
 	it("stay its own under an Editor window, and are its own when they show again; one the tree no longer holds is no one's", async () => {
 		const { service, panes, questions, saved } = setup(() =>
-			Promise.resolve(2),
+			Promise.resolve(rowPicked(2)),
 		);
 		const made = await service.runWords("pane", ["split", "down"], agent);
 		const id = (made.data as { pane: PaneId }).pane;
@@ -550,7 +565,9 @@ describe("an Agent's own panes", () => {
 	});
 
 	it("are no one's once closed, by the Agent or as its command ends", async () => {
-		const { service, panes, saved } = setup(() => Promise.resolve(0));
+		const { service, panes, saved } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		await service.runWords("pane", ["close", await ownPane(service)], agent);
 		await service.runWords("pane", ["list"], agent);
 		expect([...saved().keys()]).toEqual([]);
@@ -601,7 +618,9 @@ describe("an Agent's own panes", () => {
 
 describe("running something in a terminal needs the person's word, an Agent's own pane included", () => {
 	it("term run asks before the tab is made, and makes nothing on no", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		await expect(
 			service.runWords("term", ["run", "--", "rm", "-rf", "build"], agent),
 		).rejects.toThrow(/マスターは許しませんでした.*rm -rf build/u);
@@ -651,7 +670,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 	});
 
 	it("a split or a new tab with a command asks as term run does; one with only a shell does not", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		for (const words of [
 			["split", "right", "--", "npm", "test"],
 			["tab", "new", "--", "npm", "test"],
@@ -680,7 +701,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 	});
 
 	it("Return, a control key or a pasted newline in its own pane asks; nothing is sent on no", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		const id = await ownPane(service);
 		const before = panes.acts.length;
 		await expect(
@@ -704,7 +727,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 
 	it('"this pane" lets the Agent run things in the pane it allowed, and only there', async () => {
 		const { service, panes, questions, saved } = setup(() =>
-			Promise.resolve(1),
+			Promise.resolve(rowPicked(1)),
 		);
 		const made = await service.runWords(
 			"pane",
@@ -729,7 +752,7 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 	});
 
 	it("a command allowed once leaves its new pane as any other: the next thing run there asks", async () => {
-		const { service, questions } = setup(() => Promise.resolve(0));
+		const { service, questions } = setup(() => Promise.resolve(rowPicked(0)));
 		const made = await service.runWords(
 			"term",
 			["run", "--detach", "--", "make"],
@@ -741,7 +764,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 	});
 
 	it("a command among what the person picks for the Agent's new pane is not asked about again", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(0));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		panes.several.terminal = [
 			{
 				start: {
@@ -760,7 +785,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 			["keys", "left", "<M-x>"],
 			["type", "left", "ls\r"],
 		]) {
-			const { service, panes, questions } = setup(() => Promise.resolve(2));
+			const { service, panes, questions } = setup(() =>
+				Promise.resolve(rowPicked(2)),
+			);
 			await expect(
 				service.runWords("term", words, agent),
 				words.join(" "),
@@ -771,7 +798,9 @@ describe("running something in a terminal needs the person's word, an Agent's ow
 	});
 
 	it("a pane the person shared lets the Agent press Return there without asking", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		await service.runWords("pane", ["share", "left", "--with", A1], person);
 		await service.runWords("term", ["keys", "left", "<CR>"], agent);
 		expect(questions).toEqual([]);
@@ -902,7 +931,9 @@ describe("a terminal that only the person has used", () => {
 
 describe("a terminal's grants decide what anyone but the person does with it", () => {
 	it("read and type, the default, is a gate: text goes, running asks", async () => {
-		const { service, panes, questions } = setup(() => Promise.resolve(2));
+		const { service, panes, questions } = setup(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		const id = await ownPane(service);
 		await service.runWords("term", ["type", id, "npm", "test"], agent);
 		expect(questions).toEqual([]);
@@ -915,7 +946,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 
 	it("without 文字を打つ every write is refused at once, text and harmless keys included, and nobody is asked", async () => {
 		const { service, panes, questions, setDefaults } = setup(() =>
-			Promise.resolve(0),
+			Promise.resolve(rowPicked(0)),
 		);
 		const id = await ownPane(service);
 		const before = panes.acts.length;
@@ -948,7 +979,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 	});
 
 	it("a terminal without 文字を打つ beats a pane the person left to the Agent, and 確かめずに実行する alone lets nothing through", async () => {
-		const { service, access } = setup(() => Promise.resolve(1));
+		const { service, access } = setup(() => Promise.resolve(rowPicked(1)));
 		const made = await service.runWords(
 			"pane",
 			["split", "down", "--", "npm", "test"],
@@ -1085,7 +1116,9 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 	});
 
 	it("文字を打つ taken away while what runs there is looked at again still stops the key", async () => {
-		const { service, panes, access } = setup(() => Promise.resolve(0));
+		const { service, panes, access } = setup(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		const id = await ownPane(service);
 		const before = panes.acts.length;
 		const list = panes.list.bind(panes);
@@ -1105,7 +1138,7 @@ describe("a terminal's grants decide what anyone but the person does with it", (
 	it("an allow for a new terminal's command, answered after new terminals lost 文字を打つ, makes nothing", async () => {
 		const { service, panes, setDefaults } = setup(() => {
 			setDefaults(["read"]);
-			return Promise.resolve(0);
+			return Promise.resolve(rowPicked(0));
 		});
 		await expect(
 			service.runWords("term", ["run", "--detach", "--", "make"], agent),

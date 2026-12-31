@@ -288,6 +288,7 @@ function PickerPanel({
         inPlace
         lineEnv={lineEnv}
         preview={{
+          kind: "aside",
           aside: (
             <PreviewPane
               pickers={pickers}

@@ -614,10 +614,10 @@ export function LspTraceWindows({
   return (
     <OverWindows controller={controller}>
       {(m) =>
-        m.buffer === ownBuffer(controller.session, "lspTrace") ? (
+        m.bufferId === ownBuffer(controller.session, "lspTrace") ? (
           <InWindow
             controller={controller}
-            window={m.window}
+            windowId={m.windowId}
             className="lsp-trace-window"
           >
             <TraceView store={store} ports={ports} />

@@ -205,15 +205,16 @@ export function listingNeeded(
 ): string | undefined {
   if (site?.kind !== "file") return undefined;
   const target = completionTarget(site.typed, names);
-  return "error" in target ? undefined : target.directory;
+  return target.kind === "refused" ? undefined : target.value.directory;
 }
 
 function fileCandidates(
   typed: string,
   source: CompletionSource,
 ): readonly CmdlineCandidate[] {
-  const target = completionTarget(typed, source.names);
-  if ("error" in target) return [];
+  const read = completionTarget(typed, source.names);
+  if (read.kind === "refused") return [];
+  const target = read.value;
   const entries = source.listing(target.directory);
   if (entries === undefined) return [];
   return completeNames(target, entries).map((text) => {

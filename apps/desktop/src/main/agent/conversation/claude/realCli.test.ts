@@ -61,7 +61,7 @@ describe(
 							write(
 								adapter.encode({
 									kind: "answer",
-									request: request.id,
+									requestId: request.id,
 									answer: { kind: "choice", choiceId: "deny", text: "" },
 								}),
 							);

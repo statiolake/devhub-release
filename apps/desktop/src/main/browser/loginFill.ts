@@ -438,7 +438,7 @@ function filling<Given>(
 				agentId: context.agentId,
 				agentName: context.agentName,
 				workspaceId: context.workspaceId,
-				tab: tab.id,
+				tabId: tab.id,
 				...asked,
 				...(asking === undefined ? {} : { warning: askedFor(asking) }),
 				...(clears === undefined
@@ -598,7 +598,7 @@ async function fillPassword(
 				}
 				credentials.openOtp({
 					agentId: context.agentId,
-					tab: tab.id,
+					tabId: tab.id,
 					origin,
 					chosen,
 					warned: asking !== undefined,
@@ -635,7 +635,7 @@ async function fillCode(
 	const { tab } = context;
 	const { chosen, warned } = credentials.otpFor({
 		agentId: context.agentId,
-		tab: tab.id,
+		tabId: tab.id,
 		origin,
 	});
 	await checkClean(tab, OTP_FILL);

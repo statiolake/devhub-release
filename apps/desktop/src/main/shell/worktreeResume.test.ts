@@ -161,7 +161,7 @@ describe("a session of another worktree", () => {
 	it("an open Agent is on goes to that Agent, with no worktree opened or made", async () => {
 		const held = { ...ASKED };
 		const { opened, asked, resume } = world({
-			held: (session) => (session === "session-1" ? held : undefined),
+			held: (sessionId) => (sessionId === "session-1" ? held : undefined),
 		});
 		expect(
 			await resume.resumeSessionElsewhere({
@@ -181,8 +181,8 @@ describe("a session of another worktree", () => {
 		const { model, opened, asked, resume } = world();
 		const workspace = localWorkspace(repository);
 		model.addWorkspace(workspace);
-		const agent = anAgentId(randomUUID());
-		model.addAgent(workspace.id, agent, codex);
+		const agentId = anAgentId(randomUUID());
+		model.addAgent(workspace.id, agentId, codex);
 		const root = join(dir, "worktree");
 		mkdirSync(root);
 		const session = {
@@ -190,7 +190,7 @@ describe("a session of another worktree", () => {
 			worktree: { path: root, branch: "topic", present: true },
 		};
 
-		await resume.resumeAgentSessionElsewhere(agent, session);
+		await resume.resumeAgentSessionElsewhere(agentId, session);
 
 		expect(opened).toEqual([{ path: root }]);
 		expect(asked).toEqual([start("codex", "session-1")]);

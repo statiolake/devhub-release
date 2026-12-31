@@ -105,6 +105,12 @@ interface Walk {
   failure: unknown;
 }
 
+/** A renamed path, looked at. */
+type Looked =
+  | { readonly kind: "there"; readonly stats: Stats }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unknown" };
+
 /** A watch per folder, or the one the system keeps over the tree. */
 export type WatchMode = "tree" | "native";
 
@@ -504,14 +510,14 @@ export class RootWatcher {
     }
     // One that cannot be looked at (a permission) is said, and sent as
     // changed.
-    const stats = await Promise.all(
+    const all = await Promise.all(
       renamed.map((path) =>
         lstat(path).then(
-          (stats): Stats | "gone" | "unknown" => stats,
-          (failure: unknown) => {
-            if (isGone(failure)) return "gone";
+          (stats): Looked => ({ kind: "there", stats }),
+          (failure: unknown): Looked => {
+            if (isGone(failure)) return { kind: "gone" };
             this.#say(`[watch] ${path}: ${failureText(failure)}`);
-            return "unknown";
+            return { kind: "unknown" };
           },
         ),
       ),
@@ -519,26 +525,26 @@ export class RootWatcher {
     if (this.#closed) return;
     const walks: Promise<void>[] = [];
     renamed.forEach((path, i) => {
-      const stat = stats[i]!;
+      const looked = all[i]!;
       changes.push({
         path,
         type:
-          stat === "gone"
+          looked.kind === "gone"
             ? FileChangeType.Deleted
-            : stat === "unknown"
+            : looked.kind === "unknown"
               ? FileChangeType.Changed
               : FileChangeType.Created,
       });
       // A root watched whole needs no walk of its new directories; one that
       // could not be watched is compared by directory, as a tree's.
       const whole = this.#mode === "native" && this.#unwatched.size === 0;
-      if (whole || stat === "unknown") return;
-      if (stat === "gone") {
+      if (whole || looked.kind === "unknown") return;
+      if (looked.kind === "gone") {
         this.#letGo(path);
         return;
       }
       if (
-        stat.isDirectory() &&
+        looked.stats.isDirectory() &&
         !this.#watches.has(path) &&
         !this.#excluded(baseName(path))
       )

@@ -162,7 +162,7 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 		const parsed = isWebUrl(login.signonRealm)
 			? parseLoginOrigin(login.signonRealm)
 			: undefined;
-		if (parsed === undefined || "problem" in parsed) {
+		if (parsed === undefined || parsed.kind === "refused") {
 			notWeb += 1;
 			continue;
 		}
@@ -174,12 +174,12 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 			noPassword += 1;
 			continue;
 		}
-		const key = `${parsed.origin}\n${login.username}`;
+		const key = `${parsed.value}\n${login.username}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		candidates.push({
-			origin: parsed.origin,
-			site: siteAt(parsed.origin),
+			origin: parsed.value,
+			site: siteAt(parsed.value),
 			user: login.username,
 			encrypted: login.encrypted,
 		});

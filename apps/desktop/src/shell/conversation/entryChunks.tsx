@@ -345,8 +345,8 @@ export function ChunkedEntries({
     };
     const draw = (event: Event) => {
       const { detail } = event as CustomEvent<DrawRequest>;
-      const chunk = detail.entries
-        .map((entry) => filling.unfilledWith(entry))
+      const chunk = detail.entryIds
+        .map((entryId) => filling.unfilledWith(entryId))
         .find((each) => each !== undefined);
       if (chunk === undefined) return;
       // Asked for before the view has opened (a pane folded): with what it

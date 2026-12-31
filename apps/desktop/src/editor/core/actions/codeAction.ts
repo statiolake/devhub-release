@@ -59,7 +59,7 @@ function take(ctx: ExContext, action: CodeAction): void {
       command,
     }),
     () => undefined,
-    { deadlineMs: DEADLINE_MS.long, ignoreChanges: true },
+    { deadline: { kind: "after", ms: DEADLINE_MS.long }, ignoreChanges: true },
   );
 }
 
@@ -98,10 +98,10 @@ export const codeAction = defineAction({
             if (action === undefined || action.disabled !== undefined) return;
             take(chosen, action);
           },
-          { deadlineMs: "person" },
+          { deadline: { kind: "person" } },
         );
       },
-      { deadlineMs: DEADLINE_MS.long },
+      { deadline: { kind: "after", ms: DEADLINE_MS.long } },
     );
   },
 });

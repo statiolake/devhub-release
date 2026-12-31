@@ -1,3 +1,4 @@
+import { ok } from "../../model/result";
 import type { SettingValue } from "../../model/settingLayers";
 import type {
   HookContext,
@@ -37,7 +38,7 @@ function hookContext(
     mode: core.mode,
     cursors: core.cursors,
     option: <T extends SettingValue>(ref: OptionRef<T>) =>
-      services.options.get(ref.key, core.buffer, services.window) as T,
+      services.options.get(ref.key, core.buffer, services.windowId) as T,
     get: <T>(ref: StateRef<T>) => services.state.get(ref, core.buffer.id),
     set: <T>(ref: StateRef<T>, value: T) =>
       services.state.set(ref, core.buffer.id, value),
@@ -53,8 +54,8 @@ export interface CreateEngine
       EngineOptions,
       "buffer" | "view" | "cursors" | "arriving" | "mode" | "clock" | "wake"
     >,
-    Omit<ExecutorServices, keyof SharedServices | "window">,
-    Partial<Pick<ExecutorServices, "window">> {
+    Omit<ExecutorServices, keyof SharedServices | "windowId">,
+    Partial<Pick<ExecutorServices, "windowId">> {
   /** Default: the registry's. */
   readonly keymap?: Keymap;
   /** Main, whose the settings' global layers are, for a store of this engine's own (`shared` has its own): without it no value is set for the whole run. */
@@ -113,7 +114,7 @@ export function createEngine(init: CreateEngine): MadeEngine {
     gitLines: init.gitLines,
     lsp: init.lsp,
     elsewhere: init.elsewhere,
-    window: init.window,
+    windowId: init.windowId,
     language: init.language,
     readOnly: init.readOnly,
     devhub: init.devhub,
@@ -134,7 +135,7 @@ export function createEngine(init: CreateEngine): MadeEngine {
       services.hub.during(c, () => execute(command, c, services)),
     option: (name) =>
       services.options.has(name)
-        ? services.options.get(name, init.buffer, services.window)
+        ? services.options.get(name, init.buffer, services.windowId)
         : undefined,
     menuShown: () => services.language?.menu?.visible() ?? false,
     cursors: init.cursors,
@@ -145,7 +146,7 @@ export function createEngine(init: CreateEngine): MadeEngine {
     shared: services.hub.engines,
     elsewhere: () => {
       const there = init.elsewhere?.();
-      return there === undefined || "error" in there ? there : there.core;
+      return there?.kind === "ok" ? ok(there.value.core) : there;
     },
     clock: init.clock,
     wake: init.wake,

@@ -1,3 +1,4 @@
+import { rowPicked } from "../../../ipc/quickPick.js";
 import { idsIn } from "../../orchestrator/taskStore.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../../model/machineId.js";
 import {
@@ -476,7 +477,9 @@ describe("the question about a host", () => {
 	};
 
 	it("names the host, the Agent and what is asked, and once is once", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(0));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(0)),
+		);
 		const consents = new HostConsents(questions);
 		await consents.ask(about);
 		await consents.ask(about);
@@ -485,7 +488,9 @@ describe("the question about a host", () => {
 	});
 
 	it("the whole host is let until DevHub quits, and that host only", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(1));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(1)),
+		);
 		const consents = new HostConsents(questions);
 		await consents.ask(about);
 		await consents.ask({ ...about, command: "run", about: "DevHub 全体" });
@@ -495,7 +500,9 @@ describe("the question about a host", () => {
 	});
 
 	it("a task's plan is let until DevHub quits: for that host and those tasks only, and it says so", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(1));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(1)),
+		);
 		const consents = new HostConsents(questions);
 		const gate = {
 			...about,
@@ -514,7 +521,7 @@ describe("the question about a host", () => {
 		await consents.ask({ ...gate, machine: machineOfHost("other") });
 		expect(drawn).toHaveLength(3);
 		const { questions: once, drawn: other } = questionsFor(() =>
-			Promise.resolve(1),
+			Promise.resolve(rowPicked(1)),
 		);
 		const fresh = new HostConsents(once);
 		await fresh.ask(gate);
@@ -523,7 +530,9 @@ describe("the question about a host", () => {
 	});
 
 	it("a no is said with what still goes, and is asked again next time", async () => {
-		const { questions, drawn } = questionsFor(() => Promise.resolve(2));
+		const { questions, drawn } = questionsFor(() =>
+			Promise.resolve(rowPicked(2)),
+		);
 		const consents = new HostConsents(questions);
 		await expect(consents.ask(about)).rejects.toThrow(
 			/マスターは許しませんでした.*box の中のことは、これまでどおりできます/u,

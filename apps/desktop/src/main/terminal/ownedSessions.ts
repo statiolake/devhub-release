@@ -69,13 +69,13 @@ export class OwnedSessions implements SessionKeeping {
 			cancel,
 			async (at) => {
 				const seen = await lookAtServer(at);
-				if (seen === "wrong") {
+				if (seen.kind === "foreign") {
 					return terminalPreflight(requestedSocketName, "wrong_marker", 0, 0);
 				}
-				if (!serverRuns(seen)) {
+				if (!serverRuns(seen.look)) {
 					return terminalPreflight(requestedSocketName, "target_absent", 0, 0);
 				}
-				const { sessions } = seen;
+				const { sessions } = seen.look;
 				const owned = sessions.filter((session) =>
 					isMarked(session, this.o.home),
 				).length;

@@ -13,7 +13,7 @@ import { freePort, listenOnLoopback } from "../loopback.js";
 import { aTmuxRuntime } from "../terminal/tmux.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { answersVersion, versionAnswer } from "../shell/toolVersion.js";
-import { aPtyId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { aPtyNamed, aWorkspaceId } from "../../model/ids.testKit.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -361,7 +361,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		try {
 			await server.spawn(
 				aPtySpec({
-					id: aPtyId("rssh00001"),
+					id: aPtyNamed("rssh00001"),
 					owner: { kind: "terminal" },
 					workspaceId: aWorkspaceId("550e8400-e29b-41d4-a716-446655440000"),
 					root,
@@ -374,7 +374,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 			);
 			const listed = await server.list();
 			expect(listed.map((one) => [one.id, one.owner.kind, one.cwd])).toEqual([
-				["rssh00001", "terminal", root],
+				[aPtyNamed("rssh00001"), "terminal", root],
 			]);
 
 			const client = runtime.streamClient();
@@ -411,11 +411,11 @@ describe("DevHub's own ssh, against a real sshd", () => {
 			});
 			try {
 				let seen = "";
-				const watched = await stream.watch(aPtyId("rssh00001"), (event) => {
+				const watched = await stream.watch(aPtyNamed("rssh00001"), (event) => {
 					if (event.kind === "output")
 						seen += new TextDecoder().decode(event.bytes);
 				});
-				void stream.input(aPtyId("rssh00001"), {
+				void stream.input(aPtyNamed("rssh00001"), {
 					kind: "text",
 					text: "over ssh\r",
 				});
@@ -426,10 +426,11 @@ describe("DevHub's own ssh, against a real sshd", () => {
 					await new Promise((resolve) => setTimeout(resolve, 50));
 				}
 				expect(
-					(await server.text(aPtyId("rssh00001"), { kind: "screen" })).screen,
+					(await server.text(aPtyNamed("rssh00001"), { kind: "screen" }))
+						.screen,
 				).toContain("heard: over ssh");
 				watched.dispose();
-				await server.kill(aPtyId("rssh00001"));
+				await server.kill(aPtyNamed("rssh00001"));
 				expect(await server.list()).toEqual([]);
 				expect(anomalies).toEqual([]);
 			} finally {

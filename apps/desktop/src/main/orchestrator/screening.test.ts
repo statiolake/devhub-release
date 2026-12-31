@@ -59,7 +59,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const plain = report(run, BODY);
 		expect(
 			run.service.escalations.screen(plain.id, {
-				by: aNumberedAgentId(1),
+				agentId: aNumberedAgentId(1),
 				reason: "ログインはマスターだけ",
 			}),
 		).toMatchObject({
@@ -90,7 +90,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		);
 		expect(
 			run.service.escalations.screen(one.id, {
-				by: aNumberedAgentId(1),
+				agentId: aNumberedAgentId(1),
 				reason: "r",
 			}),
 		).toMatchObject({ question: { markdown: "前回の件、どうしますか" } });
@@ -185,7 +185,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	/** To the person's board, by the screening leader turn. */
 	const releaseQuestion = (run: ReturnType<typeof world>, id: EscalationId) =>
 		run.service.escalations.screen(id, {
-			by: ORCH,
+			agentId: ORCH,
 			reason: "取り消せない",
 		});
 
@@ -310,7 +310,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		await nextMoment();
 		expect(screenings(run)).toBe(1);
 		run.service.escalations.screen(one.id, {
-			by: ORCH,
+			agentId: ORCH,
 			reason: "本番への作用",
 		});
 		// On the board, and no longer held for screening.
@@ -318,7 +318,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		// A late verdict on it is refused, never a false "on the board".
 		expect(() =>
 			run.service.escalations.screen(one.id, {
-				by: ORCH,
+				agentId: ORCH,
 				reason: "probe",
 			}),
 		).toThrow(/open で、代理判断待ちではありません/u);
@@ -592,14 +592,14 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const one = raised(run);
 		expect(() =>
 			run.service.escalations.screen(one.id, {
-				by: ORCH,
+				agentId: ORCH,
 				reason: " ",
 			}),
 		).toThrow(/--reason を付けてください/u);
 		const done = releaseQuestion(run, one.id);
 		expect(escalationState(done)).toBe("open");
 		expect(done.screening?.released).toMatchObject({
-			by: ORCH,
+			by: { kind: "agent", agentId: ORCH },
 			reason: "取り消せない",
 		});
 		expect(done).toMatchObject({
@@ -847,7 +847,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			reason: "本番への作用で取り消せない",
 		});
 		const released = run.service.escalations.byId(id);
-		expect(released?.screening?.released?.by).toBe("screener");
+		expect(released?.screening?.released?.by).toEqual({ kind: "screener" });
 		expect(released?.screening?.released?.reason).not.toContain(
 			"本番への作用で取り消せない",
 		);
@@ -944,7 +944,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			"事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。\n- 題に「PR 123」と番号があります",
 		);
 		const released = run.service.escalations.byId(one.id);
-		expect(released?.screening?.released?.by).toBe("screener");
+		expect(released?.screening?.released?.by).toEqual({ kind: "screener" });
 		expect(escalationState(released!)).toBe("open");
 	});
 

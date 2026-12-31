@@ -31,7 +31,7 @@ export interface UsageEvent extends UsedTokens {
 
 /** A request an Agent's CLI made, as DevHub heard it when it was answered. */
 export interface LiveRequest extends UsageEvent {
-  readonly session: SessionId;
+  readonly sessionId: SessionId;
 }
 
 /** A request as it is kept. */

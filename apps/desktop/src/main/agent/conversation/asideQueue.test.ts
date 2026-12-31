@@ -57,7 +57,7 @@ describe("a question on the side", () => {
 		await settle();
 		expect(asides()).toMatchObject([{ id, question: "which file?" }]);
 		expect(asides()[0]!.outcome).toBeUndefined();
-		expect(forks[0]!.request.session).toBe(before.session.sessionId);
+		expect(forks[0]!.request.sessionId).toBe(before.session.sessionId);
 		expect(forks[0]!.request.message).toContain("which file?");
 		forks[0]!.resolve({ kind: "answered", answer: "config.toml" });
 		await expect(conversation.asideOutcome(id)).resolves.toEqual({

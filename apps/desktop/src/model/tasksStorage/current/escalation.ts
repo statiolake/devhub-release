@@ -310,9 +310,13 @@ function returnsFrom(value: unknown): {
 function suppressFrom(value: unknown): { suppress?: EventSuppression } {
   if (!isRecord(value)) return {};
   const event = value["event"];
-  const subject = value["subject"];
-  if (typeof event !== "string" || typeof subject !== "string") return {};
-  const suppress = suppressionOf(event, subject);
+  const cardId = value["cardId"];
+  if (
+    typeof event !== "string" ||
+    (cardId !== undefined && typeof cardId !== "string")
+  )
+    return {};
+  const suppress = suppressionOf(event, cardId);
   return suppress === undefined ? {} : { suppress };
 }
 

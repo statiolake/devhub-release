@@ -245,12 +245,12 @@ export async function terminalSession(
 				`このターミナルのエージェントがどの Claude セッションにいるか分かりません。${pane}のどのプロセスにも、${sessions} に Claude の記録がありません。Claude はターミナルで動いている間その記録（<pid>.json）を残します。ペーンで Claude がもう動いていないか、記録を残さない古いバージョンだと、記録はありません。`,
 			);
 		}
-		const session = claudeProcessSession(outermost.line);
-		if (session === undefined)
+		const sessionId = claudeProcessSession(outermost.line);
+		if (sessionId === undefined)
 			throw new SessionsUnreadable(
 				`Claude の記録 ${machinePrefix(runtime.names)}${outermost.path} は JSON オブジェクトで始まっていないか、sessionId がありません`,
 			);
-		return session;
+		return sessionId;
 	}
 	return codexPaneThread(
 		await paneRecords(runtime, "codex", panePid, "", files),

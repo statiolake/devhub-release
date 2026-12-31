@@ -416,7 +416,7 @@ describe("ctx.edits", () => {
             const error = then.edits.apply(edit, then);
             if (error !== undefined) then.error(uncoded(error));
           },
-          { deadlineMs: DEADLINE_MS.long },
+          { deadline: { kind: "after", ms: DEADLINE_MS.long } },
         );
       },
     });

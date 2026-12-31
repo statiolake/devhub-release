@@ -61,7 +61,7 @@ export function agentRow(
 		profile: {
 			id: agentProfileId("claude"),
 			kind: "claude",
-			chosenModel: undefined,
+			chosen: {},
 		},
 		presentation: "gui",
 		ordinal: 0,
