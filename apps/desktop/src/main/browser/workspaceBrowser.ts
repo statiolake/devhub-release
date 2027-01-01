@@ -929,6 +929,7 @@ export class WorkspaceBrowserImpl {
 		contents.on("did-navigate", () => {
 			if (this.choosers.delete(tab.id)) this.options.changed();
 		});
+		contents.on("audio-state-changed", () => this.options.changed());
 		this.dialogs.watch(tab);
 		// A page an Agent operates is a page in front (`agentHold.ts`); a
 		// popup comes in operated when its opener is.
@@ -1245,6 +1246,14 @@ export class WorkspaceBrowserImpl {
 		this.options.changed();
 	}
 
+	/** Of its tab, whichever page it goes to, until it closes. */
+	toggleMute(id: PageId): void {
+		const contents = this.tab(id)?.contents;
+		if (contents === undefined || contents.isDestroyed()) return;
+		contents.setAudioMuted(!contents.isAudioMuted());
+		this.options.changed();
+	}
+
 	/** Whether `tab` is a page of the browser's own that stands: no popup's window, nor one of contents gone. */
 	private isLivePage(tab: Tab): boolean {
 		return tab.popupWindow === undefined && !tab.contents.isDestroyed();
@@ -1488,7 +1497,7 @@ export class WorkspaceBrowserImpl {
 		this.tabList.splice(at, 1);
 		this.letGo(own);
 		this.closed.tell(own);
-		this.make({
+		const { tab: asleep } = this.make({
 			container: own.container,
 			disposition: "background",
 			id: own.id,
@@ -1497,6 +1506,7 @@ export class WorkspaceBrowserImpl {
 			url: kept.url,
 			kept,
 		});
+		asleep.contents.setAudioMuted(own.contents.isAudioMuted());
 		this.placeOverlay();
 		this.options.pages.end(own.contents);
 	}

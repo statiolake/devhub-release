@@ -21,9 +21,13 @@ import {
   type ReactNode,
 } from "react";
 import type { BrowserChromeWire } from "../../ipc/pageHost";
-import { ContainerGlyph, Cross } from "./browserIcons";
+import { ContainerGlyph, Cross, Muted, Sounding } from "./browserIcons";
 import type { BrowserPaneProps } from "./BrowserPage";
+import { commandLabel } from "../../model/commands";
 import { countedWords } from "../../model/amounts";
+
+const MUTE = commandLabel("browser_toggle_mute");
+export const UNMUTE = "タブのミュートを解除";
 
 /** A tab's group in the row: its container, unless it is the kept session. */
 function groupKey({ container }: ShownTab): string | undefined {
@@ -195,6 +199,16 @@ export function BrowserTabs({
           ) : null}
           <span className="mac-inner-tab-title">{name}</span>
         </button>
+        {one.sound === undefined ? null : (
+          <IconButton
+            small
+            label={`${name} ${one.sound === "muted" ? "のミュートを解除" : "をミュート"}`}
+            tip={one.sound === "muted" ? UNMUTE : MUTE}
+            onPress={() => act({ kind: "toggle-mute", pageId: one.pageId })}
+          >
+            {one.sound === "muted" ? <Muted /> : <Sounding />}
+          </IconButton>
+        )}
         <IconButton
           small
           className="mac-inner-tab-close"

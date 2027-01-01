@@ -337,6 +337,7 @@ function site() {
       "/launch-frame": `<title>Launching</title><p>redirecting<iframe style="display:none" src="zoommtg://lframe/join"></iframe>`,
       "/launchers": `<title>Launchers</title>${["js", "now", "meta", "replace", "frame", "302"].map((one) => `<a id=${one} target=_blank href="/launch-${one}">${one}</a>`).join("")}`,
       // A zoom set after the page was first drawn would show here as 1.
+      "/tone": `<title>Tone</title><script>const a = new AudioContext(), o = a.createOscillator(); o.connect(a.destination); o.start()</script><p>tone`,
       "/zoom": `<title>Zoom</title><script>requestAnimationFrame(() => { window.firstZoom = devicePixelRatio })</script><p>zoom`,
       // `heard` is what the page itself can see of DevHub.
       "/comments": `<title>Comments</title><body style="margin:0"><button data-testid="save" style="position:absolute;left:100px;top:120px;width:140px;height:40px">Save</button><p id=note style="position:absolute;left:100px;top:260px;margin:0">A note</p><script>window.heard={clicks:0,mutations:0};addEventListener("click",()=>heard.clicks++,true);addEventListener("mousedown",()=>heard.clicks++,true);new MutationObserver((m)=>heard.mutations+=m.length).observe(document,{subtree:true,childList:true,attributes:true,characterData:true});window.globalsAtLoad=0;window.globalsAtLoad=Object.getOwnPropertyNames(window).length</script></body>`,
@@ -3256,6 +3257,20 @@ async function main() {
       1,
       "no Back to blank",
     );
+    browser.closeTab(tab.id);
+  });
+
+  await test("a tab that sounds says so, and is muted until it is not, whatever page it goes to", async () => {
+    const tab = await browser.openTab(`${base}/tone`);
+    const { contents } = tab;
+    await waitFor("its sound to be heard", () => contents.isCurrentlyAudible());
+    browser.toggleMute(tab.id);
+    assert.equal(contents.isAudioMuted(), true);
+    await contents.loadURL(`${base}/frames`);
+    await waitFor("its sound to end", () => !contents.isCurrentlyAudible());
+    assert.equal(contents.isAudioMuted(), true, "muted on the next page too");
+    browser.toggleMute(tab.id);
+    assert.equal(contents.isAudioMuted(), false);
     browser.closeTab(tab.id);
   });
 

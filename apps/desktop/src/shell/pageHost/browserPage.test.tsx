@@ -900,3 +900,32 @@ describe("the find bar over a tab's page", () => {
     expect(laid()).toBe(without);
   });
 });
+
+describe("a tab that sounds", () => {
+  it("has the button that mutes it, and the one back, on its own tab only", async () => {
+    const host = pageHostWith([1, 2], 1);
+    const sounding = (sound: ShownTab["sound"]): PageHostWire => ({
+      ...host,
+      browser: {
+        ...host.browser,
+        tabs: host.browser.tabs.map((one) =>
+          one.number === 2 && sound !== undefined ? { ...one, sound } : one,
+        ),
+      },
+    });
+    const { bridge, acts, push } = port(sounding("playing"));
+    const drawn = render(draw(bridge, pageOf(1), true));
+    await nextFrame();
+    expect(
+      drawn.queryByRole("button", { name: /page 1 .*ミュート/u }),
+    ).toBeNull();
+    fireEvent.click(drawn.getByRole("button", { name: "page 2 をミュート" }));
+    expect(acts).toContainEqual({ kind: "toggle-mute", pageId: pageOf(2) });
+    push(sounding("muted"));
+    await nextFrame();
+    drawn.getByRole("button", { name: "page 2 のミュートを解除" });
+    push(sounding(undefined));
+    await nextFrame();
+    expect(drawn.queryByRole("button", { name: /ミュート/u })).toBeNull();
+  });
+});

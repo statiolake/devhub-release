@@ -24,6 +24,12 @@ export function tabLabel(
 	return name === page.url && isBlankTab(name) ? "新しいタブ" : name;
 }
 
+function soundOf({ contents }: BrowserTab): "playing" | "muted" | undefined {
+	if (contents.isDestroyed()) return undefined;
+	if (contents.isAudioMuted()) return "muted";
+	return contents.isCurrentlyAudible() ? "playing" : undefined;
+}
+
 export function browserTabPlace(
 	browser: WorkspaceBrowserImpl,
 	tab: BrowserTab,
@@ -96,6 +102,7 @@ export function chromeOf(
 			...(inAPane(tab) ? {} : { ownWindow: true as const }),
 			...(browser.handedOut(tab) ? {} : { awaited: true as const }),
 			...((name) => (name === undefined ? {} : { actor: name }))(nameOf(tab)),
+			...((sound) => (sound === undefined ? {} : { sound }))(soundOf(tab)),
 			...((found) => (found === undefined ? {} : { found }))(
 				around.foundOn(tab),
 			),

@@ -26,6 +26,7 @@ import {
   Plus,
   Reload,
 } from "./browserIcons";
+import { UNMUTE } from "./BrowserTabs";
 import { Address } from "./BrowserAddress";
 import { nameWithKeys } from "../../model/keybindings";
 import { useKeysByLine } from "../model/keysByLine";
@@ -106,7 +107,7 @@ interface ToolbarCommand extends MenuCommand {
 /**
  * New tab at the row's end, as one split button: [+], and a chevron whose menu
  * has the other kinds (`NEW_TAB_MENU`), the buttons that left the row
- * (`LEAVES`) and what is only here: clearing the site's data.
+ * (`LEAVES`) and what is only here: muting the tab and clearing the site's data.
  */
 function NewTabSplit({
   run,
@@ -231,6 +232,10 @@ export function BrowserToolbar({
     glyph: <External />,
   };
   const clear: MenuCommand = { command: "browser_clear_site_data" };
+  const mute: MenuCommand = {
+    command: "browser_toggle_mute",
+    ...(tab.sound === "muted" ? { name: UNMUTE } : {}),
+  };
   const press = (one: MenuCommand) => () => {
     run(one.command);
     if (one.thenPage === true) toPage();
@@ -266,6 +271,7 @@ export function BrowserToolbar({
     ...[back, forward, reload, pick, external].filter((one) =>
       gone.has(one.leaves),
     ),
+    mute,
     clear,
   ].map((one): RowMenuItem & { readonly name: string } => ({
     id: one.command,

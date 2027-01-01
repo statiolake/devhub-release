@@ -141,6 +141,7 @@ const hostAction = kinds("kind", {
 	navigate: { url: text },
 	"select-tab": { pageId: page },
 	"close-tab": { pageId: page },
+	"toggle-mute": { pageId: page },
 	"move-tab": { pageId: page, index: whole },
 	"take-over": {},
 	/** `words`: what the Agent is told with it, if anything. */

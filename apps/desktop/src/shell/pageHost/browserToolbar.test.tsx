@@ -112,6 +112,28 @@ describe("a browser's toolbar", () => {
     expect(shown()).toEqual(["新しいタブ", "ほかの新しいタブと操作"]);
   });
 
+  it("names the way back from a muted tab in its menu, an Agent at work on it or not", () => {
+    for (const state of ["idle", "operated"] as const) {
+      draw(
+        browserWith({
+          sound: "muted",
+          ...(state === "operated" ? { actor: "調査" } : {}),
+        }),
+        state,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "ほかの新しいタブと操作" }),
+      );
+      expect(
+        asked?.items.find(({ id }) => id === "browser_toggle_mute"),
+      ).toMatchObject({ label: "タブのミュートを解除" });
+      expect(
+        asked?.items.find(({ id }) => id === "browser_toggle_mute")?.enabled,
+      ).not.toBe(false);
+      cleanup();
+    }
+  });
+
   it("says who drives it by the button alone, which never leaves", () => {
     room = 0;
     draw({ actor: "調査" } as Partial<BrowserChromeWire>, "operated");
@@ -136,6 +158,7 @@ describe("a browser's toolbar", () => {
       "browser_reload",
       "browser_pick_element",
       "browser_open_in_system_browser",
+      "browser_toggle_mute",
       "browser_clear_site_data",
     ]);
     expect(asked?.items[2]?.separatorBefore).toBe(true);

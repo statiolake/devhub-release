@@ -62,6 +62,18 @@ describe("a tab no one uses", () => {
 		expect(impl.tabs()).toHaveLength(2);
 	});
 
+	it("stays muted", async () => {
+		const { impl, sleep, page } = await twoTabs();
+		const before = page(1);
+		impl.toggleMute(impl.tabs()[1]!.id);
+		sleep.look(0);
+		sleep.look(HOUR);
+		expect(page(1)).not.toBe(before);
+		expect([page(0).muted, page(1).muted]).toEqual([false, true]);
+		impl.toggleMute(impl.tabs()[1]!.id);
+		expect(page(1).muted).toBe(false);
+	});
+
 	it("is loaded again when it is reached, and starts its time anew", async () => {
 		const { impl, sleep } = await twoTabs();
 		sleep.look(0);

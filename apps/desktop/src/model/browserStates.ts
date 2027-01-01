@@ -96,6 +96,8 @@ export interface ShownTab extends PageAddress {
   readonly ownWindow?: true;
   /** Its first page is loading and has not come: its page is not on screen until it has. */
   readonly awaited?: true;
+  /** Its page makes a sound, or is kept from making any. */
+  readonly sound?: "playing" | "muted";
   /** What the find bar found on its page, while it searches it. */
   readonly found?: FindStatus;
 }

@@ -32,20 +32,33 @@ it("typed: a step a word", async () => {
   expect(await undos("ione two three<Esc>")).toBeGreaterThan(1);
 });
 
-it("typed after what the command changed: one step with it", async () => {
-  expect(await undos("cwone<Esc>")).toBe(1);
-  expect(await undos("oone<Esc>")).toBe(1);
-  // Only the first stop is left out.
+it.each(["cwone<Esc>", "oone<Esc>"])(
+  "typed after what the command changed: one step with it (%s)",
+  async (keys) => {
+    expect(await undos(keys)).toBe(1);
+  },
+);
+
+it("only the first stop is left out", async () => {
   expect(await undos("cwone two three<Esc>")).toBeGreaterThan(1);
-  // The step after it has its own.
+});
+
+it("the step after it has its own", async () => {
   expect(await undos("ccone<Esc>ione<Esc>")).toBe(2);
-  // A key that ends the step ends it here too.
+});
+
+it("a key that ends the step ends it here too", async () => {
   expect(await undos("cwone<Left>two<Esc>")).toBe(2);
 });
 
-it("., a macro and :normal: one step", async () => {
-  expect(await undos(".", "ione two three<Esc>")).toBe(1);
-  expect(await undos("@q", "qqione two three<Esc>q")).toBe(1);
+it.each([
+  [".", "ione two three<Esc>"],
+  ["@q", "qqione two three<Esc>q"],
+])("repeated with %s: one step", async (keys, first) => {
+  expect(await undos(keys, first)).toBe(1);
+});
+
+it(":normal: one step", async () => {
   expect(
     await undos((e) => {
       e.line("normal ione two three");

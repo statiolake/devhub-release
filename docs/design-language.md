@@ -1587,7 +1587,8 @@ about.
   fill, so the strip's tab stays the stronger mark.
 - **Width**: every tab the same, an equal share of the row, at most 160 and at
   least `INNER_TAB_MIN` (`model/innerTabs.ts`); the close takes room only on
-  the current tab and under the pointer. Under that the tabs furthest from the
+  the current tab and under the pointer, a web tab's speaker while it sounds or
+  is muted. Under that the tabs furthest from the
   current one leave into a count after the "+", which opens the picker.
 - **Whose session a web tab is in.** A Workspace has one browser; each web tab
   is in a container: the person's kept session, one of the person's private

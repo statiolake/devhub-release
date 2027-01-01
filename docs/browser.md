@@ -338,6 +338,13 @@ browser (`shell.openExternal`); any other scheme gets no menu.
 title in the tabs, and the toolbar's Reload is Stop. Both read the tab's
 `loading` (`contents.isLoading()`, main's state); nothing else says it.
 
+**Sound.** A tab whose page sounds has a speaker in its tab, which mutes it; a
+muted one has it crossed out until it is unmuted, sounding or not. The same is
+「タブをミュート」 in the **+** menu and `browser_toggle_mute`, with no key of its
+own. It is the tab's, whatever page it goes to, and stays through its sleep; it
+is not kept over a restart. Only the person mutes, while an Agent operates the
+page too: the page is not told.
+
 **The toolbar.** Back, Forward, Reload (Stop while loading), the address
 (`Cmd+L`; a host is read as `https://`, there is no search engine to send words
 to; what is no address stays in the field, selected, with why under it; **What

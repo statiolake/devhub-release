@@ -183,6 +183,7 @@ describe("the registry itself", () => {
         "agent_access_ask_agents",
         "agent_access_reset",
         "browser_new_full_session_tab",
+        "browser_toggle_mute",
         "browser_clear_site_data",
         "import_from_browser",
         "register_secret",

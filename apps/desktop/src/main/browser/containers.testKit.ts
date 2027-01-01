@@ -52,6 +52,11 @@ export class FakeContents extends EventEmitter {
 	};
 	getTitle = () => "";
 	isCurrentlyAudible = () => false;
+	muted = false;
+	isAudioMuted = () => this.muted;
+	setAudioMuted = (muted: boolean) => {
+		this.muted = muted;
+	};
 	isBeingCaptured = () => false;
 	isDevToolsOpened = () => false;
 	mainFrame = { isDestroyed: () => false, framesInSubtree: [] };

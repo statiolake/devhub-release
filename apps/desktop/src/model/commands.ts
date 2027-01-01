@@ -598,6 +598,15 @@ const LISTED = [
     defaultKeys: browserKey("S-o"),
   },
   {
+    id: "browser_toggle_mute",
+    title: "ブラウザのタブのミュートを切り替え",
+    english: "Browser: Toggle Mute Tab",
+    label: "タブをミュート",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: LINE_ONLY,
+  },
+  {
     // What the page's site keeps in the tab's profile, once the person has
     // said yes (`main/browser/siteData.ts`).
     id: "browser_clear_site_data",

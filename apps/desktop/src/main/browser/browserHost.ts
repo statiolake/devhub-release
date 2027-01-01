@@ -940,6 +940,9 @@ export class BrowserHost {
 			case "close-tab":
 				this.personClosed(workspaceId, action.pageId);
 				return;
+			case "toggle-mute":
+				browser.toggleMute(action.pageId);
+				return;
 			case "move-tab":
 				browser.move(action.pageId, action.index);
 				return;
@@ -1416,6 +1419,9 @@ export class BrowserHost {
 					browser.shownPage(tab).url,
 					tab.container,
 				).catch(failed());
+				return true;
+			case "browser_toggle_mute":
+				browser.toggleMute(tab.id);
 				return true;
 			case "browser_clear_site_data":
 				void this.askToClear(workspaceId, tab).catch(failed());

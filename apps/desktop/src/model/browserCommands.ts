@@ -26,6 +26,7 @@ export const BROWSER_COMMANDS = [
   "browser_next_tab",
   "browser_previous_tab",
   "browser_open_in_system_browser",
+  "browser_toggle_mute",
   "browser_clear_site_data",
   "browser_zoom_in",
   "browser_zoom_out",
@@ -112,6 +113,7 @@ export function browserCommandAvailable(
     case "browser_previous_tab":
       return browser.tabs.length > 1;
     case "browser_close_tab":
+    case "browser_toggle_mute":
     case "browser_zoom_in":
     case "browser_zoom_out":
     case "browser_zoom_reset":

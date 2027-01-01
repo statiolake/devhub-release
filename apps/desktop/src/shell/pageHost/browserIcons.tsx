@@ -33,6 +33,22 @@ export const Reload = () => (
   </LineSign>
 );
 
+const SPEAKER = <path d="M8 3.5v9L5 10H2.5V6H5Z" />;
+
+export const Sounding = () => (
+  <LineSign>
+    {SPEAKER}
+    <path d="M10.3 6a2.8 2.8 0 0 1 0 4M12 4.2a5.4 5.4 0 0 1 0 7.6" />
+  </LineSign>
+);
+
+export const Muted = () => (
+  <LineSign>
+    {SPEAKER}
+    <path d="m10.5 6.3 3.4 3.4M13.9 6.3l-3.4 3.4" />
+  </LineSign>
+);
+
 export const External = () => (
   <LineSign>
     <path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5" />
