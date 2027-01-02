@@ -57,6 +57,8 @@ export interface AgentRecordsKind<T, K = AgentId> {
 		written: string,
 		value: unknown,
 	) => readonly (readonly [written: string, value: unknown])[];
+	/** Two records `before` gave one key, the file's earlier one first; absent: the later is it. */
+	readonly together?: (earlier: T, later: T) => T;
 	/** The record as the file is to have it; absent: as it is. */
 	readonly encode?: (record: T) => unknown;
 }
@@ -207,23 +209,29 @@ function decode<T, K>(
 	const records = recordForm(VERSION, kind.key).body(value) as object;
 	if (Array.isArray(records))
 		throw new RecordRefused(`its ${kind.key} are not an object`);
-	return new Map(
-		eachRead(
-			Object.entries(records),
-			leaveOut,
-			([written]) => `${kind.called}（${named(written)}）`,
-			([written, value]) => {
-				const now = kind.before?.(written, value) ?? [
-					[written, value] as const,
-				];
-				return now.map(([key, value]) => {
-					const id = kind.id(key);
-					if (id === undefined)
-						throw new RecordRefused("its key is nothing a record is kept by");
-					const record = kind.decode(value, id, leaveOut);
-					return [kind.written(id), { id, record }] as const;
-				});
-			},
-		).flat(),
-	);
+	const read = new Map<string, Kept<T, K>>();
+	for (const [key, kept] of eachRead(
+		Object.entries(records),
+		leaveOut,
+		([written]) => `${kind.called}（${named(written)}）`,
+		([written, value]) => {
+			const now = kind.before?.(written, value) ?? [[written, value] as const];
+			return now.map(([key, value]) => {
+				const id = kind.id(key);
+				if (id === undefined)
+					throw new RecordRefused("its key is nothing a record is kept by");
+				const record = kind.decode(value, id, leaveOut);
+				return [kind.written(id), { id, record }] as const;
+			});
+		},
+	).flat()) {
+		const had = read.get(key);
+		read.set(
+			key,
+			had === undefined || kind.together === undefined
+				? kept
+				: { id: kept.id, record: kind.together(had.record, kept.record) },
+		);
+	}
+	return read;
 }

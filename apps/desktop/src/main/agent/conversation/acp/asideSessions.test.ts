@@ -11,10 +11,12 @@ import {
 } from "../../../../model/conversation.js";
 import { ASIDE_NEEDS_TOOLS, ASIDE_UNSUPPORTED } from "../aside.js";
 import type { AdapterStep } from "../protocolAdapter.js";
+import { sessionId } from "../../../../model/ids.js";
 import { acpAdapter } from "./adapter.testKit.js";
 
 class Harness {
-	readonly adapter = acpAdapter("acp");
+	constructor(readonly adapter = acpAdapter("acp")) {}
+
 	transcript: Transcript = EMPTY_TRANSCRIPT;
 	readonly lines: { readonly sent: boolean; readonly line: string }[] = [];
 
@@ -47,8 +49,8 @@ class Harness {
 }
 
 /** An agent with a session open that advertised `offered`. */
-function open(offered: object): Harness {
-	const harness = new Harness();
+function open(offered: object, adapter?: Harness["adapter"]): Harness {
+	const harness = new Harness(adapter);
 	for (const line of harness.adapter.opening()) harness.write(line);
 	harness.receive({
 		id: 0,
@@ -86,6 +88,21 @@ const chunk = (text: string, messageId?: string) => ({
 });
 const FORKED = { id: "aside/aside-1/fork", result: { sessionId: "side" } };
 const outcome = (harness: Harness) => harness.transcript.asides[0]!.outcome;
+
+describe("a side conversation with an ACP agent", () => {
+	it("opens as a fork of the session it goes off, and goes on with the fork after", () => {
+		const harness = open(
+			{ fork: {}, resume: {} },
+			acpAdapter("acp", { sideOf: sessionId("parent") }),
+		);
+		expect(harness.written.at(-1)).toMatchObject({
+			method: "session/fork",
+			params: { sessionId: "parent", cwd: "/home/user/project" },
+		});
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
+		expect(harness.transcript.session.sessionId).toBe("main");
+	});
+});
 
 describe("a side question of an ACP agent's", () => {
 	it("no agent could answer is refused in the person's words, the protocol's in what is logged", () => {

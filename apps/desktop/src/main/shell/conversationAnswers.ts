@@ -42,6 +42,7 @@ export interface ConversationAnswerParts {
 	readonly settings: Pick<RunningSettings, "config" | "change">;
 	readonly conversations: GuiConversations;
 	readonly engine: EngineClient;
+	readonly sides: ConversationIpcOptions["sides"];
 	readonly drafts: Drafts;
 	readonly notices: ConversationIpcOptions["notices"];
 	readonly sessionMeta: Pick<SessionMetaKeeper, "resumedIn">;
@@ -64,6 +65,7 @@ export function conversationAnswers(
 		settings,
 		conversations,
 		engine,
+		sides,
 		drafts,
 		notices,
 		sessionMeta,
@@ -98,6 +100,7 @@ export function conversationAnswers(
 				if (agent !== undefined) sessionMeta.resumedIn(agent, sessionId);
 			},
 		},
+		sides,
 		drafts,
 		notices,
 		cliOf: (agentId) => openAgent(model(), agentId).profile.kind,

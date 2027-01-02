@@ -6,6 +6,7 @@
 
 import { REVIEW_EXTENSION } from "./reviewExtension.js";
 import { CONFIG_SKILL_NAME } from "./skillFile.js";
+import { SIDE_NAME } from "./sideConversation.js";
 import { taskForIssue } from "./tasks.js";
 import { USER_SETTINGS } from "./workspaceSettings.js";
 import { type TaskNumber, taskTyped } from "./orchestrationNumbers.js";
@@ -122,6 +123,11 @@ export const INJECTED_TEXTS = {
       "子エージェント (agent child) へ、頼みごとの前に ({PARENT}: 頼んだ親エージェントの名前)",
     placeholders: ["PARENT"],
     text: "あなたは「{PARENT}」の子エージェントです。最後の返答が、そのまま親への答えになります。親はあなたの途中の作業を見ていないので、分かったこと・したこと・残ったことを、それだけで分かるように書いてください。親と同じフォルダで動いています。マスターには質問せず、決めてもらうことがあれば最後の返答に書いて番を終えてください (親が続きを頼みます)。子エージェントは、番を終えてバックグラウンドの作業もなくなると閉じるので、言い残しのないようにしてください。",
+  },
+  side_request: {
+    about: `${SIDE_NAME} (/btw) の最初のメッセージの、マスターの言葉のあとに`,
+    placeholders: [],
+    text: `(ここは、上の会話から分かれた「${SIDE_NAME}」です。上の会話は参考にするだけで、途中の作業や頼まれていたことの続きはしない: それは元の会話で進んでいる。このメッセージから後の頼みにだけ、短く答える。スキルとツールは使ってよい。元の会話と同じフォルダなので、頼まれない限りファイル・git・設定を変えない。サブエージェントや子エージェントは使わない。)`,
   },
   child_closed: {
     about:

@@ -43,6 +43,23 @@ export function eachFieldsOwn(
 	return [...words].filter(([, text]) => text !== "");
 }
 
+/**
+ * `key`, or the composer's of the same conversation where it is of the field a
+ * question on the side had of its own: the words are the person's still.
+ */
+export function composersKey(key: string): string {
+	const of = parsed(key);
+	const part = of?.["part"];
+	if (of?.["kind"] === "aside") return JSON.stringify({ ...of, kind: "agent" });
+	if (
+		of?.["kind"] === "closed" &&
+		typeof part === "string" &&
+		parsed(part)?.["kind"] === "aside"
+	)
+		return JSON.stringify({ ...of, part: JSON.stringify({ kind: "agent" }) });
+	return key;
+}
+
 function parsed(text: string): Readonly<Record<string, unknown>> | undefined {
 	try {
 		return asRecord(JSON.parse(text));

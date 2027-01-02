@@ -43,6 +43,7 @@ export const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   "person-words": "DevHub から送信: マスターの言葉",
   goal: "DevHub から送信: 目標",
   loop: "DevHub から送信: 繰り返し",
+  side: undefined,
 };
 
 export function PersonBubble({

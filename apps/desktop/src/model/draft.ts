@@ -34,7 +34,6 @@ export interface CliSession {
  */
 type AgentDraftFor =
   | { readonly kind: "agent"; readonly agentId: AgentId }
-  | { readonly kind: "aside"; readonly agentId: AgentId }
   /** A subagent of the Agent's, by the call that spawned it. */
   | {
       readonly kind: "subagent";
@@ -137,7 +136,6 @@ const NAMED_BY: {
   >;
 } = {
   agent: { agentId: isAgent },
-  aside: { agentId: isAgent },
   subagent: { agentId: isAgent, call: isText },
   answer: { agentId: isAgent, request: isText, question: isText },
   reason: { agentId: isAgent, request: isText },

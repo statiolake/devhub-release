@@ -11,6 +11,7 @@ import { type TranscriptEntry, workState } from "../../model/conversation";
 import { ChunkedEntries } from "./entryChunks";
 import { NO_ENTRIES, type EntryTree } from "./entryTree";
 import { FollowedTranscript, type TranscriptEnd } from "./FollowedTranscript";
+import { QuoteToMain } from "./QuoteButton";
 import { ArrowLeftIcon, CloseIcon, MaximizeIcon } from "./icons";
 import {
   type MeasuredPane,
@@ -32,8 +33,10 @@ import {
 } from "../components/StatusMark";
 import { workNote } from "./workNote";
 import { SubagentMessage, SubagentPrompt } from "./SubagentMessage";
+import { SIDE_NAME } from "../../model/sideConversation";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import {
+  isSide,
   type Subagent,
   type SubagentEntry,
   useSubagentPlacement,
@@ -71,12 +74,15 @@ export function SubagentPane({
   place,
   hidden,
   tree,
+  quote,
   style,
 }: {
   readonly entry: Subagent;
   readonly place: "beside" | "maximized";
   readonly hidden: boolean;
   readonly tree: EntryTree;
+  /** Into the composer of the conversation it is beside. */
+  readonly quote: ((words: string) => void) | undefined;
   readonly style?: CSSProperties;
 }) {
   const layout = useSubagentPlacement();
@@ -85,6 +91,12 @@ export function SubagentPane({
   const { spawns } = entry;
   const model = entry.kind === "tool" ? entry.spawns.model : undefined;
   const { mark, note } = progressOf(entry);
+  const close =
+    entry.kind === "agent"
+      ? entry.end
+      : entry.kind === "aside" && place === "beside"
+        ? entry.close
+        : undefined;
   const fold = (value: boolean) =>
     layout.changeColumn((state) => withFold(state, entry.id, value));
   return (
@@ -95,7 +107,7 @@ export function SubagentPane({
       data-folded={folded || undefined}
       data-view={entry.id}
       aria-label={
-        entry.kind === "aside"
+        entry.kind === "aside" || isSide(entry)
           ? spawns.label
           : `サブエージェント: ${spawns.label}`
       }
@@ -153,21 +165,23 @@ export function SubagentPane({
               <MaximizeIcon />
             </IconButton>
           ) : null}
-          {entry.kind === "aside" && place === "beside" ? (
+          {close === undefined ? null : (
             <IconButton
               small
               onPressable
               label={`${spawns.label} を閉じる`}
-              tip="閉じる"
-              onPress={entry.close}
+              tip={isSide(entry) ? `${SIDE_NAME}を終える` : "閉じる"}
+              onPress={close}
             >
               <CloseIcon />
             </IconButton>
-          ) : null}
+          )}
         </div>
       </header>
       {entry.kind === "agent" ? (
-        entry.conversation(hidden || folded, entry.ended)
+        <QuoteToMain value={isSide(entry) ? quote : undefined}>
+          {entry.conversation(hidden || folded, entry.ended)}
+        </QuoteToMain>
       ) : entry.kind === "aside" ? (
         entry.body(hidden || folded)
       ) : (
@@ -248,9 +262,11 @@ function Sash({
 
 export function SubagentColumn({
   tree,
+  quote,
   hidden,
 }: {
   readonly tree: EntryTree;
+  readonly quote: ((words: string) => void) | undefined;
   readonly hidden: boolean;
 }) {
   const { beside, column, changeColumn } = useSubagentPlacement();
@@ -328,6 +344,7 @@ export function SubagentColumn({
               place="beside"
               hidden={hidden}
               tree={tree}
+              quote={quote}
               style={
                 open[index]
                   ? { flexGrow: weightOf(column, entry.id) }

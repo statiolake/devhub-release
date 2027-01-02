@@ -42,12 +42,14 @@ import type { AgentProfiles } from "./agentProfiles.js";
 import type { CloseQuestions } from "./closeQuestions.js";
 import type { WorktreeResume } from "./worktreeResume.js";
 import type { LinkedFiles } from "./linkedFiles.js";
+import type { SideConversations } from "./sideConversations.js";
 import type { DirectTalk } from "../orchestrator/directTalk.js";
 
 export interface ConversationIpcOptions {
 	readonly pageIpc: PageAnswers;
 	readonly phoneIpc: PageAnswers;
 	readonly conversations: GuiConversations;
+	readonly sides: Pick<SideConversations, "say" | "close">;
 	readonly drafts: Drafts;
 	/** Where the person is told what they can take back (a message removed). */
 	readonly notices: Pick<NoticeBoard, "report">;
@@ -235,7 +237,8 @@ export function answerConversations(options: ConversationIpcOptions): void {
 			),
 		interrupt: (agentId) =>
 			ask(agentId, (its) => its.command({ kind: "interrupt" })),
-		askAside: (agentId, question) => ask(agentId, (its) => its.aside(question)),
+		saySide: (agentId, text) => options.sides.say(agentId, text),
+		closeSide: (agentId) => options.sides.close(agentId),
 		clearAsides: (agentId) => ask(agentId, (its) => its.clearAsides()),
 		stopTask: (agentId, task) =>
 			ask(agentId, (its) => its.command({ kind: "stop-task", task })),

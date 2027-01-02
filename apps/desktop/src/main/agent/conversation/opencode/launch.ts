@@ -10,6 +10,7 @@ import { markLine } from "../journalMarks.js";
 import {
 	hasValueAfter,
 	sessionPicks,
+	SIDE_ARG,
 	type SessionWords,
 } from "../sessionWords.js";
 
@@ -69,6 +70,7 @@ export const OPENCODE_SESSION_WORDS: SessionWords = {
 		if (word.startsWith("--session=")) return 1;
 		if (word === "--session" || word === "-s")
 			return hasValueAfter(args, at) ? 2 : 1;
+		if (word === SIDE_ARG) return 2;
 		return word === OPENCODE_FORK_ARG ? 3 : 0;
 	},
 };

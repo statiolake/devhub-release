@@ -123,11 +123,10 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/conversation/Lightbox.tsx", presses: { view: 3 } },
   { source: "shell/conversation/Markdown.tsx", presses: { content: 1 } },
   { source: "shell/conversation/MarpPreview.tsx", presses: { view: 4 } },
-  // This conversation's side questions cleared; an answer put in the composer.
-  {
-    source: "shell/conversation/SideQuestions.tsx",
-    presses: { row: 1, content: 1 },
-  },
+  // An answer put in the composer.
+  { source: "shell/conversation/QuoteButton.tsx", presses: { content: 1 } },
+  // This conversation's side questions cleared.
+  { source: "shell/conversation/SideQuestions.tsx", presses: { row: 1 } },
   {
     source: "shell/conversation/McpPanel.tsx",
     presses: { view: 1, answer: 3, row: 2 },
@@ -178,8 +177,8 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/pageHost/BrowserPage.tsx", presses: { answer: 1 } },
   // A site's question, a page's dialog.
   { source: "shell/pageHost/BrowserQuestion.tsx", presses: { answer: 1 } },
-  // A tab shown, closed, the overflow's next; a group's fold.
-  { source: "shell/pageHost/BrowserTabs.tsx", presses: { row: 3, view: 1 } },
+  // A tab shown, closed, its sound, the overflow's next; a group's fold.
+  { source: "shell/pageHost/BrowserTabs.tsx", presses: { row: 4, view: 1 } },
   {
     // Its acts on its page are its commands (`browser_*`, and 引き継ぐ /
     // 返す `browser_take_over`); what is left is the + menu and the field

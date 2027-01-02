@@ -109,6 +109,7 @@ function harness() {
 	let replace = (): void => undefined;
 	const unused = () => Promise.reject(new Error("not in this test"));
 	const options: ConversationIpcOptions = {
+		sides: { say: () => Promise.resolve(), close: () => undefined },
 		pageIpc: pages.ipc,
 		phoneIpc: phones.ipc,
 		conversations,

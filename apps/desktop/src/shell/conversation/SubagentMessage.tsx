@@ -87,7 +87,7 @@ export function SubagentMessageBox({
  * toolbar under the field a line at the foot of a narrow pane has no room for:
  * what is sent here is words alone.
  */
-export function MessageField({
+function MessageField({
   label,
   placeholder,
   sendLabel,

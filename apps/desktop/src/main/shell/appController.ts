@@ -128,6 +128,7 @@ import { FinishedWork } from "./finishedWork.js";
 import { FolderOpens } from "./folderOpens.js";
 import { OrchestratorForks } from "./orchestratorForks.js";
 import { ChildAgents } from "./childAgents.js";
+import { SideConversations } from "./sideConversations.js";
 import { OwnSessions } from "./ownSessions.js";
 import { PastSessions } from "./pastSessions.js";
 import { answerPickerCalls } from "./pickerCalls.js";
@@ -836,6 +837,16 @@ export class AppController {
 		dispatch: (intent) => this.operations.dispatch(intent),
 		moves: this.agentMoves,
 		ownSessions: this.ownSessions,
+	});
+
+	private readonly sides = new SideConversations({
+		model: () => this.coordinator.model,
+		agents: () => this.services.agents,
+		askForAgent: (start) => this.askedAgents.ask(start),
+		dispatch: (intent) => this.operations.dispatch(intent),
+		moves: this.agentMoves,
+		ownSessions: this.ownSessions,
+		runsOver: (agent) => this.sessionMeta.runsOver(agent),
 	});
 
 	private readonly quickText = new QuickText({
@@ -1974,6 +1985,7 @@ export class AppController {
 				settings: this.settings,
 				conversations: agents.conversations,
 				engine,
+				sides: this.sides,
 				drafts: this.kept.drafts,
 				notices: this.notices,
 				sessionMeta: this.sessionMeta,
@@ -2061,6 +2073,7 @@ export class AppController {
 	 */
 	async recordRun(): Promise<void> {
 		this.childAgents.leftByLastRun();
+		this.sides.goOn();
 		this.ownSessions.start();
 		await this.saved.write();
 	}

@@ -102,6 +102,19 @@ describe("a fork of another thread", () => {
 		});
 	});
 
+	it("leaves the parent's past out of a side conversation", () => {
+		const harness = askingForThread({
+			...OPTIONS,
+			resumeThreadId: undefined,
+			forkThreadId: PARENT,
+			side: true,
+		});
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/fork",
+			params: { threadId: PARENT, excludeTurns: true },
+		});
+	});
+
 	it("resumes rather than forks when it is given a thread to resume", () => {
 		const harness = askingForThread({
 			...OPTIONS,

@@ -18,7 +18,7 @@ import {
   commandWord,
 } from "./conversation.js";
 import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
-import { ASIDES_NAME } from "./aside.js";
+import { SIDE_NAME } from "./sideConversation.js";
 
 const ASIDE_COMMAND = "btw";
 
@@ -30,8 +30,8 @@ export const OWN_COMMANDS: readonly SlashCommand[] = [
   {
     trigger: "/",
     name: ASIDE_COMMAND,
-    description: `${ASIDES_NAME}: 作業を止めず、会話に残さずに、この会話について聞く`,
-    argumentHint: "[質問]",
+    description: `${SIDE_NAME}: この会話から分かれて、作業を止めずに聞く・頼む (スキルも使える)`,
+    argumentHint: "[聞くこと]",
     route: "aside",
   },
   LOOP_SLASH,
@@ -54,7 +54,7 @@ export function composerCommands(
 export type ComposerLine =
   /** One of the session's that takes no words, typed out whole: that command chosen. */
   | { readonly kind: "command"; readonly command: SlashCommand }
-  /** Asked on the side (`model/aside.ts`); no question: only its pane is opened. */
+  /** Said in the side conversation (`model/sideConversation.ts`); no words: its pane is shown. */
   | { readonly kind: "aside"; readonly question: string | undefined }
   /** Asked of the Agent's goal at once, never sent as words. */
   | { readonly kind: "goal"; readonly request: GoalRequest }
@@ -77,7 +77,7 @@ export function composerLineOf(
     if (withImages)
       return {
         kind: "refused",
-        reason: `${ASIDES_NAME}には画像を付けられません。`,
+        reason: `${SIDE_NAME}には画像を付けられません。`,
       };
     const question = aside.trim();
     return { kind: "aside", question: question === "" ? undefined : question };

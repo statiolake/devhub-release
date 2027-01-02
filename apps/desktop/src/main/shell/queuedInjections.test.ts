@@ -119,11 +119,14 @@ describe("what a DevHub before had queued", () => {
 		expect(
 			held.map((each) => [each.id, each.devhub?.origin, each.text]),
 		).toEqual(
-			INJECTED_ORIGINS.map((origin, n) => [
-				`i${String(n)}`,
-				origin,
-				`${origin} の「言葉」\n2 行目`,
-			]),
+			// It had no side conversations.
+			INJECTED_ORIGINS.filter((origin) => origin !== "side").map(
+				(origin, n) => [
+					`i${String(n)}`,
+					origin,
+					`${origin} の「言葉」\n2 行目`,
+				],
+			),
 		);
 		expect(
 			held.flatMap((each) =>

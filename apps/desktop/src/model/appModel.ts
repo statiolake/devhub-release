@@ -92,7 +92,12 @@ import type { PageFace, PageKind, PageOf } from "./page.js";
 import { type PageFaces, sameFaces } from "./tabNames.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import { turnReadable } from "./turns.js";
-import { isChildAgent, isOwnSession, PARENT_KEY } from "./ownSessions.js";
+import {
+  isChildAgent,
+  isOwnSession,
+  isSideAgent,
+  PARENT_KEY,
+} from "./ownSessions.js";
 import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
 import {
   copySpot,
@@ -1210,7 +1215,7 @@ export class AppModel {
   private parentOfAgent(agent: Agent): AgentId | undefined {
     if (!isOwnSession(agent.meta)) return undefined;
     const parent = this.namedParent(agent);
-    if (isChildAgent(agent.meta)) return parent?.id;
+    if (isChildAgent(agent.meta) || isSideAgent(agent.meta)) return parent?.id;
     return parent === undefined || isOwnSession(parent.meta)
       ? this.orchestratorAgentId
       : parent.id;

@@ -35,6 +35,7 @@ const ORIGIN_CODES: Readonly<Record<SentOrigin, string>> = {
 	"after-stop": "0e",
 	goal: "0f",
 	loop: "10",
+	side: "11",
 };
 
 function originUuid(origin: SentOrigin): string {

@@ -52,7 +52,7 @@ import {
 	keptPicture,
 	type KeptPicture,
 } from "./draftPictures.js";
-import { eachFieldsOwn } from "./oldRequestDrafts.js";
+import { composersKey, eachFieldsOwn } from "./oldRequestDrafts.js";
 import type { SessionMetaKeeper } from "../shell/sessionMetaKeeper.js";
 
 export const UNSENT_FILE = "unsent.json";
@@ -119,7 +119,12 @@ const UNSENT: AgentRecordsKind<Recorded, DraftFor> = {
 	key: "words",
 	called: "送っていない下書き",
 	lost: "送っていない下書きは空から始めます",
-	before: eachFieldsOwn,
+	before: (key, record) => eachFieldsOwn(composersKey(key), record),
+	together: (earlier, later) => {
+		const all = [wholeOf(earlier), wholeOf(later)];
+		const sent = all.flatMap((one) => one.sent ?? []);
+		return recordOf(together(all), sent) ?? "";
+	},
 	decode: (words, of, leaveOut) => {
 		if (!isRecord(words)) return textOf(words, of);
 		const { sent } = words as { readonly sent?: unknown };

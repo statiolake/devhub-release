@@ -12,7 +12,7 @@
 import { type SessionNameKind } from "../../../model/agentProfile.js";
 import { type SessionId, asSessionId } from "../../../model/ids.js";
 import type { AgentProfile } from "../../../model/agentProfile.js";
-import { CLAUDE_SESSION_WORDS } from "./claude/sessionArgs.js";
+import { CLAUDE_SESSION_WORDS, forkArgs } from "./claude/sessionArgs.js";
 import { CODEX_SESSION_WORDS } from "./codex/sessionArgs.js";
 import { OPENCODE_SESSION_WORDS } from "./opencode/launch.js";
 import { listsSessions } from "./sessionReading.js";
@@ -20,6 +20,7 @@ import {
 	endsWithAfter,
 	sessionNamed,
 	sessionPicks,
+	SIDE_ARG,
 	type SessionWords,
 } from "./sessionWords.js";
 
@@ -40,6 +41,14 @@ export function resumeArgs(
 	sessionId: SessionId,
 ): readonly string[] {
 	return [wordsOf(kind).resume, sessionId];
+}
+
+/** The arguments that begin a session off `sessionId`, as it is now. */
+export function sideArgs(
+	kind: AgentProfile["kind"],
+	sessionId: SessionId,
+): readonly string[] {
+	return kind === "claude" ? forkArgs(sessionId) : [SIDE_ARG, sessionId];
 }
 
 export type CliArguments = Pick<AgentProfile, "kind" | "args">;

@@ -114,8 +114,11 @@ import {
   SubagentLayoutProvider,
   useSubagentLayout,
   type ChildAgent,
+  isSide,
 } from "./subagentLayout";
 import { composerCommands } from "../../model/composerLine";
+import { Refusal } from "../../model/refusal";
+import { NO_SIDE_OPEN } from "../../model/sideConversation";
 import { ASIDES_PANE, asideRow, useSidePane } from "./SideQuestions";
 import { ComposerFooter, taskRow, type BackgroundRow } from "./BackgroundTasks";
 import { useReveal } from "./useReveal";
@@ -324,7 +327,7 @@ export function ConversationSurface({
   // Where another stands in the composer's place, nothing is asked or quoted.
   const composed = instead === undefined;
   const side = useSidePane(transcript, {
-    ask: composed ? actions.askAside : undefined,
+    over: !composed,
     quote: composed ? quoteHere : undefined,
   });
   const others = useMemo(
@@ -335,7 +338,8 @@ export function ConversationSurface({
   const { maximized } = subagents;
   /** The transcript is out of sight: its pane is, or one part fills it. */
   const covered = hidden || maximized !== undefined;
-  const setAside = maximized?.kind === "aside";
+  // The side conversation has a field of its own: two would be mistaken.
+  const setAside = maximized !== undefined && isSide(maximized);
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -647,7 +651,7 @@ export function ConversationSurface({
         : {
             key: maximized.id,
             name:
-              maximized.kind === "aside"
+              maximized.kind === "aside" || isSide(maximized)
                 ? `${maximized.spawns.label}を検索中`
                 : `サブエージェント ${maximized.spawns.label} を検索中`,
           },
@@ -680,9 +684,9 @@ export function ConversationSurface({
   const { maximize } = subagents;
   useLayoutEffect(() => {
     comeBack.current = () => {
-      if (setAside) maximize(undefined);
+      maximize(undefined);
     };
-  }, [setAside, maximize]);
+  }, [maximize]);
   const reveal = useReveal(surface, latest, maximize);
 
   const showFirstRequest = useCallback(
@@ -749,19 +753,36 @@ export function ConversationSurface({
     [transcript.backgroundTasks, stopTask, rows, asides],
   );
 
-  const { wide } = subagents;
+  const { wide, setBeside } = subagents;
   const { setOpen: openSide } = side;
   const showAsides = useCallback(() => {
     openSide(true);
     if (!wide) maximize(ASIDES_PANE);
   }, [openSide, wide, maximize]);
-  const { askAside } = actions;
+  const sideOpen = children.find(isSide)?.id;
+  /** `/btw` was sent: its conversation is shown once it is there. */
+  const [toSide, setToSide] = useState(false);
+  useLayoutEffect(() => {
+    if (!toSide || sideOpen === undefined) return;
+    setToSide(false);
+    if (wide) setBeside(sideOpen, true);
+    else maximize(sideOpen);
+  }, [toSide, sideOpen, wide, setBeside, maximize]);
+  const { saySide } = actions;
   const aside = useCallback(
-    async (question: string | undefined) => {
-      if (question !== undefined) await askAside(question);
-      showAsides();
+    async (words: string | undefined) => {
+      if (words === undefined && sideOpen === undefined)
+        throw new Refusal(NO_SIDE_OPEN);
+      setToSide(true);
+      if (words === undefined) return;
+      try {
+        await saySide(words);
+      } catch (error) {
+        setToSide(false);
+        throw error;
+      }
     },
-    [askAside, showAsides],
+    [saySide, sideOpen],
   );
 
   const openTask = useCallback(
@@ -1005,6 +1026,7 @@ export function ConversationSurface({
                                         key={maximized.id}
                                         entry={maximized}
                                         place="maximized"
+                                        quote={composed ? quoteHere : undefined}
                                         hidden={hidden}
                                         tree={tree}
                                       />
@@ -1084,7 +1106,11 @@ export function ConversationSurface({
                                       ) : null}
                                     </div>
                                   </div>
-                                  <SubagentColumn tree={tree} hidden={hidden} />
+                                  <SubagentColumn
+                                    tree={tree}
+                                    hidden={hidden}
+                                    quote={composed ? quoteHere : undefined}
+                                  />
                                 </div>
                               </section>
                             </SubagentLayoutProvider>

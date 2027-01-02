@@ -2304,30 +2304,54 @@ out, sends what it had not sent, and sends nothing twice. `agent wait … --unti
 idle` sees the Agent idle while a check is out, as it does between two turns of
 a goal of Codex's.
 
-## A question on the side
+## A conversation on the side
 
-`/btw <質問>` in the composer asks about the conversation without joining it:
-the turn at work goes on, nothing is added to the conversation, and the Agent
-is never told. The question and its answer (Markdown) are in a pane named 横の質問 among
-the subagents': in the column beside a wide conversation, filling a narrow
-one, with a field for the next question. Filling the pane, that field is the
-only one: the composer, the goal's and the loop's panels and the Smart Buttons
-come back with ←, and only what waits for the person is still said, in the
-line that leads back to it. `/btw` alone opens the pane with what was
-asked before. While it is closed, a line under the composer leads back to it. 「メインに引用」
-puts a question and its answer in the composer's field, unsent; 「履歴を消す」
-takes them all away. Pictures cannot be asked about.
+`/btw <words>` in the composer opens 横の会話
+(`main/shell/sideConversations.ts`): an Agent of DevHub's own that goes on
+from this conversation as it is at that moment, for asking and for small
+things, while the turn at work goes on. Nothing of it is in the conversation,
+and the Agent is never told.
+
+- **It has what the conversation has**: the profile, the model and effort, the
+  folder, the tools and the skills (`/btw /review` calls one). What it asks
+  leave for is the person's to answer. After the person's first words it is
+  told that the past is for reference only, that the work goes on elsewhere,
+  and to change nothing it is not asked to (`side_request`,
+  `model/injectedTexts.ts`). Those words are in the message, not in the
+  instructions: other instructions would have the whole conversation paid for
+  again without the prompt cache.
+- **It is drawn as a subagent is** ("An Agent's children"), with a field of its
+  own; where it fills the pane the composer, the goal's and the loop's panels
+  and the Smart Buttons come back with ←. The past it came from is not drawn.
+  「メインに引用」 on an answer puts it in the composer's field, unsent.
+- **There is one at a time.** `/btw` with words goes on with the open one, and
+  alone shows it. The pane's × ends it; the next `/btw` starts from the
+  conversation as it is then. It is closed with its Agent, and goes on over a
+  restart of DevHub. Its session stays among the CLI's past ones.
+- **How it is forked** (`sideArgs`): Claude Code by `--resume <session>
+--fork-session`; Codex by `thread/fork`, without the past turns
+  (`excludeTurns`); an ACP agent that advertises `sessionCapabilities.fork` by
+  `session/fork`. One that does not is refused with the reason, and the line
+  stays in the field; so is a conversation with no message yet. Pictures
+  cannot be sent with `/btw`; they can in no subagent's field either.
+- A session shown in another's conversation (a child, a fork, a side
+  conversation) has none of its own.
 
 DevHub offers `/btw` in every GUI Agent's composer (`OWN_COMMANDS`,
-`model/composerLine.ts`), before a command of that name the CLI lists. An
-Agent whose session has no way to answer (`SessionFacts.aside`) refuses it
-with the reason, and the line stays in the field: that is an ACP agent that
-does not advertise `session/fork`. The person is told that this Agent does not
-take side questions; the protocol's name for it is in the failure's detail to
-copy and in what `devhub --tell` answers.
+`model/composerLine.ts`), before a command of that name the CLI lists.
 
-`devhub --tell agent ask <a> --text <q>` asks the same from the command line
-and waits for the answer. The question is in the pane too, with who asked. The
+Not checked against a real account: a fork made in the middle of a turn, and
+what it sees of that turn, for each CLI.
+
+## A question on the side
+
+`devhub --tell agent ask <a> --text <q>` asks about a GUI Agent's conversation
+without joining it, and waits for the answer: one question, answered without
+tools. The question and its answer are in a pane of that conversation named
+横の質問, with who asked; a line under the composer opens it, 「メインに引用」
+quotes one and 「履歴を消す」 takes them all away. The Agent is never told. An
+Agent whose session has no way to answer (`SessionFacts.aside`: an ACP agent
+without `session/fork`) refuses it with the reason. The
 leader may ask its own members, which it reads and writes to as it is. Any
 other Agent, and the leader of one that is not its member, needs the grant
 ほかのエージェントに横で聞く (`ask_agents`): in the asking Agent's status bar item
@@ -2355,8 +2379,7 @@ listed, since taking them off the list changes the start of the request and
 the whole conversation would be paid for again without the prompt cache; a
 `PreToolUse` hook in `--settings` refuses each one. A profile that gives
 `--settings` as a file is refused, since Claude reads one `--settings`. The
-pane says ツールなし, and, once the prompt cache has gone cold, about how many
-tokens the next question reads again.
+pane says ツールなし.
 
 The other two fork it on the Agent's own process, by the same steps
 (`asideForks.ts`).
@@ -2490,8 +2513,11 @@ true`. Codex's own terminal UI uses the same field to decide whether a
 ## An Agent's children
 
 An Agent hands a part of its own work to another with
-`devhub --tell agent child --text "<what>"` (`main/shell/childAgents.ts`), as
-readily as to a subagent of its CLI. It is an Agent like any other, of any
+`devhub --tell agent child --text "<what>"` (`main/shell/childAgents.ts`),
+which it is told to use before a subagent of its CLI, or another CLI run from
+its shell, whenever work is to be handed on ("use a subagent", "let Codex do
+it"): the person sees and talks to a child, and one is asked the same way
+whatever CLI it runs. It is an Agent like any other, of any
 profile, and is shown and used as a subagent is, in its parent's conversation
 and nowhere else (no row, no tab), with a message box.
 

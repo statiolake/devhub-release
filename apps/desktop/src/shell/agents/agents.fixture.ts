@@ -87,6 +87,7 @@ export const aShownAgent = (over: Partial<ShownAgent> = {}): ShownAgent => ({
     filesHere: true,
   }),
   title: "!12 の対応",
+  side: false,
   drawn: { status: "working", unread: undefined },
   standing: { kind: "turn" },
   launch: undefined,

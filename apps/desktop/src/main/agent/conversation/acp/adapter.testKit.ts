@@ -11,6 +11,7 @@ export const acpAdapter = (
 		clientVersion: "0.1.0",
 		cwd: "/home/user/project",
 		resumeSessionId: undefined,
+		sideOf: undefined,
 		kind,
 		...over,
 	});

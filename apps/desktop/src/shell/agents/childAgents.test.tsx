@@ -276,9 +276,11 @@ describe("a delivery's line, with no Agent to open", () => {
 
 describe("drawing them", () => {
   const draw = vi.fn(() => null);
+  const endSide = vi.fn();
   const drawnWith = (first: ShownWork) =>
     renderHook(
-      ({ shown }: { shown: ShownWork }) => useShownHere(LEADER, shown, draw),
+      ({ shown }: { shown: ShownWork }) =>
+        useShownHere(LEADER, shown, draw, endSide),
       { initialProps: { shown: first } },
     );
   const its = aShownAgent();
@@ -286,6 +288,21 @@ describe("drawing them", () => {
     agents: [{ agent: its, fork: undefined }],
     deliveries: [],
   };
+
+  it("gives the side conversation alone a way to end it", () => {
+    const side = aShownAgent({ side: true });
+    const { result } = drawnWith({
+      agents: [
+        { agent: side, fork: undefined },
+        { agent: aShownAgent({ id: anAgentId("agent-3") }), fork: undefined },
+      ],
+      deliveries: [],
+    });
+    const [its, other] = result.current!.agents;
+    its!.end!();
+    expect(endSide).toHaveBeenCalledWith(side.id);
+    expect(other!.end).toBeUndefined();
+  });
 
   it("is the same object while what is shown is, and keeps an Agent's way to its question when it is not", () => {
     const { result, rerender } = drawnWith(first);

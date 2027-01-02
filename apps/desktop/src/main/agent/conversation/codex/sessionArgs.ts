@@ -8,6 +8,7 @@
 import {
 	hasValueAfter,
 	sessionPicks,
+	SIDE_ARG,
 	type SessionWords,
 } from "../sessionWords.js";
 import type { CodexAdapterOptions } from "./adapter.js";
@@ -23,6 +24,7 @@ export const CODEX_SESSION_WORDS: SessionWords = {
 	// own thread no longer forks.
 	taken(args, at) {
 		const word = args[at];
+		if (word === SIDE_ARG) return 2;
 		if (word !== RESUME && word !== CODEX_FORK_ARG) return 0;
 		const last = word === RESUME && args[at + 1] === "--last";
 		return last || hasValueAfter(args, at) ? 2 : 1;
@@ -39,7 +41,7 @@ export const CODEX_SESSION_WORDS: SessionWords = {
  */
 export function codexStructuredArgs(args: readonly string[]): Pick<
 	CodexAdapterOptions,
-	"resumeThreadId" | "forkThreadId"
+	"resumeThreadId" | "forkThreadId" | "side"
 > & {
 	readonly args: readonly string[];
 } {
@@ -56,6 +58,8 @@ export function codexStructuredArgs(args: readonly string[]): Pick<
 	return {
 		args: appServerArgs(rest),
 		resumeThreadId: word === RESUME ? thread : undefined,
-		forkThreadId: word === CODEX_FORK_ARG ? thread : undefined,
+		forkThreadId:
+			word === CODEX_FORK_ARG || word === SIDE_ARG ? thread : undefined,
+		side: word === SIDE_ARG,
 	};
 }

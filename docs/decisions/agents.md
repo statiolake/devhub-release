@@ -460,13 +460,31 @@ This changes the last point of "A launch is a state of the Agent".
 - **One a program asked for without going there still goes**: the program is
   told how it ended, or is gone with DevHub.
 
+## `/btw` opens a conversation on the side, which is an Agent
+
+2027-01-02. `/btw` was one question answered without tools. The person wants a
+side conversation as Codex's `/side` is: one that uses skills and tools.
+
+**Settled:** `/btw` opens an Agent of DevHub's own, forked off the
+conversation and drawn in it as a child is (`docs/agent-gui.md`, "A
+conversation on the side").
+
+- **An Agent, not a process that answers.** Tools need permissions asked and
+  answered, work drawn, a turn stopped. All of it is there for an Agent shown
+  in another's conversation, and would be made a second time for a process.
+- **It is not made anew for each question.** It goes stale against the main
+  conversation, as `/side` does; ending it and asking again is one click and
+  one line, and a conversation can be gone on with.
+- **`agent ask` stays one question without tools** (below). Another Agent is
+  let ask about a conversation, never have that Agent's tools do something.
+
 ## A question on the side is DevHub's, and answered by a fork that leaves nothing
 
 2026-12-22. The person wants to ask about a conversation while its Agent is at
 work, without steering it. The CLIs differ: Claude Code has `/btw`, Codex a
 side thread, ACP a fork.
 
-**Settled:** `/btw` is one thing in every GUI Agent, answered each kind's own
+**Settled:** a side question is one thing in every GUI Agent, answered each kind's own
 way (`docs/agent-gui.md`, "A question on the side").
 
 - **Each question stands alone.** It is answered from the conversation as it

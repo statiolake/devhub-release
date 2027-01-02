@@ -13,6 +13,8 @@ import { type Status, StatusMark } from "../components/StatusMark";
 import { useAnswerCopies, useConversationActions } from "./ConversationContext";
 import { useCallback } from "react";
 import { CopyButton, COPY_ANSWER } from "./CopyButton";
+import { QuoteButton, useQuoteToMain } from "./QuoteButton";
+import { quoted } from "../../model/markdownQuote";
 
 /** What "Copy" on an answer copies: the Markdown of its pieces, block after block. */
 export function answerSource(pieces: readonly AssistantEntry[]): string {
@@ -117,6 +119,7 @@ function AnswerCopy({ id }: { readonly id: EntryId }) {
   // Read at the click: the answer grows, and the button is not drawn again
   // for it.
   const { ends, source } = useAnswerCopies();
+  const quote = useQuoteToMain();
   const copyAnswer = useCallback(
     () => writeClipboard(source(id)),
     [writeClipboard, source, id],
@@ -124,6 +127,9 @@ function AnswerCopy({ id }: { readonly id: EntryId }) {
   return ends.has(id) ? (
     <div className="conversation-message-actions">
       <CopyButton copy={copyAnswer} label={COPY_ANSWER} />
+      {quote === undefined ? null : (
+        <QuoteButton onPress={() => quote(quoted(source(id)))} />
+      )}
     </div>
   ) : null;
 }

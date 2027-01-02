@@ -162,7 +162,7 @@ the Agent is started again all the same, with a notice. The line says that time,
 and what sends it sooner: stopping the task (the background tasks' list), or
 Restart session.
 
-**A question on the side counts as a turn does.** `/btw` is answered by a fork
+**A question on the side counts as a turn does.** `agent ask` is answered by a fork
 that keeps no session ([agent-gui.md](agent-gui.md), "A question on the side"),
 so it is in no transcript: what it used is read off the fork's own output and
 kept as any request is (`TokenReports.asideUsed`). A fork stopped before its result counts what its answer said when

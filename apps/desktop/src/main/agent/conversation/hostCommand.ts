@@ -35,6 +35,7 @@ import { withCommandEnvironment } from "./codex/commandEnvironment.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { opencodeAcpCommand } from "./opencode/launch.js";
 import { withSession } from "./sessionArgs.js";
+import { sideOf } from "./sessionWords.js";
 import { listsSessions } from "./sessionReading.js";
 import { isIdSpelled } from "../../../model/idNames.js";
 
@@ -233,12 +234,12 @@ export function guiAgentCli(
 		case "opencode":
 			return opencodeAcpCommand(cli);
 		case "cursor":
-			return cursorAcpCommand(cli);
+			return cursorAcpCommand({ ...cli, args: sideOf(cli.args).rest });
 		case "acp":
 			// Any other ACP agent: the profile's command and arguments are the whole of
 			// how it is started on stdio (`agy acp`), and DevHub adds nothing to them. A
 			// key is a variable from the profile's `secret_env`, and the session is
 			// named in the handshake.
-			return cli;
+			return { ...cli, args: sideOf(cli.args).rest };
 	}
 }

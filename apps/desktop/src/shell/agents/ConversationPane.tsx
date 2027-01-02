@@ -9,6 +9,7 @@
 import { useMounted } from "../useMounted";
 import { RESUME_SESSION_LABEL } from "../../model/noticeWords";
 import type { Unread } from "../useReading";
+import type { AgentId } from "../../model/ids";
 import { repositoryOf } from "../../model/workspaceRepository";
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
@@ -271,7 +272,13 @@ export function ConversationPane({
     ),
     [ownsNotices],
   );
-  const shownHere = useShownHere(agentId, shown, drawShown);
+  const endSide = useCallback(
+    (side: AgentId) => {
+      shellBridge().conversation.closeSide(side).catch(reportFailure);
+    },
+    [reportFailure],
+  );
+  const shownHere = useShownHere(agentId, shown, drawShown, endSide);
   const surface = useMemo(
     () => (
       <SourceClock.Provider value={clock}>

@@ -18,6 +18,7 @@ import type { AgentWire } from "../../ipc/appShell";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import type { AgentFailureNotice } from "../../model/agentFailureNotice";
 import { entryId, WORK_STATE_WORDS } from "../../model/conversation";
+import { SIDE_NAME } from "../../model/sideConversation";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
 import {
   agentOfFork,
@@ -75,6 +76,8 @@ export interface ConversationAgent
 export interface ShownAgent
   extends ConversationAgent,
     Pick<AgentWire, "drawn" | "standing" | "launch" | "failure"> {
+  /** It is the side conversation (`isSideAgent`). */
+  readonly side: boolean;
   /** Its name, what it names said by its title. */
   readonly title: string;
   /** Its delivery failed: it is here to be read, until somebody acts on it. */
@@ -147,6 +150,7 @@ export function childAgent(
   agent: ShownAgent,
   conversation: ChildAgent["conversation"],
   showRequest: ChildAgent["showRequest"],
+  end?: () => void,
 ): ChildAgent {
   const { status } = agent.drawn;
   // Nothing of it is unread: its parent says what is to be seen.
@@ -174,6 +178,7 @@ export function childAgent(
     ended: false,
     conversation,
     showRequest,
+    end,
   };
 }
 
@@ -212,7 +217,7 @@ export function childRow(
       (failed
         ? child.mark.word
         : ((fork?.kind === "working" ? fork.activity : undefined) ??
-          TASK_KINDS.subagent.word)),
+          (agent.side ? SIDE_NAME : TASK_KINDS.subagent.word))),
     phase: failed ? ("failed" as const) : ("running" as const),
     mark: child.mark,
     since:
@@ -298,6 +303,7 @@ export function useShownHere(
     ended: boolean,
     showRequest: RefObject<(() => void) | undefined>,
   ) => ReactNode,
+  endSide: (side: AgentId) => void,
 ): ShownHere | undefined {
   const held = useRef(
     new Map<
@@ -322,6 +328,7 @@ export function useShownHere(
           agent,
           (hidden, ended) => draw(agent, hidden, ended, showRequest),
           showRequest,
+          agent.side ? () => endSide(agent.id) : undefined,
         );
         return [agent.id, { agent, draw, child }];
       }),
@@ -335,5 +342,5 @@ export function useShownHere(
         ...shown.deliveries.map((fork) => deliveryRow(fork, parentId)),
       ],
     };
-  }, [parentId, shown, draw]);
+  }, [parentId, shown, draw, endSide]);
 }

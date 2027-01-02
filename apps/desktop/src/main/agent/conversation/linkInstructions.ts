@@ -4,7 +4,7 @@ import {
 	PASSPHRASE_KEPT,
 	NOTHING_WITHOUT_GRANT,
 } from "../../../model/sshWords.js";
-import { CHILD_IS_USED, CHILD_ON_ANOTHER } from "../../../model/verbCards.js";
+import { CHILD_ON_ANOTHER } from "../../../model/verbCards.js";
 import { SCHEDULE_TOOLS } from "./claude/tools.js";
 import {
 	grantLabel,
@@ -84,10 +84,10 @@ export const CHILD_COMMAND = 'devhub --tell agent child --text "<頼むこと>"'
 
 /**
  * How an Agent asks another for a part of its own work (`agent child`): said
- * here and not only in the skill, since it is meant to come to hand as
- * readily as its CLI's own subagents.
+ * here and not only in the skill, since it is to come to hand
+ * before its CLI's own subagents, whose tools it is always shown.
  */
-export const CHILD_INSTRUCTIONS = `子エージェント: 自分の作業の一部 (調べもの、レビュー、独立した修正) は、${CHILD_COMMAND} で子エージェントに頼める。${CHILD_IS_USED}もので、答えはコマンドの出力になる (長くなりそうなら --background を付けて先へ進む。答えはメッセージで届く)。${CHILD_ON_ANOTHER} (devhub --tell profile list)。CLI 自身のサブエージェントも使ってよい。`;
+export const CHILD_INSTRUCTIONS = `子エージェント: 自分の作業の一部 (調べもの、レビュー、独立した修正) をほかに任せるときは、${CHILD_COMMAND} で DevHub の子エージェントに頼む。「子エージェントに任せて」「サブエージェントで」「Codex にやらせて」「並列で」と言われたときもこれで、CLI 組み込みのサブエージェント (Agent / Task ツールなど) や codex exec、claude -p は使わない (マスターが名指ししたとき、憲章やスキルが fork などを指定しているとき、自分が子で子を始められないときは別)。答えはコマンドの出力になる (長くなりそうなら --background を付けて先へ進む。答えはメッセージで届く)。${CHILD_ON_ANOTHER} (Codex なら codex のプロファイル。名前とモデルは devhub --tell profile list)。断られても黙って組み込みに替えない。`;
 
 /**
  * Everything DevHub appends to a GUI Agent's instructions. `cli`: the `/devhub`

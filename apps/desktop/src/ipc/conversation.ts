@@ -276,11 +276,10 @@ const ASKED = {
 	answer: about<
 		(agentId: AgentId, requestId: RequestId, answer: RequestAnswer) => void
 	>(["request", made(requestId, "a question's id")], ["answer", requestAnswer]),
-	/** `/btw` (`AgentConversation.aside`). */
-	askAside: about<(agentId: AgentId, question: string) => void>([
-		"question",
-		words,
-	]),
+	/** `/btw`: said in the Agent's side conversation, opened if none is. */
+	saySide: about<(agentId: AgentId, text: string) => void>(["text", words]),
+	/** `agentId`: the side conversation's own. */
+	closeSide: about<(agentId: AgentId) => void>(),
 	clearAsides: about<(agentId: AgentId) => void>(),
 	/** Cancel it (`Transcript.limitResume`), or dismiss why it failed. */
 	cancelLimitResume: about<(agentId: AgentId) => void>(),
@@ -447,7 +446,8 @@ export const PHONE_CONVERSATION_CALLS = family("phoneConversation", {
 	stopTask: acts(ASKED.stopTask),
 	runInBackground: acts(ASKED.runInBackground),
 	answer: acts(ASKED.answer),
-	askAside: acts(ASKED.askAside),
+	saySide: acts(ASKED.saySide),
+	closeSide: acts(ASKED.closeSide),
 	clearAsides: acts(ASKED.clearAsides),
 	cancelLimitResume: acts(ASKED.cancelLimitResume),
 	followAgain: acts(ASKED.followAgain),

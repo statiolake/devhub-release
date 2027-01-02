@@ -12,6 +12,27 @@ export interface SessionWords {
 	readonly taken: (args: readonly string[], at: number) => number;
 }
 
+/**
+ * `--devhub-side <session>`: a new session off that one, whose past is not
+ * drawn. For a CLI told its session in its protocol, so that no CLI is handed
+ * it.
+ */
+export const SIDE_ARG = "--devhub-side";
+
+/** The session `args` go off, and `args` without saying so. */
+export function sideOf(args: readonly string[]): {
+	readonly rest: readonly string[];
+	readonly session: SessionId | undefined;
+} {
+	const at = args.indexOf(SIDE_ARG);
+	return at === -1
+		? { rest: args, session: undefined }
+		: {
+				rest: args.toSpliced(at, 2),
+				session: asSessionId(args[at + 1]),
+			};
+}
+
 export function hasValueAfter(args: readonly string[], at: number): boolean {
 	const next = args[at + 1];
 	return next !== undefined && !next.startsWith("-");

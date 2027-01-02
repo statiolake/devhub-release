@@ -148,6 +148,7 @@ export const isMessage = (
  * - `goal`: DevHub's goal keeper sending an Agent back to work
  *   (`goalKeeper.ts`).
  * - `loop`: the Agent's loop (`model/agentLoop.ts`).
+ * - `side`: the person's `/btw`, in the conversation it opened.
  */
 export const INJECTED_ORIGINS = [
   "injection",
@@ -162,6 +163,7 @@ export const INJECTED_ORIGINS = [
   "person-words",
   "goal",
   "loop",
+  "side",
 ] as const;
 export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
 
@@ -1155,7 +1157,7 @@ export interface SlashCommand {
    * about each (`/mcp`). `goal`: the Agent's goal (`/goal <objective>`,
    * `/goal clear`, …), read by `model/goal.ts` and asked for at once
    * as a goal request, never held as a message. `aside`: a question on the
-   * side (`/btw <question>`, `model/aside.ts`). `loop`: the Agent's loop
+   * side (`agent ask`, `model/aside.ts`). `loop`: the Agent's loop
    * (`/loop 10m <instruction>`, `model/agentLoop.ts`). Otherwise the header picker for that setting, which
    * DevHub opens instead of sending (`/model`).
    */

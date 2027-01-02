@@ -1,7 +1,7 @@
 export const ASK_IT_AGAIN = "もう一度聞いてください。";
 
 /**
- * 横の質問 (`/btw`): a question asked beside an Agent's conversation
+ * 横の質問 (`agent ask`): a question asked beside an Agent's conversation
  * (`docs/agent-gui.md`, "A question on the side").
  *
  * The questions and their answers are DevHub's own (`Transcript.asides`): no

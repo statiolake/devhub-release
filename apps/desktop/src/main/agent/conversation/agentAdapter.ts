@@ -20,6 +20,7 @@ import type { WorkspaceWrite } from "./codex/modes.js";
 import type { ProtocolAdapter } from "./protocolAdapter.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { resumedSession } from "./sessionArgs.js";
+import { sideOf } from "./sessionWords.js";
 import type { SessionRuns } from "../../../model/conversation.js";
 
 /** Each CLI's, with what its adapter alone asks. */
@@ -36,12 +37,17 @@ export type AdapterSpec =
 	  }
 	| ({ readonly kind: "codex" } & Pick<
 			CodexAdapterOptions,
-			"cwd" | "clientVersion" | "resumeThreadId" | "forkThreadId" | "bare"
+			| "cwd"
+			| "clientVersion"
+			| "resumeThreadId"
+			| "forkThreadId"
+			| "side"
+			| "bare"
 	  >)
 	| ({ readonly kind: AcpKind } & Required<
 			Pick<
 				AcpAdapterOptions,
-				"cwd" | "clientVersion" | "resumeSessionId" | "startModes"
+				"cwd" | "clientVersion" | "resumeSessionId" | "sideOf" | "startModes"
 			>
 	  >);
 
@@ -60,7 +66,7 @@ export function adapterSpec(
 		case "claude":
 			return { kind, bootId, started: startedOn({ kind, args: profile.args }) };
 		case "codex": {
-			const { resumeThreadId, forkThreadId } = codexStructuredArgs(
+			const { resumeThreadId, forkThreadId, side } = codexStructuredArgs(
 				profile.args,
 			);
 			return {
@@ -69,6 +75,7 @@ export function adapterSpec(
 				clientVersion,
 				resumeThreadId,
 				forkThreadId,
+				side,
 				bare: profile.bare,
 			};
 		}
@@ -80,6 +87,7 @@ export function adapterSpec(
 				cwd,
 				clientVersion,
 				resumeSessionId: resumedSession({ kind, args: profile.args }),
+				sideOf: sideOf(profile.args).session,
 				startModes,
 			};
 	}

@@ -9,6 +9,7 @@ import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	CHILD_INSTRUCTIONS,
 	guiAgentInstructions,
 	PAGES_LOOKED_AT,
 } from "./conversation/linkInstructions.js";
@@ -88,9 +89,21 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("agent resume ID");
 		expect(text).toContain("devhub --tell notify");
 		expect(text).toContain("承認しようとしない。");
-		expect(text).toContain(
-			"**サブエージェントは DevHub のエージェントではない。**",
-		);
+	});
+
+	it("has work handed on to a child of DevHub before the CLI's own subagent, wherever an Agent reads of it", () => {
+		const text = devhubSkillText(skill.cli);
+		const description = /^description: (.*)$/mu.exec(text)?.[1] ?? "";
+		for (const said of [
+			description,
+			DEVHUB_SKILLS.devhub.when,
+			CHILD_INSTRUCTIONS,
+		]) {
+			expect(said).toContain("「サブエージェントで」");
+			expect(said).toContain("組み込みのサブエージェント");
+		}
+		expect(text).toContain("agent child --profile codex");
+		expect(text).not.toContain("サブエージェントも使ってよい");
 	});
 
 	it("says how to run in, show and drive the workspace's terminal through pane and term, and find a pane the person split", () => {

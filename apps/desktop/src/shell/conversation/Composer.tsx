@@ -152,7 +152,7 @@ export interface ComposerProps {
   readonly composerSay: RefObject<(line: string) => void>;
   /** Filled with what puts words in the field where the caret is, unsent. */
   readonly composerInsert: RefObject<(words: string) => void>;
-  /** Ask a question on the side and show its pane; with none, only show it. */
+  /** Say it in the side conversation and show its pane; with none, only show it. */
   readonly aside: (question: string | undefined) => Promise<void>;
   readonly onSend?: () => void;
 }

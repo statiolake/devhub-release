@@ -487,6 +487,12 @@ const LEFT: Readonly<Record<string, readonly string[]>> = {
 		})),
 		{ kind: "escalation", escalation: 4, task: 2 },
 		{ kind: "instruction", task: 2 },
+		// One draft of the two: what was written to the side is the composer's
+		// (`drafts.test.ts`).
+		...["agent", "aside"].map((kind) => ({
+			kind,
+			agentId: aPtyNamed("agent-1"),
+		})),
 	].map((of) => `words.${JSON.stringify(of)}`),
 	// It was being sent: it waits, said to have been sent maybe.
 	// One whose sending failed for now waits like any other.

@@ -241,7 +241,7 @@ const WORDS: Readonly<
     label: "ほかのエージェントに横で聞く",
     english: "Ask Other Agents on the Side",
     short: ASIDES_NAME,
-    hint: `${ASIDE_OF_ANOTHER}（/btw と同じ）。${ASK_COST}。${LEADER_ASKS}。`,
+    hint: `${ASIDE_OF_ANOTHER}。${ASK_COST}。${LEADER_ASKS}。`,
     reach: `${ASIDE_OF_ANOTHER}（agent ask。${LEADER_ASKS}）`,
   },
   read: {

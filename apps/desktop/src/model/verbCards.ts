@@ -471,7 +471,7 @@ export const CALLERS_MACHINE = "devhub が動くマシン";
 export const THEN_TOUCH_ID = "そのあと Touch ID を求める";
 export const ROOT_BRANCH = "--branch もあればそれに切り替え、なければそのまま";
 
-export const CHILD_IS_USED = "CLI のサブエージェントと同じに使う";
+const CHILD_IS_USED = "CLI のサブエージェントと同じに使う";
 export const CHILD_ON_ANOTHER =
   "別のモデルや別の CLI に頼むときだけ --profile を付け、そのプロファイルの値を変えるなら --model、--effort も付ける";
 
@@ -920,7 +920,7 @@ export const VERB_CARDS = {
     spelled: "agent ask",
     help: [
       {
-        text: `GUI エージェントの会話について横で聞く (コンポーザーの /btw と同じ)。相手の番を止めず、会話にも残さず、答えを出す (最長 ${timeLength(ASIDE_TIMEOUT_MS)})。ツールは使わせない (Codex は読むだけ)。リーダーは自分のメンバーに聞ける。ほかのエージェントには許可が要る (ask_agents)`,
+        text: `GUI エージェントの会話について横で聞く。相手の番を止めず、会話にも残さず、答えを出す (最長 ${timeLength(ASIDE_TIMEOUT_MS)})。ツールは使わせない (Codex は読むだけ)。リーダーは自分のメンバーに聞ける。ほかのエージェントには許可が要る (ask_agents)`,
       },
     ],
     for: ["leader", "anyone"],

@@ -1,37 +1,31 @@
 /**
- * 横の質問 (`/btw`, `model/aside.ts`), drawn: a pane among the subagents'
+ * 横の質問 (`agent ask`, `model/aside.ts`), drawn: a pane among the subagents'
  * (`SubagentPanes.tsx`; docs/agent-gui.md says how it is used).
  *
- * It is there while the person has it open. What they asked stays in the
+ * It is there while the person has it open. What was asked stays in the
  * conversation's state either way (`Transcript.asides`).
  */
 
 import { AskButton } from "../components/AskButton";
 import { ASIDES_NAME, awaitsAnswer } from "../../model/aside";
 import { quoted } from "../../model/markdownQuote";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { Aside, AsideTools } from "../../model/aside";
-import type { DraftPart } from "../../model/draft";
 import { entryId, type Transcript } from "../../model/conversation";
-import { promptCacheLeft, type Usage } from "../../model/usage";
-import { tokenCount } from "../../model/amounts";
 import { Empty, Waiting } from "../components/shell/SurfaceState";
 import { workMark } from "../components/StatusMark";
 import type { BackgroundRow } from "./BackgroundTasks";
 import { CopyButton, COPY_ANSWER } from "./CopyButton";
+import { QuoteButton } from "./QuoteButton";
 import { useConversationActions } from "./ConversationContext";
 import { FollowedTranscript, type TranscriptEnd } from "./FollowedTranscript";
 import { Markdown } from "./Markdown";
-import { useSourceNow } from "./sourceClock";
 import { Notice } from "./Notice";
-import { MessageField } from "./SubagentMessage";
 import type { SidePane } from "./subagentLayout";
 
-const ASIDE: DraftPart = { kind: "aside" };
-
 interface AsideActs {
-  /** Absent: nobody is there to ask any more. */
-  readonly ask: ((question: string) => Promise<void>) | undefined;
+  /** Nobody is there to take them away any more. */
+  readonly over: boolean;
   /** Its answer, into the composer. */
   readonly quote: ((words: string) => void) | undefined;
 }
@@ -69,13 +63,13 @@ export function asideRow(asides: readonly Aside[]): BackgroundRow | undefined {
 /** The pane as `SubagentPanes` places it, for as long as the person has it open. */
 export function useSidePane(
   transcript: Transcript,
-  { ask, quote }: AsideActs,
+  { over, quote }: AsideActs,
 ): {
   readonly pane: SidePane | undefined;
   readonly setOpen: (open: boolean) => void;
 } {
   const [open, setOpen] = useState(false);
-  const { asides, usage } = transcript;
+  const { asides } = transcript;
   const tools = transcript.session.aside?.tools;
   const pane = useMemo((): SidePane | undefined => {
     if (!open) return undefined;
@@ -85,19 +79,13 @@ export function useSidePane(
       id: ASIDES_PANE,
       spawns: { label: ASIDES_NAME, state: answering ? "running" : "idle" },
       tag: tools === undefined ? undefined : TOOLS_WORD[tools],
-      acts: asides.length === 0 || ask === undefined ? null : <ClearAsides />,
+      acts: asides.length === 0 || over ? null : <ClearAsides />,
       close: () => setOpen(false),
       body: (hidden) => (
-        <SideQuestions
-          asides={asides}
-          usage={usage}
-          hidden={hidden}
-          ask={ask}
-          quote={quote}
-        />
+        <SideQuestions asides={asides} hidden={hidden} quote={quote} />
       ),
     };
-  }, [open, asides, usage, tools, ask, quote]);
+  }, [open, asides, tools, over, quote]);
   return { pane, setOpen };
 }
 
@@ -118,63 +106,36 @@ function ClearAsides() {
 
 function SideQuestions({
   asides,
-  usage,
   hidden,
-  ask,
   quote,
-}: Pick<Transcript, "asides" | "usage"> &
-  AsideActs & {
+}: Pick<Transcript, "asides"> &
+  Pick<AsideActs, "quote"> & {
     /** The conversation is not on view, or the pane is folded. */
     readonly hidden: boolean;
   }) {
   const end = useRef<TranscriptEnd>(null);
   const answering = asides.find(awaitsAnswer)?.id;
-  const send = useCallback(
-    (question: string) => {
-      end.current?.jump();
-      return ask!(question);
-    },
-    [ask],
-  );
   return (
-    <>
-      <FollowedTranscript
-        end={end}
-        revision={asides}
-        hidden={hidden}
-        empty={
-          asides.length === 0 ? (
-            <Empty
-              glyph={null}
-              message="この会話について、作業を止めずに質問できます。質問と答えは会話に残りません。"
-            />
-          ) : null
-        }
-      >
-        {asides.flatMap((aside) => [
-          <Question key={aside.id} aside={aside} />,
-          <Answer
-            key={`${aside.id}:answer`}
-            aside={aside}
-            waits={aside.id !== answering}
-            quote={quote}
-          />,
-        ])}
-      </FollowedTranscript>
-      {hidden || ask === undefined ? null : (
-        <>
-          <ColdCache usage={usage} />
-          <MessageField
-            label={ASIDES_NAME}
-            placeholder={ASIDES_NAME}
-            sendLabel="質問する"
-            tip="この会話について質問"
-            part={ASIDE}
-            send={send}
-          />
-        </>
-      )}
-    </>
+    <FollowedTranscript
+      end={end}
+      revision={asides}
+      hidden={hidden}
+      empty={
+        asides.length === 0 ? (
+          <Empty glyph={null} message={`${ASIDES_NAME}はありません。`} />
+        ) : null
+      }
+    >
+      {asides.flatMap((aside) => [
+        <Question key={aside.id} aside={aside} />,
+        <Answer
+          key={`${aside.id}:answer`}
+          aside={aside}
+          waits={aside.id !== answering}
+          quote={quote}
+        />,
+      ])}
+    </FollowedTranscript>
   );
 }
 
@@ -231,34 +192,11 @@ function Answer({
           <div className="conversation-message-actions">
             <CopyButton text={outcome.answer} label={COPY_ANSWER} />
             {quote === undefined ? null : (
-              <button
-                type="button"
-                className="mac-button"
-                data-size="small"
-                data-kind="quiet"
-                title="質問と答えを、送らずに入力欄へ引用"
-                onClick={() => quote(quotedAside(aside))}
-              >
-                メインに引用
-              </button>
+              <QuoteButton onPress={() => quote(quotedAside(aside))} />
             )}
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-/** Said before asking, once the cache the answer would read has gone cold. */
-function ColdCache({ usage }: { readonly usage: Usage | undefined }) {
-  const cache = usage?.promptCache;
-  const now = useSourceNow(cache?.expiresAt !== undefined);
-  if (cache?.recacheTokens === undefined || promptCacheLeft(cache, now) !== 0)
-    return null;
-  return (
-    <p className="mac-caption conversation-aside-cold">
-      キャッシュが冷えています。次の質問は約 {tokenCount(cache.recacheTokens)}{" "}
-      トークンを読み直します。
-    </p>
   );
 }

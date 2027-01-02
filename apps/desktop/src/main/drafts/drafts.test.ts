@@ -366,7 +366,6 @@ describe("keeping drafts", () => {
 	it("keeps each thing's words apart, and the board's whatever becomes of an Agent or a Workspace", () => {
 		const all: readonly DraftFor[] = [
 			to(A1),
-			{ kind: "aside", agentId: A1 },
 			{
 				kind: "subagent",
 				agentId: A1,
@@ -403,14 +402,14 @@ describe("keeping drafts", () => {
 		workspaces = new Set();
 		again.follow();
 		expect(started().board()).toEqual(
-			all.slice(6).map((of, index) => ({
+			all.slice(5).map((of, index) => ({
 				of,
-				words: String(index + 6),
+				words: String(index + 5),
 				pictures: [],
 			})),
 		);
-		expect(all.slice(0, 6).map((of) => started().get(of))).toEqual(
-			all.slice(0, 6).map(() => ""),
+		expect(all.slice(0, 5).map((of) => started().get(of))).toEqual(
+			all.slice(0, 5).map(() => ""),
 		);
 	});
 
@@ -558,6 +557,36 @@ describe("keeping drafts", () => {
 		});
 	});
 
+	it("puts what was written in the field a side question had into the composer, after what is there", () => {
+		mkdirSync(dirname(path), { recursive: true });
+		const session: CliSession = { cli: "claude", session: sessionId("s-1") };
+		const closed = (kind: string) =>
+			JSON.stringify({
+				kind: "closed",
+				...session,
+				part: JSON.stringify({ kind }),
+			});
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 1,
+				words: {
+					[JSON.stringify(to(A1))]: "fix the build",
+					[JSON.stringify({ kind: "aside", agentId: A1 })]: "what is a build",
+					[JSON.stringify({ kind: "aside", agentId: A3 })]: "why?",
+					[closed("agent")]: "one",
+					[closed("aside")]: "two",
+				},
+			}),
+		);
+		agents.add(A3);
+		const drafts = started();
+		expect(drafts.get(to(A1))).toBe("fix the build\n\nwhat is a build");
+		expect(drafts.get(to(A3))).toBe("why?");
+		drafts.reopened(A3, session);
+		expect(drafts.get(to(A3))).toBe("one\n\ntwo\n\nwhy?");
+	});
+
 	it("moves the words of the files that had them before, once", () => {
 		const folder = dirname(path);
 		mkdirSync(folder, { recursive: true });
@@ -581,7 +610,8 @@ describe("what is written in what is closed", () => {
 		session: sessionId("s-1"),
 	};
 	const composer: DraftFor = { kind: "agent", agentId: A1 };
-	const aside: DraftFor = { kind: "aside", agentId: A1 };
+	const call = entryId("toolu_1");
+	const subagent: DraftFor = { kind: "subagent", agentId: A1, call };
 	const close = (drafts: Drafts) => {
 		agents.delete(A1);
 		startedOn.delete(A1);
@@ -598,14 +628,16 @@ describe("what is written in what is closed", () => {
 		const drafts = started();
 		drafts.follow();
 		drafts.set(composer, "fix the build");
-		drafts.set(aside, "what is a build");
+		drafts.set(subagent, "what is a build");
 		close(drafts);
 		expect(drafts.get(composer)).toBe("");
 		const again = started();
 		again.follow();
 		reopen(again);
 		expect(again.get(to(A3))).toBe("fix the build");
-		expect(again.get({ kind: "aside", agentId: A3 })).toBe("what is a build");
+		expect(again.get({ kind: "subagent", agentId: A3, call })).toBe(
+			"what is a build",
+		);
 	});
 
 	it("takes the field's last word, said as its page goes", () => {

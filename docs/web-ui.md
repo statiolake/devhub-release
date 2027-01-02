@@ -145,8 +145,8 @@ On the list, beside what the page asks of its own stream:
   leaving the conversation, the phone being signed out, or its having been away
   too long to go on from what it has does.
 - **Conversation** (`PHONE_CONVERSATION_CALLS`, `ipc/conversation.ts`):
-  everything else the window's conversation pane reaches, a question on the side
-  (`/btw`) among it, whose pane fills the page. A file opens on the desktop.
+  everything else the window's conversation pane reaches, a conversation on the
+  side (`/btw`) among it, whose pane fills the page. A file opens on the desktop.
 - **Not an Agent's goal or loop.** Setting, pausing, resuming or ending one (the
   composer's `/goal` and `/loop`, the buttons over the composer) is no call of
   the phone's, since the phone is given no capability it does not need: the

@@ -10,15 +10,15 @@ pictures attached to them are kept with them (`shell/draftPictures.ts`).
 
 A draft is words and what they are for (`DraftFor`, `model/draft.ts`):
 
-| What it is for                                                       | Kept for                                                                      |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| an Agent's composer                                                  | the Agent's conversation                                                      |
-| a side question to an Agent (`/btw`), a message to a subagent of its | the Agent's conversation                                                      |
-| each field you write in to answer a request of an Agent's            | the request                                                                   |
-| a Workspace's group chat                                             | the group, then its folder                                                    |
-| the Orchestrator's board: an answer, an instruction                  | its task; when that ends, main tells the person the words (`leftUnsent.ts`)   |
-| the board: a new request                                             | for good                                                                      |
-| the board: the leader's memory being changed                         | for good; made on a memory that is another by now, it can only be copied from |
+| What it is for                                            | Kept for                                                                      |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| an Agent's composer                                       | the Agent's conversation                                                      |
+| a message to a subagent of an Agent's                     | the Agent's conversation                                                      |
+| each field you write in to answer a request of an Agent's | the request                                                                   |
+| a Workspace's group chat                                  | the group, then its folder                                                    |
+| the Orchestrator's board: an answer, an instruction       | its task; when that ends, main tells the person the words (`leftUnsent.ts`)   |
+| the board: a new request                                  | for good                                                                      |
+| the board: the leader's memory being changed              | for good; made on a memory that is another by now, it can only be copied from |
 
 ## What ends one
 

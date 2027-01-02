@@ -168,6 +168,8 @@ export interface CodexAdapterOptions {
 	 * `resumeThreadId`.
 	 */
 	readonly forkThreadId?: string | undefined;
+	/** Of the thread forked, nothing is drawn. */
+	readonly side?: boolean;
 	/**
 	 * A function is asked each time: on a host the `/devhub` skill's path is known
 	 * only once DevHub has written it there, which is after this adapter is made.
@@ -1201,6 +1203,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (resumeThreadId === undefined && forkThreadId !== undefined) {
 			this.call("thread/fork", {
 				threadId: forkThreadId,
+				...(this.options.side === true ? { excludeTurns: true } : {}),
 				...this.openedWith(),
 			} satisfies ThreadForkParams);
 		} else if (resumeThreadId === undefined) {

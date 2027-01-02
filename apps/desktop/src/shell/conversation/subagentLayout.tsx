@@ -62,6 +62,8 @@ export interface ChildAgent {
   readonly note: string | undefined;
   /** It needs the person: a question, a permission, a secret. */
   readonly asking: boolean;
+  /** It is the side conversation (`/btw`): the person ends it with this. */
+  readonly end?: (() => void) | undefined;
   /** Its Agent is gone, and it is here only to be read (`endedChild`). */
   readonly ended: boolean;
   /**
@@ -74,8 +76,8 @@ export interface ChildAgent {
 }
 
 /**
- * The conversation's side questions (`SideQuestions.tsx`). They never end, so
- * they stay until the person closes them.
+ * What other Agents asked of the conversation (`SideQuestions.tsx`). It never
+ * ends, so it stays until the person closes it.
  */
 export interface SidePane {
   readonly kind: "aside";
@@ -92,6 +94,11 @@ export interface SidePane {
 
 export type Subagent = SubagentEntry | ChildAgent | SidePane;
 
+/** The side conversation (`/btw`), while it is open. */
+export function isSide(one: Subagent): boolean {
+  return one.kind === "agent" && one.end !== undefined;
+}
+
 export const NO_CHILD_AGENTS: readonly ChildAgent[] = [];
 
 function endedChild(child: ChildAgent): ChildAgent {
@@ -101,6 +108,7 @@ function endedChild(child: ChildAgent): ChildAgent {
         ...child,
         spawns: { ...child.spawns, state: "unknown" },
         asking: false,
+        end: undefined,
         ended: true,
       };
 }

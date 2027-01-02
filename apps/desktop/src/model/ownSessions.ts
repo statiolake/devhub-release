@@ -29,8 +29,13 @@ export const DEVHUBS_META_KEYS = [PARENT_KEY, OWN_SESSION_KEY] as const;
 
 export const PARENT_IS = "始めたエージェントの id で、DevHub だけが付ける";
 
-/** Each purpose the person sets a model for, and two more. */
-export const OWN_SESSION_ROLES = [...PURPOSES, "delivery", "child"] as const;
+/** Each purpose the person sets a model for, and three more. */
+export const OWN_SESSION_ROLES = [
+  ...PURPOSES,
+  "delivery",
+  "child",
+  "side",
+] as const;
 export type OwnSessionRole = (typeof OWN_SESSION_ROLES)[number];
 
 export function isOwnSession(
@@ -43,6 +48,11 @@ export function isOwnSession(
 /** Marked as `agent child`'s. */
 export function isChildAgent(meta: AgentMeta): boolean {
   return meta[OWN_SESSION_KEY] === "child";
+}
+
+/** The conversation `/btw` opened beside its parent's (`main/shell/sideConversations.ts`). */
+export function isSideAgent(meta: AgentMeta | undefined): boolean {
+  return meta?.[OWN_SESSION_KEY] === "side";
 }
 
 /** A leader's turn on a delivery: a fork, or a gate check. */

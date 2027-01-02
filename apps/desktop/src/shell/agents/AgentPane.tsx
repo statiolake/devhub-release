@@ -25,6 +25,7 @@ import { TerminalSurface } from "../terminal/TerminalSurface";
 import { MachineSilent } from "../components/shell/MachineSilent";
 import { SmartButtons, type SmartButtonsProps } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
+import { isSideAgent } from "../../model/ownSessions";
 import { shownIn, type ConversationAgent } from "./childAgents";
 import { AgentStopped } from "../components/shell/AgentStopped";
 import { Waiting } from "../components/shell/SurfaceState";
@@ -88,6 +89,7 @@ export function AgentPane({
                     standing: child.standing,
                     launch: child.launch,
                     failure: child.failure,
+                    side: isSideAgent(child.meta),
                   },
                 ];
           }),

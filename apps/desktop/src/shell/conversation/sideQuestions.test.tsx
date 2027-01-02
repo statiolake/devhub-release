@@ -9,7 +9,6 @@ import {
   fireEvent,
   screen,
   within,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Aside } from "../../model/aside";
@@ -17,14 +16,9 @@ import type { Transcript } from "../../model/conversation";
 import { ASIDES_PANE, asideRow, quotedAside } from "./SideQuestions";
 import { WIDE_PANE_PX } from "./subagentLayout";
 import { composerField, paneWidth, draw, fakeActions } from "./surface.testKit";
-import {
-  assistant,
-  opened,
-  entryEvent,
-  tool,
-  toolRequest,
-  foldedTranscript,
-} from "./transcripts.fixture";
+import { assistant, entryEvent, foldedTranscript } from "./transcripts.fixture";
+import { entryId } from "../../model/conversation";
+import type { ShownHere } from "./ConversationSurface";
 
 const ANSWERED: Aside = anAside({
   id: "q1",
@@ -85,126 +79,47 @@ afterEach(() => {
   cleanup();
 });
 
-describe("a question on the side", () => {
-  it("is asked from the composer, never sent, and opens its pane beside the conversation", async () => {
-    paneWidth(WIDE_PANE_PX);
-    const actions = fakeActions();
-    draw(withAsides([]), actions);
-    expect(pane()).toBeNull();
-    await typed("/btw which file?");
-    expect(actions.askAside).toHaveBeenCalledWith("which file?");
-    expect(actions.send).not.toHaveBeenCalled();
-    expect(composerField()).toHaveValue("");
-    expect(pane()).toHaveAttribute("data-place", "beside");
-    expect(within(pane()!).getByText("ツールなし")).toBeInTheDocument();
-  });
+/** What others asked of it, from its line under the composer. */
+const openAsked = () => {
+  fireEvent.click(document.querySelector(".conversation-background-toggle")!);
+  fireEvent.click(screen.getByText(/^横の質問: /u));
+};
 
-  it("fills a narrow pane, with the way back", async () => {
+describe("what was asked on the side", () => {
+  it("fills a narrow pane, with the composer there still, and the way back", () => {
     paneWidth(400);
     draw(withAsides([ANSWERED]), fakeActions());
-    await typed("/btw");
+    openAsked();
     expect(pane()).toHaveAttribute("data-place", "maximized");
-    const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
-    expect(screen.getAllByRole("textbox")).toEqual([field]);
-    expect(field).toHaveFocus();
+    expect(screen.getAllByRole("textbox")).toEqual([composerField()]);
     fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
     expect(pane()).toBeNull();
-    expect(composerField()).toBeVisible();
-    expect(screen.getByText("横の質問: which file?")).toBeInTheDocument();
   });
 
-  it("quoted where it fills the pane, brings the conversation back with it", async () => {
+  it("is quoted into the composer, unsent, and brings the conversation back", () => {
     paneWidth(400);
-    draw(withAsides([ANSWERED]), fakeActions());
-    await typed("/btw");
-    fireEvent.click(screen.getByRole("button", { name: "メインに引用" }));
-    expect(pane()).toBeNull();
-    expect(composerField().value.trim()).toBe(quotedAside(ANSWERED));
-  });
-
-  it("filling the pane, still says what waits for the person, which leads back", async () => {
-    paneWidth(400);
-    const asked = foldedTranscript([
-      entryEvent(tool("bash", "Bash: npm test", { status: "running" })),
-      opened(toolRequest("r1", "bash")),
-    ]);
-    draw(
-      { ...asked, asides: [ANSWERED], session: withAsides([]).session },
-      fakeActions(),
-    );
-    await typed("/btw");
-    fireEvent.click(
-      screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
-    );
-    expect(pane()).toBeNull();
-    expect(composerField()).toBeVisible();
-  });
-
-  it("gives the line back when it is refused, and opens nothing", async () => {
-    paneWidth(WIDE_PANE_PX);
-    const actions = {
-      ...fakeActions(),
-      askAside: vi.fn(() => Promise.reject(new Error("no"))),
-    };
-    draw(withAsides([]), actions);
-    await typed("/btw which file?");
-    expect(composerField()).toHaveValue("/btw which file?");
-    expect(pane()).toBeNull();
-    expect(actions.reportFailure).toHaveBeenCalled();
-  });
-
-  it("is quoted into the composer without being sent", async () => {
-    paneWidth(WIDE_PANE_PX);
     const actions = fakeActions();
     draw(withAsides([ANSWERED]), actions);
-    await typed("/btw");
+    openAsked();
     fireEvent.click(screen.getByRole("button", { name: "メインに引用" }));
+    expect(pane()).toBeNull();
     expect(composerField().value.trim()).toBe(quotedAside(ANSWERED));
     expect(actions.send).not.toHaveBeenCalled();
   });
 
-  it("is asked again from the pane's own field, cleared and closed there", async () => {
+  it("is cleared and closed there", () => {
     paneWidth(WIDE_PANE_PX);
     const actions = fakeActions();
     draw(withAsides([ANSWERED]), actions);
-    await typed("/btw");
-    const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
-    fireEvent.change(field, { target: { value: "and why?" } });
-    await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
-    });
-    expect(actions.askAside).toHaveBeenCalledWith("and why?");
+    openAsked();
+    expect(within(pane()!).getByText("ツールなし")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "履歴を消す" }));
     expect(actions.clearAsides).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "横の質問 を閉じる" }));
     expect(pane()).toBeNull();
   });
 
-  it("not asked yet is there again in the pane opened anew, and over once it is asked", async () => {
-    paneWidth(WIDE_PANE_PX);
-    const part = { kind: "aside" } as const;
-    const actions = fakeActions({
-      keptDraft: vi.fn(() => Promise.resolve("and")),
-    });
-    draw(withAsides([ANSWERED]), actions);
-    await typed("/btw");
-    const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
-    await waitFor(() => expect(field).toHaveValue("and"));
-    fireEvent.change(field, { target: { value: "and why?" } });
-    fireEvent.click(screen.getByRole("button", { name: "横の質問 を閉じる" }));
-    expect(actions.saveDraft).toHaveBeenLastCalledWith("and why?", part);
-    vi.mocked(actions.keptDraft).mockResolvedValue("and why?");
-    await typed("/btw");
-    const again = within(pane()!).getByRole("textbox", { name: "横の質問" });
-    await waitFor(() => expect(again).toHaveValue("and why?"));
-    await act(async () => {
-      fireEvent.keyDown(again, { key: "Enter", ...COMMAND_HELD });
-    });
-    expect(again).toHaveValue("");
-    expect(actions.saveDraft).toHaveBeenLastCalledWith("", part);
-  });
-
-  it("says who asked, which question waits, and why one was not answered", async () => {
+  it("says who asked, which question waits, and why one was not answered", () => {
     paneWidth(WIDE_PANE_PX);
     draw(
       withAsides([
@@ -214,7 +129,7 @@ describe("a question on the side", () => {
       ]),
       fakeActions(),
     );
-    await typed("/btw");
+    openAsked();
     const inPane = within(pane()!);
     expect(inPane.getByRole("alert")).toHaveTextContent("だめ。");
     expect(inPane.getByText("alice から")).toBeInTheDocument();
@@ -222,5 +137,66 @@ describe("a question on the side", () => {
     expect(
       inPane.getByText("前の質問の回答を待っています…"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("the side conversation", () => {
+  const SIDE = entryId("side-1");
+  const sidePane = () =>
+    screen.queryByRole("region", { name: "横の会話: which file?" });
+  const end = vi.fn();
+  const open: ShownHere = {
+    agents: [
+      {
+        kind: "agent",
+        id: SIDE,
+        spawns: { label: "横の会話: which file?", state: "idle" },
+        mark: { status: "idle", word: "待機中" },
+        note: undefined,
+        asking: false,
+        ended: false,
+        end,
+        conversation: () => <p>its conversation</p>,
+        showRequest: { current: undefined },
+      },
+    ],
+    rows: [],
+  };
+  const drawn = (actions = fakeActions(), shownHere?: ShownHere) =>
+    draw(base, actions, false, "", undefined, undefined, undefined, {
+      shownHere,
+    });
+
+  it("is given the words of /btw, never sent to the Agent", async () => {
+    paneWidth(WIDE_PANE_PX);
+    const actions = fakeActions();
+    drawn(actions);
+    await typed("/btw which file?");
+    expect(actions.saySide).toHaveBeenCalledWith("which file?");
+    expect(actions.send).not.toHaveBeenCalled();
+    expect(composerField()).toHaveValue("");
+  });
+
+  it("gives the line back when it is refused, and where /btw alone finds none open", async () => {
+    paneWidth(WIDE_PANE_PX);
+    const actions = fakeActions({
+      saySide: vi.fn(() => Promise.reject(new Error("no"))),
+    });
+    drawn(actions);
+    await typed("/btw which file?");
+    expect(composerField()).toHaveValue("/btw which file?");
+    await typed("/btw");
+    expect(composerField()).toHaveValue("/btw");
+    expect(actions.reportFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("fills a narrow pane in the composer's place, and is ended there", async () => {
+    paneWidth(400);
+    drawn(fakeActions(), open);
+    await typed("/btw");
+    expect(sidePane()).toHaveAttribute("data-place", "maximized");
+    expect(screen.queryAllByRole("textbox")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /を閉じる$/u }));
+    expect(end).toHaveBeenCalled();
   });
 });

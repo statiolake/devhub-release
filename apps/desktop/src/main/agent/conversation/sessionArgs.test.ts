@@ -4,10 +4,12 @@ import {
 	resumeArgs,
 	resumedSession,
 	resumedWord,
+	sideArgs,
 	pickedSession,
 	withSession,
 } from "./sessionArgs.js";
 import { forkArgs, forksClaudeSession } from "./claude/sessionArgs.js";
+import { sideOf } from "./sessionWords.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 
 describe("the one spelling of a resume", () => {
@@ -56,16 +58,36 @@ describe("the one spelling of a resume", () => {
 		expect(forksClaudeSession(cut)).toBe(false);
 	});
 
+	it("begins a side conversation as a fork, which a later resume takes the place of", () => {
+		const session = sessionId("s1");
+		expect(forksClaudeSession(sideArgs("claude", session))).toBe(true);
+		const side = [...sideArgs("codex", session), "-c", "a=b"];
+		expect(codexStructuredArgs(side)).toMatchObject({
+			args: codexStructuredArgs(["-c", "a=b"]).args,
+			forkThreadId: "s1",
+			side: true,
+		});
+		expect(
+			withSession({ kind: "codex", args: side }, ["resume", "t2"]),
+		).toEqual(["-c", "a=b", "resume", "t2"]);
+		expect(sideOf(["acp", ...sideArgs("acp", session), "--pure"])).toEqual({
+			rest: ["acp", "--pure"],
+			session: "s1",
+		});
+	});
+
 	it("becomes thread/resume for Codex's app-server, which has no such argument", () => {
 		expect(codexStructuredArgs(["-c", "a=b", "resume", "t1"])).toEqual({
 			args: ["-c", "a=b", "app-server"],
 			resumeThreadId: "t1",
 			forkThreadId: undefined,
+			side: false,
 		});
 		expect(codexStructuredArgs(["-c", "a=b"])).toEqual({
 			args: ["-c", "a=b", "app-server"],
 			resumeThreadId: undefined,
 			forkThreadId: undefined,
+			side: false,
 		});
 	});
 
@@ -77,11 +99,13 @@ describe("the one spelling of a resume", () => {
 			args: ["-c", "a=b", ...trust, "app-server"],
 			resumeThreadId: "t1",
 			forkThreadId: undefined,
+			side: false,
 		});
 		expect(codexStructuredArgs(["fork", "t1", ...trust])).toEqual({
 			args: [...trust, "app-server"],
 			resumeThreadId: undefined,
 			forkThreadId: "t1",
+			side: false,
 		});
 	});
 
@@ -105,6 +129,7 @@ describe("the one spelling of a resume", () => {
 			args: ["-c", "a=b", "app-server"],
 			resumeThreadId: undefined,
 			forkThreadId: "t1",
+			side: false,
 		});
 		expect(
 			withSession(

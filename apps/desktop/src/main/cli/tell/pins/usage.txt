@@ -231,12 +231,11 @@ agents
   agent send <a> --text <t>|-      エージェントに話す。忙しい間はコンポーザーと
                                    同じに並べる
   agent interrupt <a>              エージェントのいまの番を止める
-  agent ask <a> --text <q>|-       GUI エージェントの会話について横で聞く (コン
-                                   ポーザーの /btw と同じ)。相手の番を止めず、
-                                   会話にも残さず、答えを出す (最長 5 分)。ツー
-                                   ルは使わせない (Codex は読むだけ)。リーダー
-                                   は自分のメンバーに聞ける。ほかのエージェント
-                                   には許可が要る (ask_agents)
+  agent ask <a> --text <q>|-       GUI エージェントの会話について横で聞く。相手
+                                   の番を止めず、会話にも残さず、答えを出す (最
+                                   長 5 分)。ツールは使わせない (Codex は読むだ
+                                   け)。リーダーは自分のメンバーに聞ける。ほか
+                                   のエージェントには許可が要る (ask_agents)
   agent goal <a> --text <t>|- [--budget <n>]
   agent goal <a> pause|resume|clear
                                    GUI エージェントの目標 (コンポーザーの /goal

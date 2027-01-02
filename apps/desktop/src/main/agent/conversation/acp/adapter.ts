@@ -138,6 +138,8 @@ export interface AcpAdapterOptions {
 	readonly cwd: string;
 	/** A session to go on with (`session/load`), rather than a new one. */
 	readonly resumeSessionId: SessionId | undefined;
+	/** A session to begin this one off (`session/fork`); not with `resumeSessionId`. */
+	readonly sideOf: SessionId | undefined;
 	readonly kind: AcpAgentKind;
 	/**
 	 * The mode a session of each agent starts in, by the name it gives itself in
@@ -161,6 +163,7 @@ type ClientMethod =
 	| "session/new"
 	| "session/load"
 	| "session/resume"
+	| "session/fork"
 	| "session/prompt"
 	| "session/set_config_option"
 	| "session/set_mode";
@@ -260,9 +263,9 @@ export class AcpAdapter implements ProtocolAdapter {
 	private canLoad = false;
 	private canFork = false;
 	private leaves: LeaveMethod | undefined;
-	/** `session/resume` (a restart) or `session/load` (a `/resume`) to make once greeted. */
+	/** `session/resume` (a restart), `session/load` (a `/resume`) or `session/fork` (a side conversation) to make once greeted. */
 	private reopen:
-		| { readonly how: "resume"; readonly session: string }
+		| { readonly how: "resume" | "fork"; readonly session: string }
 		| { readonly how: "load"; readonly session: SessionId | undefined };
 	private readonly settings = new AcpSettings();
 	private commands: readonly SlashCommand[] = [];
@@ -280,7 +283,10 @@ export class AcpAdapter implements ProtocolAdapter {
 	constructor(private readonly options: AcpAdapterOptions) {
 		this.beyond = BEYOND_ACP[options.kind];
 		this.countsTokens = this.beyond.countsTokens;
-		this.reopen = { how: "load", session: options.resumeSessionId };
+		this.reopen =
+			options.sideOf === undefined
+				? { how: "load", session: options.resumeSessionId }
+				: { how: "fork", session: options.sideOf };
 	}
 
 	get fold(): TranscriptFold {
@@ -861,9 +867,11 @@ export class AcpAdapter implements ProtocolAdapter {
 				this.openSession();
 				return;
 			case "session/new":
+			case "session/fork":
 			case "session/resume":
 			case "session/load": {
-				if (method === "session/new") this.session = sessionMade(body, method);
+				if (method === "session/new" || method === "session/fork")
+					this.session = sessionMade(body, method);
 				else this.session = this.reopen.session;
 				this.loading = false;
 				this.endStreaming();
@@ -929,6 +937,10 @@ export class AcpAdapter implements ProtocolAdapter {
 			openNew();
 			return;
 		}
+		if (how === "fork") {
+			this.call("session/fork", { sessionId: session, cwd, mcpServers: [] });
+			return;
+		}
 		if (how === "resume" ? !this.canResume : !this.canLoad) {
 			this.writer.notice(
 				"warning",
@@ -963,6 +975,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "session/new":
 			case "session/load":
 			case "session/resume":
+			case "session/fork":
 				this.endStreaming();
 				return auth
 					? this.writer.notSignedIn(words)
